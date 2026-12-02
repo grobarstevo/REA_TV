@@ -485,6 +485,58 @@ export function candlePatterns(bars) {
   return markers;
 }
 
+// ---------- Pine building blocks for rewritten scripts (ta.pivothigh, ta.barssince...) ----------
+// Each returns one value per bar, NaN where Pine gives na.
+
+// ta.pivothigh(src, left, right) / ta.pivotlow: on bar i, the value of bar i - right when that bar beats
+// the `left` bars before it (strictly) and the `right` bars after it (or ties them), else NaN.
+function pivotSeries(src, left, right, isHigh) {
+  const out = new Array(src.length).fill(N);
+  for (let i = left + right; i < src.length; i++) {
+    const c = i - right,
+      v = src[c];
+    if (!isNum(v)) continue;
+    let ok = true;
+    for (let j = 1; j <= left && ok; j++) {
+      const w = src[c - j];
+      if (!isNum(w) || (isHigh ? w >= v : w <= v)) ok = false;
+    }
+    for (let j = 1; j <= right && ok; j++) {
+      const w = src[c + j];
+      if (!isNum(w) || (isHigh ? w > v : w < v)) ok = false;
+    }
+    if (ok) out[i] = v;
+  }
+  return out;
+}
+export const pivothigh = (src, left, right) => pivotSeries(src, left, right, true);
+export const pivotlow = (src, left, right) => pivotSeries(src, left, right, false);
+
+// fixnan(x): the last value that wasn't na.
+export function fixnan(src) {
+  let last = N;
+  return src.map((v) => (isNum(v) ? (last = v) : last));
+}
+
+// ta.barssince(cond): bars since cond was last true (0 on a bar where it's true), NaN before the first.
+export function barssince(cond) {
+  let at = -1;
+  return cond.map((c, i) => {
+    if (c) at = i;
+    return at < 0 ? N : i - at;
+  });
+}
+
+// ta.valuewhen(cond, src, occurrence): src on the bar cond was true, `occurrence` times back (0 = latest).
+export function valuewhen(cond, src, occurrence = 0) {
+  const hits = [];
+  return cond.map((c, i) => {
+    if (c) hits.push(src[i]);
+    const k = hits.length - 1 - occurrence;
+    return k >= 0 ? hits[k] : N;
+  });
+}
+
 // Pivot highs and lows like ta.pivothigh / ta.pivotlow: a bar is a pivot once `right` later bars have closed and
 // nothing in its window of left + right + 1 bars beats it. Ties go to the earlier bar: the pivot must be strictly
 // beyond the `left` bars before it and at least level with the `right` bars after it. The label sits on the pivot
@@ -3240,6 +3292,11 @@ export const ta = {
   tr,
   crossover,
   crossunder,
+  pivothigh,
+  pivotlow,
+  fixnan,
+  barssince,
+  valuewhen,
   compute,
   source,
   macd: (s, fast = 12, slow = 26, signal = 9) =>

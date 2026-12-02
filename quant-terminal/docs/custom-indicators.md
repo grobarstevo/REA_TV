@@ -121,3 +121,19 @@ This indicator doesn't follow the format (docs/custom-indicators.md):
 ```
 
 Once it's loaded, an indicator works everywhere a built-in one does: on charts, inside other indicators, in the strategy tester, alerts and the screener.
+
+## Boxes, lines and labels (Pine's box.new, line.new, label.new)
+
+Return `shapes` to draw them on the price chart:
+
+```js
+shapes: {
+  boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize }],   // from/to: bar times
+  lines:  [{ from, p1, to, p2, color, width, style }],                             // style: solid, dashed, dotted
+  labels: [{ time, price, text, color, background, position, size }],              // position: above, below, center
+}
+```
+
+Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`). Sizes are `tiny`, `small`, `normal`, `large` and `huge`.
+
+An output with `hidden: true` is worked out and offered to alerts and the strategy tester, but not drawn: use it for alert signals on an overlay. `ta` also has Pine's `pivothigh`, `pivotlow`, `fixnan`, `barssince` and `valuewhen`.

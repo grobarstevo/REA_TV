@@ -15,6 +15,7 @@ import {
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { PowerOfThree } from "./po3.js";
+import { IndicatorShapes } from "./shapes.js";
 import { chartLook } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
@@ -670,6 +671,12 @@ export class ChartPane {
         this.vpPrims.push(rp);
       }
       if (res.clockPanel) clockPanel = res.clockPanel;
+      // boxes, lines and labels a rewritten script draws (Pine's box.new, line.new, label.new)
+      if (res.shapes && !ind.tf) {
+        const sh = new IndicatorShapes(this, res.shapes);
+        this.main.attachPrimitive(sh);
+        this.vpPrims.push(sh);
+      }
       if (res.po3) {
         const po3 = new PowerOfThree(this, res.po3);
         this.main.attachPrimitive(po3);

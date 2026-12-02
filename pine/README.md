@@ -50,11 +50,13 @@ My scripts and settings screenshots are in my Google Drive folder **Indicators >
 | ORB 15 0830-0844 | ORB.txt | **Done**, built in: always the NY open's first 15 minutes (the script has no targets; the TP1-TP3 on my chart come from another indicator) |
 | Pivots Traditional Auto | (TradingView's) | **Done**, built in: Traditional, Auto, S5 to R5, all orange like mine |
 | Clock + Bar Countdown + % Change | Clock + Bar Countdown.txt (the file had the script twice) | **Done**, built in: one panel, Chicago clock with daylight saving by itself, bar countdown, day % change |
-| MSB-OB 9 0.33 tiny | MSB.txt | Next. Needs boxes added to the app |
-| Support and Resistance Levels with Breaks 8 5 30 | Support and Resistance.txt | Next |
+| MSB-OB 9 0.33 tiny | MSB.txt | **Done**: `quant-terminal/custom/msb-ob.js`, step by step from the script (quirks included): zigzag, MSB lines and labels, OB/BB/MB boxes; my settings are the defaults; "MSB" alert signals |
+| Support and Resistance Levels with Breaks 8 5 30 | Support and Resistance.txt | **Done**: `quant-terminal/custom/sr-breaks.js`, levels drawn from their pivot bar, B / Bull Wick / Bear Wick, "Support Broken" and "Resistance Broken" alert signals; 8 / 5 / 30 by default |
 | SATS (Self Aware Trend System) Auto 13 2 close… | Self Aware Trend System.txt (113 KB) | Next. Big script: BUY/SELL scores and the TP1-TP3 / ENTRY levels |
 | Smart Money | Smart Money.txt (51 KB) | Next |
 
-My NQ chart opens with the done ones already on it (NQ1! 5m: PO3, UT Bot 2/1 and 2/300, ORB, Pivots, clock panel).
+My NQ chart opens with the done ones already on it (NQ1! 5m: PO3, UT Bot 2/1 and 2/300, MSB-OB, Support and Resistance with Breaks, ORB, Pivots, clock panel).
+
+Rewritten scripts can draw what Pine's `box.new`, `line.new` and `label.new` draw (the `shapes` an indicator returns), and use Pine's `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince` and `ta.valuewhen`.
 
 Other scripts in the folder, to rewrite when I want them: ADX & DI, Chandelier Exit, Dynamic S & R levels, Liquidity Zones, Key Levels Spaceman, Linear Regression Candles, MACD, Custom Watermark, Ripster EMA Clouds, Rolling POC, Simple Moving Averages, STC, Stochastic, Supertrend. (MACD, Stochastic, Supertrend, ADX/DI and moving averages are also built in already.)

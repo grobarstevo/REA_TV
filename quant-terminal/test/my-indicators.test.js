@@ -86,3 +86,61 @@ test("pivots go to S5 and R5 with TradingView's Traditional formulas, all orange
   assert.ok(Math.abs(r.r5[i] - (P * 4 + (H - 4 * L))) < 1e-9);
   assert.ok(Math.abs(r.s5[i] - (P * 4 - (4 * H - L))) < 1e-9);
 });
+
+// ---------- Pine building blocks, MSB-OB and Support & Resistance with Breaks ----------
+import { pivothigh, pivotlow, fixnan, barssince, valuewhen } from "../public/lib/indicators.js";
+
+test("the Pine building blocks behave like ta.pivothigh, fixnan, ta.barssince and ta.valuewhen", () => {
+  const s = [1, 3, 2, 5, 4, 4, 6, 1, 2];
+  assert.deepEqual(pivothigh(s, 1, 1).map((v) => (Number.isNaN(v) ? null : v)), [null, null, 3, null, 5, null, null, 6, null]);
+  assert.deepEqual(pivotlow([5, 3, 4, 2, 2, 6], 1, 1).map((v) => (Number.isNaN(v) ? null : v)), [null, null, 3, null, 2, null], "a tie with the bar after still counts");
+  assert.deepEqual(fixnan([NaN, 1, NaN, NaN, 2, NaN]).map((v) => (Number.isNaN(v) ? null : v)), [null, 1, 1, 1, 2, 2]);
+  assert.deepEqual(barssince([false, true, false, false, true, false]).map((v) => (Number.isNaN(v) ? null : v)), [null, 0, 1, 2, 0, 1]);
+  assert.deepEqual(valuewhen([false, true, false, true, false], [10, 20, 30, 40, 50], 1).map((v) => (Number.isNaN(v) ? null : v)), [null, null, null, 20, 20]);
+});
+
+const msb = (await import("../custom/msb-ob.js")).default;
+const snr = (await import("../custom/sr-breaks.js")).default;
+registerIndicator({ ...msb, id: "custom:msb-ob" });
+registerIndicator({ ...snr, id: "custom:sr-breaks" });
+
+test("MSB-OB follows the format, with my settings as defaults", () => {
+  assert.deepEqual(indicatorProblems(msb), []);
+  assert.deepEqual(msb.inputs.map((i) => i.default), [9, "Yes", 0.33, "tiny", "Yes"]);
+});
+
+test("MSB-OB marks structure breaks with a line, a label and two boxes from real candles", () => {
+  const r = compute("custom:msb-ob", bars, {});
+  const breaks = r.msb.reduce((s, x) => s + x, 0);
+  assert.ok(breaks > 0, "the prices above break structure");
+  assert.equal(breaks, r.msbUp.reduce((s, x) => s + x, 0) + r.msbDown.reduce((s, x) => s + x, 0));
+  assert.equal(r.shapes.labels.length, Math.min(50, breaks));
+  assert.ok(r.shapes.labels.every((l) => l.text === "MSB"));
+  for (const b of r.shapes.boxes) {
+    const bar = bars.find((x) => x.time === b.from);
+    assert.ok(bar, "a box starts on a real candle");
+    assert.equal(b.top, bar.high);
+    assert.equal(b.bottom, bar.low);
+    assert.ok(["Bu-OB", "Be-OB", "Bu-BB", "Bu-MB", "Be-BB", "Be-MB"].includes(b.text));
+    assert.ok(b.to > b.from);
+  }
+  const kept = compute("custom:msb-ob", bars, { deleteBoxes: "No" });
+  assert.ok(kept.shapes.boxes.length >= r.shapes.boxes.length, "keeping old boxes keeps at least as many");
+  assert.equal(compute("custom:msb-ob", bars, { showZigzag: "No" }).shapes.lines.length, r.shapes.lines.length - r.shapes.lines.filter((l) => l.color === "#2962ff").length);
+});
+
+test("Support & Resistance draws each level from its pivot bar, with my settings 8 / 5 / 30", () => {
+  assert.deepEqual(indicatorProblems(snr), []);
+  assert.deepEqual(snr.inputs.map((i) => i.default), ["Show", 8, 5, 30]);
+  const r = compute("custom:sr-breaks", bars, {});
+  const ph = pivothigh(bars.map((b) => b.high), 8, 5);
+  // the resistance a bar sees is the pivot high confirmed on an earlier bar
+  const i = r.resistance.findIndex((v, k) => Number.isFinite(v) && k > 50);
+  const confirmed = ph.slice(0, i).filter(Number.isFinite).at(-1);
+  assert.equal(r.resistance[i], confirmed);
+  const seg = r.shapes.lines.find((l) => l.p1 === confirmed && l.color === "#ff0000");
+  assert.ok(seg, "drawn as a red line");
+  const pivotBar = bars.find((b) => b.high === confirmed);
+  assert.ok(seg.from <= pivotBar.time + 300 * 2, "starting back at its pivot bar");
+  assert.ok(r.markers.every((m) => ["B", "Bull Wick", "Bear Wick"].includes(m.text)));
+});

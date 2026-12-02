@@ -72,6 +72,8 @@ class App {
             { uid: newUid(), id: "po3", params: {} },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" } },
+            { uid: newUid(), id: "custom:msb-ob", params: {} },
+            { uid: newUid(), id: "custom:sr-breaks", params: {} },
             { uid: newUid(), id: "orbny", params: {} },
             { uid: newUid(), id: "pivots", params: { period: "auto" } },
             { uid: newUid(), id: "clockbar", params: {} },
