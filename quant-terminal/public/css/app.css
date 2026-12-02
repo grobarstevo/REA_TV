@@ -1083,3 +1083,16 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .legend .legend-toggle { pointer-events: auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 3px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
 .legend .legend-toggle:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
 .legend .legend-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+
+/* Views: saved sets of charts as tabs above the charts, with Save at the end */
+.views { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-bottom: 1px solid var(--border); background: var(--bg); flex: none; overflow-x: auto; scrollbar-width: none; }
+.views::-webkit-scrollbar { display: none; }
+.view-tab { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.view-tab:hover { background: var(--hover); color: var(--text); }
+.view-tab.active { background: var(--hover); color: var(--text); font-weight: 600; }
+.view-x { opacity: 0.5; font-size: 14px; line-height: 1; }
+.view-x:hover { opacity: 1; color: var(--down); }
+.view-add { height: 24px; width: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
+.view-add:hover { background: var(--hover); color: var(--text); }
+.view-save { height: 24px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; flex: none; }
+.view-save:hover { filter: brightness(1.1); }

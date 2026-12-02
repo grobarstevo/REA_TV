@@ -94,6 +94,7 @@ class App {
     await this.loadCustomIndicators();
     this.buildToolbar();
     this.buildDrawbar();
+    this.initViews();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.bindKeys();
@@ -102,6 +103,11 @@ class App {
     setInterval(() => this.checkHealth(), 60000);
     this.checkBridge();
     setInterval(() => this.checkBridge(), 5000);
+    if (this.state.pickedUp) {
+      const p = this.state.pickedUp;
+      this.toast(`Picked up where you left off on ${p.computer} (${new Date(p.savedAt).toLocaleString()}).`, "", 7000);
+      delete this.state.pickedUp;
+    }
     $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
   }
 
@@ -137,8 +143,7 @@ class App {
 
   // ---------- persistence ----------
   persist() {
-    this.state.panes = this.panes.map((p) => p.cfg);
-    this.state.active = this.panes.indexOf(this.active);
+    this.captureView();
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(
       () =>
@@ -148,6 +153,124 @@ class App {
       400,
     );
   }
+  // The charts on screen go into the active view, and the save is time-stamped for syncing.
+  captureView() {
+    this.state.panes = this.panes.map((p) => p.cfg);
+    this.state.active = Math.max(0, this.panes.indexOf(this.active));
+    if (this.state.views && this.state.activeView)
+      this.state.views[this.state.activeView] = {
+        layout: this.state.layout,
+        panes: structuredClone(this.state.panes),
+        active: this.state.active,
+      };
+    this.state.savedAt = Date.now();
+  }
+  async saveNow() {
+    clearTimeout(this.saveTimer);
+    this.captureView();
+    await api.put("/api/state", this.state);
+  }
+
+  // ---------- views: saved sets of charts, as tabs above the charts ----------
+  initViews() {
+    const s = this.state;
+    if (!s.views || !Object.keys(s.views).length) {
+      s.views = { Main: { layout: s.layout, panes: structuredClone(s.panes), active: s.active || 0 } };
+      s.activeView = "Main";
+    }
+    if (!s.views[s.activeView]) s.activeView = Object.keys(s.views)[0];
+    const v = s.views[s.activeView];
+    s.layout = v.layout || s.layout;
+    s.panes = structuredClone(v.panes || s.panes);
+    s.active = v.active || 0;
+    this.renderViews();
+  }
+  renderViews() {
+    const names = Object.keys(this.state.views);
+    $("#views").innerHTML =
+      names
+        .map(
+          (n) =>
+            `<button class="view-tab ${n === this.state.activeView ? "active" : ""}" data-view="${esc(n)}" title="${esc(n)}: double-click to rename">${esc(n)}${names.length > 1 ? `<span class="view-x" data-close="${esc(n)}" title="Delete this view">&times;</span>` : ""}</button>`,
+        )
+        .join("") +
+      `<button class="view-add" data-add title="Save these charts as a new view">+</button><span class="spacer"></span><button class="view-save" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>`;
+    $("#views").onclick = async (e) => {
+      const close = e.target.closest("[data-close]")?.dataset.close;
+      if (close) return this.deleteView(close);
+      const tab = e.target.closest("[data-view]")?.dataset.view;
+      if (tab) return this.switchView(tab);
+      if (e.target.closest("[data-add]")) return this.addView();
+      if (e.target.closest("[data-save]")) return this.saveAndSync();
+    };
+    $("#views").ondblclick = (e) => {
+      const tab = e.target.closest("[data-view]")?.dataset.view;
+      if (tab) this.renameView(tab);
+    };
+  }
+  async switchView(name) {
+    if (name === this.state.activeView || !this.state.views[name]) return;
+    this.captureView();
+    const v = this.state.views[name];
+    this.state.activeView = name;
+    while (this.panes.length) this.panes.pop().destroy();
+    this.state.panes = structuredClone(v.panes || []);
+    this.state.active = v.active || 0;
+    this.setLayout(v.layout || "1");
+    this.renderViews();
+  }
+  addView() {
+    const name = (prompt("Name this view (for example: NQ scalping)") || "").trim().slice(0, 40);
+    if (!name) return;
+    if (this.state.views[name]) return this.toast(`You already have a view called ${name}.`, "err");
+    this.captureView();
+    this.state.views[name] = structuredClone(this.state.views[this.state.activeView]);
+    this.state.activeView = name;
+    this.persist();
+    this.renderViews();
+    this.toast(`New view "${name}": change its charts, and they stay with this tab.`);
+  }
+  renameView(name) {
+    const next = (prompt("Rename this view", name) || "").trim().slice(0, 40);
+    if (!next || next === name) return;
+    if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
+    this.state.views = Object.fromEntries(Object.entries(this.state.views).map(([k, v]) => [k === name ? next : k, v]));
+    if (this.state.activeView === name) this.state.activeView = next;
+    this.persist();
+    this.renderViews();
+  }
+  deleteView(name) {
+    if (Object.keys(this.state.views).length < 2) return;
+    if (!confirm(`Delete the view "${name}"? Its charts go; your drawings and watchlists stay.`)) return;
+    const wasActive = this.state.activeView === name;
+    delete this.state.views[name];
+    if (wasActive) {
+      this.state.activeView = "";
+      this.switchView(Object.keys(this.state.views)[0]);
+    } else {
+      this.persist();
+      this.renderViews();
+    }
+  }
+  async saveAndSync() {
+    const btn = $("#views [data-save]");
+    try {
+      await this.saveNow();
+      const r = await api.post("/api/sync/save");
+      btn.textContent = "Saved ✓";
+      setTimeout(() => (btn.textContent = "Save"), 2000);
+      this.toast(
+        r.folder
+          ? `Saved, and synced to ${r.folder}. Open Quant Terminal on another computer with the same folder and it picks up from here.`
+          : "Saved on this computer. To sync to your other computers, set a sync folder (OneDrive, Dropbox or Google Drive) in Settings.",
+        "",
+        6000,
+      );
+    } catch (e) {
+      this.toast(`Couldn't save: ${e.message}`, "err");
+    }
+  }
+
   getDrawings(symbol) {
     return structuredClone(this.state.drawings[symbol] || []);
   }
@@ -635,7 +758,13 @@ class App {
     };
   }
 
-  openSettings() {
+  async openSettings() {
+    let sync = {};
+    try {
+      sync = await api.get("/api/sync");
+    } catch {
+      /* the app answers below anyway */
+    }
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
     const card = this.modal(
@@ -655,7 +784,9 @@ class App {
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
-    </div><p class="hint-text">Everything you save lives in the <code>data</code> folder next to the app, on your machine.</p>`,
+    </div><h4>Sync</h4><div class="form-grid">
+      <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
+    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>`,
       { foot: '<button class="btn" data-reset>Default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("[data-reset]").onclick = () => {
@@ -683,6 +814,12 @@ class App {
         stayInDrawMode: $("#sStay").value === "1",
         syncCrosshair: $("#sSync").value === "1",
       });
+      const dir = $("#sSyncDir").value.trim();
+      if (dir !== (sync.folder || ""))
+        api
+          .put("/api/sync", { folder: dir })
+          .then((r) => this.toast(r.folder ? `Sync folder set: ${r.folder}` : "Sync folder cleared."))
+          .catch((e) => this.toast(e.message, "err"));
       this.closeModal();
       this.persist();
       this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });

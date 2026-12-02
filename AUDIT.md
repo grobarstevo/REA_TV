@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **251 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **257 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -52,7 +52,13 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 8. **BRIDGE ON / BRIDGE OFF button**, green or red, checked every 5 seconds, with details on hover. When it changes, futures charts switch between live and delayed by themselves.
 9. **Your watchlist** (21 symbols, your order) is built in, and the app opens on NQ1! 5-minute.
 10. **A fold arrow under each chart's indicator list** hides the indicators' names and values and shows them again (the lines stay on the chart), like TradingView. Each chart remembers it.
-11. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+11. **Views as tabs, and Save with sync**:
+    - Tabs above the charts each hold a set of charts (symbols, timeframes, indicators, layout). Click **+** to add one; double-click a tab to rename it.
+    - **Save** puts your views, watchlists, drawings, settings and alerts in your OneDrive, Dropbox or Google Drive folder. Changes follow by themselves a few seconds later.
+    - Quant Terminal on another computer with the same folder picks up where you left off when it opens.
+    - Your data feed keys never leave the computer they're on.
+12. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
+13. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 
 ## Still to do, most important first
 
@@ -75,7 +81,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 7. Open the **Book** tab. It matches NinjaTrader's SuperDOM.
 8. Paper trade 1 MNQ contract and close it. The dollar result should be the points times $2, minus fees.
 9. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
-10. Paste your first Pine indicator.
+10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
+11. Paste your first Pine indicator.
 
 ## Safe by design
 

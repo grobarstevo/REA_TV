@@ -33,6 +33,10 @@ let listeners = new Set();
 let timer = null;
 
 export const list = () => alerts;
+// After the sync folder brings in another computer's alerts.
+export function reload() {
+  alerts = store.read("alerts", []);
+}
 export const history = () => log;
 export function onFire(fn) {
   listeners.add(fn);

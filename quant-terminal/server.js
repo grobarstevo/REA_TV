@@ -14,6 +14,7 @@ import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
+import * as sync from "./lib/sync.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
@@ -393,14 +394,31 @@ async function handle(req, res) {
         })),
       );
     if (p === "/api/state") {
-      if (req.method === "GET") return send(res, 200, store.read("state", {}));
+      if (req.method === "GET") {
+        // A newer workspace in your sync folder (from another computer) is picked up on opening.
+        let pickedUp = null;
+        try {
+          pickedUp = sync.pickUp();
+          if (pickedUp) alerts.reload();
+        } catch (e) {
+          console.error(`Couldn't read the sync folder: ${e.message}`);
+        }
+        return send(res, 200, pickedUp ? { ...store.read("state", {}), pickedUp } : store.read("state", {}));
+      }
       if (req.method === "PUT") {
         const patch = await readBody(req, 20e6);
         const next = { ...store.read("state", {}), ...patch };
+        delete next.pickedUp;
         store.write("state", next);
+        sync.saveSoon();
         return send(res, 200, { ok: true });
       }
     }
+    if (p === "/api/sync") {
+      if (req.method === "GET") return send(res, 200, sync.status());
+      if (req.method === "PUT") return send(res, 200, sync.setFolder((await readBody(req)).folder));
+    }
+    if (p === "/api/sync/save" && req.method === "POST") return send(res, 200, sync.save());
     if (p === "/api/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -414,8 +432,11 @@ async function handle(req, res) {
     }
     if (p === "/api/alerts") {
       if (req.method === "GET") return send(res, 200, alerts.list());
-      if (req.method === "POST")
-        return send(res, 200, alerts.add(await readBody(req)));
+      if (req.method === "POST") {
+        const a = alerts.add(await readBody(req));
+        sync.saveSoon();
+        return send(res, 200, a);
+      }
     }
     if (p === "/api/alerts/log") return send(res, 200, alerts.history());
     if (p === "/api/alerts/check" && req.method === "POST") {
@@ -426,10 +447,14 @@ async function handle(req, res) {
       const id = p.split("/")[3];
       if (req.method === "DELETE") {
         alerts.remove(id);
+        sync.saveSoon();
         return send(res, 200, { ok: true });
       }
-      if (req.method === "PATCH")
-        return send(res, 200, alerts.update(id, await readBody(req)));
+      if (req.method === "PATCH") {
+        const a = alerts.update(id, await readBody(req));
+        sync.saveSoon();
+        return send(res, 200, a);
+      }
     }
     if (p === "/api/webhook-test" && req.method === "POST") {
       const { url: hook } = await readBody(req);

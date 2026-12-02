@@ -22,6 +22,8 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **Alerts like TradingView's**: no expiry, the same triggers plus Once per minute, spikes between checks still fire, and `{{ticker}}`-style messages.
 - **Automatic rolls**: `NQ1!` follows NinjaTrader's front month and reloads on roll day. Named contracts like `GCG2027` work too.
 - **My watchlist** is built in, and the app opens on NQ1! 5-minute.
+- **Views and Save**: tabs above the charts hold saved sets of charts ("NQ scalping", "Gold"...). **Save** syncs views, watchlists, drawings, settings and alerts to my OneDrive (or Dropbox or Google Drive) folder, and Quant Terminal on another computer picks up where I left off.
+- **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
 - **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. Paper trading uses contracts at their real dollar value per point. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
 See [AUDIT.md](AUDIT.md) for the full audit, scores and tomorrow's checklist.
@@ -38,7 +40,8 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 > 5. Run `node scripts/ninjatrader.js setup`. Then tell me to open NinjaTrader 8, log in to my data, and compile the add-on (New > NinjaScript Editor, press F5). If it shows errors, ask me to paste them and fix QuantTerminalBridge.cs.
 > 6. Run `node scripts/ninjatrader.js check` until it says READY.
 > 7. Run `node scripts/launch.js`, give me the address, and show me the Book tab on NQ1!.
+> 8. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 251 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 257 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.

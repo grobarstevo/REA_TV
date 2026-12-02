@@ -34,7 +34,7 @@ If step 2 shows red errors, copy them and send them to Claude. This add-on was w
 
 ## Every day
 
-Open NinjaTrader and log in to your data connection first, then start Quant Terminal. The button at the top right says **BRIDGE ON** (green) or **BRIDGE OFF** (red); hover over it for details. With the bridge off, CME charts fall back to the free data, about 10 minutes delayed, and each chart says so. When the bridge comes back, they switch back to live by themselves.
+Open NinjaTrader and log in to your data connection first, then start Quant Terminal. The button at the top right says **BRIDGE ON** (green) or **BRIDGE OFF** (red); hover over it for details. With the bridge off, CME charts fall back to the free data, about 10 minutes delayed; hover over a chart's name to see where its prices come from. When the bridge comes back, they switch back to live by themselves.
 
 ## Markets
 

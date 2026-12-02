@@ -758,7 +758,10 @@ export class ChartPane {
     const chg = b && prev ? ((b.close - prev.close) / prev.close) * 100 : null;
     const cls = chg == null ? "" : chg >= 0 ? "up" : "down";
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf} · ${this.provider || exchange(this.cfg.symbol)}`;
-    let html = `<div class="row"><span class="title" data-act="symbol">${esc(name)}</span>`;
+    // Notes about the data (delayed, which contract, a fallback) show when you hover the chart's
+    // name; the chart itself only shows what you put there. The BRIDGE button says live or delayed.
+    const tip = [...(this.notes || []), "Click to change the symbol"].join("\n");
+    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span>`;
     if (b)
       html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
     html += "</div>";
@@ -795,8 +798,6 @@ export class ChartPane {
       html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
     }
     if (!folded) html += toggle;
-    for (const note of this.notes || [])
-      html += `<div class="row note">${esc(note)}</div>`;
     this.legendEl.innerHTML = html;
     this.legendEl.onclick = (e) => {
       const btn = e.target.closest("[data-act]");
