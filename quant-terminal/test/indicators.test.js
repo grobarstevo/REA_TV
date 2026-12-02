@@ -78,6 +78,7 @@ test('Bollinger bands use population standard deviation', () => {
 
 test('every built-in indicator runs on real data and returns full-length series', () => {
   for (const def of I.INDICATORS) {
+    if (def.intradayOnly) continue; // the NY opening range needs intraday bars: test/po3-orb.test.js
     const out = I.compute(def.id, bars);
     for (const o of def.outputs) {
       assert.ok(Array.isArray(out[o.key]), `${def.id}.${o.key} missing`);

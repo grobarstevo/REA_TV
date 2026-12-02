@@ -1,0 +1,96 @@
+// HTF Power of Three: the higher-timeframe candle (the trading day by default) drawn to the right of
+// the latest bar, as on TradingView. Body pink when it's down and green when it's up, wicks to the
+// high and low, a dotted line at the open from where the candle opened, the timeframe above it and,
+// optionally, its open, high, low and close beside it. Built from the chart's own bars, so it moves
+// with every tick.
+const UP = "rgba(76, 175, 80, 0.55)";
+const DOWN = "rgba(247, 140, 140, 0.85)";
+const WICK = "rgba(160, 165, 180, 0.9)";
+
+export class PowerOfThree {
+  constructor(pane, params = {}) {
+    this.pane = pane;
+    this.p = { tf: "1D", candles: [], openLine: true, labels: "Small", prices: true, ...params };
+    this._view = {
+      zOrder: () => "top",
+      renderer: () => ({
+        draw: (target) => target.useMediaCoordinateSpace(({ context, mediaSize }) => this.draw(context, mediaSize)),
+      }),
+    };
+  }
+
+  attached({ series, requestUpdate }) {
+    this.series = series;
+    this.requestUpdate = requestUpdate;
+  }
+  detached() {
+    this.series = null;
+  }
+  updateAllViews() {}
+  paneViews() {
+    return [this._view];
+  }
+
+  draw(ctx, size) {
+    const pane = this.pane,
+      bars = pane.shown,
+      ts = pane.chart.timeScale(),
+      s = this.series;
+    const candles = this.p.candles || [];
+    if (!s || !bars?.length || !candles.length) return;
+    const lastX = ts.logicalToCoordinate(bars.length - 1);
+    if (lastX == null) return;
+    const spacing = ts.options().barSpacing || 6;
+    const w = Math.max(9, Math.min(40, spacing * 3));
+    const gap = Math.max(6, spacing * 2);
+    const y = (v) => s.priceToCoordinate(v);
+    const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#787b86";
+    const font = this.p.labels === "Normal" ? 12 : 10;
+    ctx.save();
+    candles.forEach((c, i) => {
+      const x = lastX + spacing * 2 + gap + i * (w + gap);
+      const [yo, yh, yl, yc] = [y(c.open), y(c.high), y(c.low), y(c.close)];
+      if ([yo, yh, yl, yc].some((v) => v == null)) return;
+      const up = c.close >= c.open;
+      // wick, then body
+      ctx.strokeStyle = WICK;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x + w / 2) + 0.5, yh);
+      ctx.lineTo(Math.round(x + w / 2) + 0.5, yl);
+      ctx.stroke();
+      ctx.fillStyle = up ? UP : DOWN;
+      const top = Math.min(yo, yc),
+        h = Math.max(1, Math.abs(yc - yo));
+      ctx.fillRect(Math.round(x), top, Math.round(w), h);
+      // the open line, for the candle that's forming, from where it opened
+      if (this.p.openLine && i === candles.length - 1) {
+        const startX = ts.logicalToCoordinate(pane.logicalOf ? pane.logicalOf(c.start) : 0);
+        if (startX != null && startX < x) {
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = muted;
+          ctx.beginPath();
+          ctx.moveTo(Math.max(0, startX), Math.round(yo) + 0.5);
+          ctx.lineTo(x, Math.round(yo) + 0.5);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      ctx.font = `${font}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      ctx.fillStyle = muted;
+      ctx.textAlign = "center";
+      if (this.p.labels !== "Off") ctx.fillText(this.p.tf, x + w / 2, Math.max(font + 2, yh - 6));
+      if (this.p.prices && i === candles.length - 1) {
+        ctx.textAlign = "left";
+        const fmt = (v) => pane.formatPrice(v);
+        const tx = x + w + 4;
+        if (tx + 40 < size.width) {
+          ctx.fillText(`H ${fmt(c.high)}`, tx, yh + font / 2);
+          ctx.fillText(`O ${fmt(c.open)}`, tx, yo + font / 2);
+          ctx.fillText(`L ${fmt(c.low)}`, tx, yl + font / 2);
+        }
+      }
+    });
+    ctx.restore();
+  }
+}

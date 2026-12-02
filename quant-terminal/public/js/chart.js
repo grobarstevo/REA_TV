@@ -14,6 +14,7 @@ import {
 } from "../lib/series.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
+import { PowerOfThree } from "./po3.js";
 import { chartLook } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
@@ -530,17 +531,19 @@ export class ChartPane {
     this.renderCompare();
     this.renderIndicators();
     this.drawings.update();
+    // Room right of the latest bar: 8 bars, more while PO3 draws its candles there.
+    const room = this.rightRoom || 8;
     if (resetView && this.shown.length)
       this.chart.timeScale().setVisibleLogicalRange({
         from: Math.max(0, this.shown.length - 160),
-        to: this.shown.length + 8,
+        to: this.shown.length + room,
       });
     if (!resetView && this.shown.length && (this.replay || atEnd)) {
       const w = prevRange ? Math.max(20, prevRange.to - prevRange.from) : 160;
       const n = this.shown.length;
       this.chart
         .timeScale()
-        .setVisibleLogicalRange({ from: n - w + 8, to: n + 8 });
+        .setVisibleLogicalRange({ from: n - w + room, to: n + room });
     }
     this.updateLegend();
   }
@@ -638,6 +641,7 @@ export class ChartPane {
     const ordered = [...this.cfg.indicators].sort((x, y) => depth(x) - depth(y));
     let paneIdx = 0;
     const paneOf = {};
+    let needRight = 8; // bars of room right of the latest bar (more while PO3 candles are drawn there)
     const markers = [];
     const barColorAt = new Map();
     for (const ind of ordered) {
@@ -660,6 +664,12 @@ export class ChartPane {
         this.main.attachPrimitive(rp);
         this.vpPrims.push(rp);
       }
+      if (res.po3) {
+        const po3 = new PowerOfThree(this, res.po3);
+        this.main.attachPrimitive(po3);
+        this.vpPrims.push(po3);
+        needRight = Math.max(needRight, 4 + 5 * res.po3.candles.length + (res.po3.prices ? 9 : 0)); // + room for its price labels
+      }
       if (res.sessionProfile) {
         const sp = new SessionVolumeProfile(this, res.sessionProfile);
         sp.keyOf = (t, period) => periodKey(t, period, sessionOf(this.cfg.symbol));
@@ -681,9 +691,9 @@ export class ChartPane {
           ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
           color,
           priceLineVisible: false,
-          lastValueVisible: pane > 0,
+          lastValueVisible: pane > 0 || out.axisLabel === true,
           crosshairMarkerVisible: false,
-          title: "",
+          title: out.axisLabel === true ? out.label || out.key : "",
         };
         const s = out.kind === "histogram"
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
@@ -696,6 +706,11 @@ export class ChartPane {
         for (const lv of def.levels || [])
           list[0].createPriceLine({ price: lv, color: css("--muted"), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
       this.indSeries.set(ind.uid, list);
+    }
+    // Room right of the latest bar for PO3's candles; changed only when it changes, so the view stays put.
+    if (this.rightRoom !== needRight) {
+      this.rightRoom = needRight;
+      this.chart.timeScale().applyOptions({ rightOffset: needRight });
     }
     // candle colours from indicators (Pine's barcolor), only on charts drawn from the real bars
     const recolor = ["candles", "hollow", "bars"].includes(this.cfg.type) ? barColorAt : new Map();

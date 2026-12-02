@@ -3,7 +3,7 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
-import { SESSIONS } from "./sessions.js";
+import { SESSIONS, nyOffsetSeconds } from "./sessions.js";
 
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
@@ -401,6 +401,7 @@ export function withSession(session, fn) {
 export function periodKey(t, period, session) {
   const clock = session === undefined ? sessionClock : (session && SESSIONS[session]) || null;
   if (clock) t = clock(t);
+  if (period === "4h") return `h${Math.floor(t / 14400)}`;
   const d = new Date(t * 1000);
   if (period === "day")
     return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;
@@ -623,6 +624,68 @@ function maDef(id, name, fn, extraInputs = []) {
   };
 }
 
+// ---------- HTF Power of Three and the NY opening range ----------
+// The higher-timeframe candles (by default the trading day: on CME futures 6pm to 5pm New York, so
+// 5pm to 4pm Chicago, with Sunday evening opening Monday's candle) built from the chart's own bars.
+// Returns the last `count`, oldest first, each { start, open, high, low, close }.
+export function htfCandles(bars, tf = "1D", count = 1) {
+  const period = { "1D": "day", "4H": "4h", "1W": "week" }[tf] || "day";
+  const out = [];
+  let key = null;
+  for (const b of bars) {
+    const k = periodKey(b.time, period);
+    if (k !== key) {
+      out.push({ start: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+      key = k;
+    } else {
+      const c = out[out.length - 1];
+      c.high = Math.max(c.high, b.high);
+      c.low = Math.min(c.low, b.low);
+      c.close = b.close;
+    }
+  }
+  return out.slice(-Math.max(1, count));
+}
+
+// The New York stock exchange's opening range: always 9:30 to 9:45 New York time (8:30 to 8:45
+// Chicago), whatever the chart's time zone, daylight saving included. Each bar gets the range of the
+// latest one that has finished, until the next one forms. NaN before the first.
+export function nyOpeningRange(bars, minutes = 15) {
+  const high = new Array(bars.length).fill(N),
+    low = new Array(bars.length).fill(N),
+    breaks = new Array(bars.length).fill(false);
+  let day = null, // the New York date of the range being built
+    hi = -Infinity,
+    lo = Infinity,
+    done = null; // { hi, lo } of the latest finished range
+  bars.forEach((b, i) => {
+    const local = b.time + nyOffsetSeconds(b.time); // New York clock time as UTC seconds
+    const d = Math.floor(local / 86400);
+    const sec = local - d * 86400;
+    const open = 9.5 * 3600,
+      end = open + minutes * 60;
+    if (sec >= open && sec < end) {
+      if (day !== d) {
+        day = d;
+        hi = -Infinity;
+        lo = Infinity;
+      }
+      hi = Math.max(hi, b.high);
+      lo = Math.min(lo, b.low);
+    } else if (day === d && sec >= end && Number.isFinite(hi)) {
+      if (!done || done.day !== d) {
+        done = { day: d, hi, lo };
+        breaks[i] = true; // a new range: don't join its line to yesterday's
+      }
+    }
+    if (done) {
+      high[i] = done.hi;
+      low[i] = done.lo;
+    }
+  });
+  return { high, low, breaks };
+}
+
 export const INDICATORS = [
   maDef("sma", "Moving Average (SMA)", (s, n) => sma(s, n)),
   maDef("ema", "Exponential Moving Average (EMA)", (s, n) => ema(s, n)),
@@ -749,6 +812,46 @@ export const INDICATORS = [
     calc: (bars) => {
       const c = source(bars, "close");
       return Object.fromEntries(GUPPY.map(([n]) => [`ema${n}`, ema(c, n)]));
+    },
+  },
+  {
+    // HTF Power of Three: the higher-timeframe candle (the trading day by default) drawn to the right
+    // of the latest bar, with its open as a dotted line from where it opened. On CME futures the day
+    // runs 6pm to 5pm New York (5pm to 4pm Chicago), Sunday evening opening Monday's candle.
+    id: "po3",
+    name: "HTF Power of Three (PO3)",
+    group: "Trend",
+    overlay: true,
+    inputs: [
+      { key: "tf", label: "Timeframe", type: "select", options: ["1D", "4H", "1W"], default: "1D" },
+      { key: "count", label: "Candles", type: "int", default: 1, min: 1, max: 5 },
+      { key: "openLine", label: "Open line", type: "select", options: ["Show", "Hide"], default: "Show" },
+      { key: "labels", label: "Label", type: "select", options: ["Small", "Normal", "Off"], default: "Small" },
+      { key: "prices", label: "Price labels", type: "select", options: ["Show", "Hide"], default: "Show" },
+    ],
+    outputs: [],
+    calc: (bars, p) => ({
+      po3: { tf: p.tf, candles: htfCandles(bars, p.tf, p.count), openLine: p.openLine !== "Hide", labels: p.labels, prices: p.prices !== "Hide" },
+    }),
+  },
+  {
+    // The NY stock exchange's opening range: always 9:30 to 9:45 New York time, whatever the chart's
+    // time zone or the symbol. Its high and low carry on, labelled on the price scale, until the next one.
+    id: "orbny",
+    name: "Opening Range Breakout, NY open (ORB 15)",
+    group: "Trend",
+    overlay: true,
+    noAutoscale: true,
+    intradayOnly: true,
+    inputs: [],
+    outputs: [
+      line("high", "ORB High", "#4caf50", { lineWidth: 2, axisLabel: true }),
+      line("low", "ORB Low", "#f44336", { lineWidth: 2, axisLabel: true }),
+    ],
+    calc: (bars) => {
+      if (bars.length > 1 && bars[1].time - bars[0].time > 900)
+        throw new Error("The ORB needs a chart of 15 minutes or less");
+      return nyOpeningRange(bars, 15);
     },
   },
   {

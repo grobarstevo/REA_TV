@@ -767,6 +767,9 @@ const REF = {
       );
     }),
   }),
+  // Drawn from the chart's own bars and tested on their own (test/po3-orb.test.js).
+  po3: null,
+  orbny: null,
   guppy: () =>
     Object.fromEntries(
       [3, 5, 8, 10, 12, 15, 30, 35, 40, 45, 50, 60].map((n) => [

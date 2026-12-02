@@ -53,4 +53,11 @@ The 8 indicators on my NQ1! chart in TradingView (from my [screenshot](../docs/p
 | 7 | S… Auto 13 2 close 20 0.5 100 0.4 1.5 0.5 0.5 Off 5 (name cut off) | BUY/SELL labels with numbers (33, 66, 47) | Need the full name and code |
 | 8 | Pivots Traditional Auto | Pivot levels | **Already built in** (Pivot Points Standard). Nothing to do |
 
+TradingView's own indicators I use (no code needed): Volume, Double EMA, EMA, Pivot Points Standard, Session Volume Profile HD and VWAP are all **built in**. Two more are **built now**:
+
+- **HTF Power of Three (PO3)**: the day's candle drawn right of the latest bar, with its open as a dotted line and its high, open and low beside it. On futures the day is 5pm to 4pm Chicago (6pm to 5pm New York), with Sunday 5pm opening Monday's candle and the week ending Friday 4pm. Settings: timeframe (1D, 4H, 1W), how many candles, open line, label size, price labels.
+- **ORB, NY open**: always the NY stock exchange's first 15 minutes, 9:30 to 9:45 New York (8:30 to 8:45 Chicago), whatever the chart's time zone. ORB High and ORB Low are labelled on the price scale and carry on until the next day's range. **TP1 to TP3 come from my ORB script** once it's in.
+
+Still to do from my folder: **clock + bar** merged into one indicator, the ORB's targets, and the rest of my scripts.
+
 To rebuild them exactly, the app needs two drawing features it doesn't have yet: **boxes** (for order blocks) and **labelled levels on the price scale** (ORB High, TP1). I'll add both when the first indicator that uses them comes in.
