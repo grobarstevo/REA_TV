@@ -22,7 +22,7 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 
 Install Claude Code from https://claude.com/claude-code, open it in a terminal in the folder where you want this (for example Documents), and paste this:
 
-> Install my trading setup from my GitHub repository grobarstevo/REA_TV (branch `ccr-4383961c-jlemgm` until it's merged, then `main`). Talk to me in plain words, one short step at a time, and run the commands yourself.
+> Install my trading setup from my private GitHub repository grobarstevo/REA_TV (its default branch). Talk to me in plain words, one short step at a time, and run the commands yourself.
 > 1. Check Node.js is 18 or newer (`node -v`). If not, ask me, then install it with `winget install --id OpenJS.NodeJS.LTS -e`.
 > 2. Get the repository into a folder called REA_TV here (git clone, or GitHub's Download ZIP if git isn't installed). Use the `quant-terminal` folder from my repository, not a fresh download from lewiswjackson.com, because mine has the NinjaTrader additions.
 > 3. In `REA_TV/quant-terminal`, run `node scripts/check.js` and fix anything that fails.
