@@ -17,6 +17,9 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **TradingView symbol names** like `CME_MINI:NQ1!`, `NYMEX:CL1!` and `COMEX:GC1!`.
 - **The tester's live spread** reads NinjaTrader's bid and ask for futures.
 - **Practice mode**: `node scripts/ninjatrader.js demo` serves made-up prices so everything can be tried without NinjaTrader. Charts say **PRACTICE DATA** while it's on.
+- **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. Paper trading uses contracts at their real dollar value per point. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
+
+See [AUDIT.md](AUDIT.md) for the full audit, scores and tomorrow's checklist.
 
 ## Installing on my Windows PC
 
@@ -33,4 +36,4 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus the NinjaTrader ones: 242 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 252 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
