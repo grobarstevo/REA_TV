@@ -71,7 +71,7 @@ class App {
             // Pivots Traditional Auto, and the clock panel. More join as my scripts are rewritten.
             { uid: newUid(), id: "po3", params: {} },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
-            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300 } },
+            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" } },
             { uid: newUid(), id: "orbny", params: {} },
             { uid: newUid(), id: "pivots", params: { period: "auto" } },
             { uid: newUid(), id: "clockbar", params: {} },

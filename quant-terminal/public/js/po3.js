@@ -3,14 +3,18 @@
 // high and low, a dotted line at the open from where the candle opened, the timeframe above it and,
 // optionally, its open, high, low and close beside it. Built from the chart's own bars, so it moves
 // with every tick.
-const UP = "rgba(76, 175, 80, 0.55)";
-const DOWN = "rgba(247, 140, 140, 0.85)";
-const WICK = "rgba(160, 165, 180, 0.9)";
+// My TradingView PO3 colours: light green / light pink bodies, grey wicks, a grey border on up
+// candles and black on down ones.
+const UP = "#a5d6a7";
+const DOWN = "#f8a5a5";
+const BORDER_UP = "#5d606b";
+const BORDER_DOWN = "#000000";
+const WICK = "#5d606b";
 
 export class PowerOfThree {
   constructor(pane, params = {}) {
     this.pane = pane;
-    this.p = { tf: "1D", candles: [], openLine: true, labels: "Small", prices: true, ...params };
+    this.p = { tf: "1D", candles: [], size: "Medium", openLine: true, hlLines: true, labels: "Small", prices: true, ...params };
     this._view = {
       zOrder: () => "top",
       renderer: () => ({
@@ -41,7 +45,8 @@ export class PowerOfThree {
     const lastX = ts.logicalToCoordinate(bars.length - 1);
     if (lastX == null) return;
     const spacing = ts.options().barSpacing || 6;
-    const w = Math.max(9, Math.min(40, spacing * 3));
+    const mult = { Small: 2, Medium: 3, Large: 4.5 }[this.p.size] || 3;
+    const w = Math.max(9, Math.min(60, spacing * mult));
     const gap = Math.max(6, spacing * 2);
     const y = (v) => s.priceToCoordinate(v);
     const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#787b86";
@@ -63,16 +68,25 @@ export class PowerOfThree {
       const top = Math.min(yo, yc),
         h = Math.max(1, Math.abs(yc - yo));
       ctx.fillRect(Math.round(x), top, Math.round(w), h);
-      // the open line, for the candle that's forming, from where it opened
-      if (this.p.openLine && i === candles.length - 1) {
+      ctx.strokeStyle = up ? BORDER_UP : BORDER_DOWN;
+      ctx.strokeRect(Math.round(x) + 0.5, Math.round(top) + 0.5, Math.round(w) - 1, Math.max(0, h - 1));
+      // the open line, and the high and low lines, for the candle that's forming, from where it opened
+      if (i === candles.length - 1 && (this.p.openLine || this.p.hlLines)) {
         const startX = ts.logicalToCoordinate(pane.logicalOf ? pane.logicalOf(c.start) : 0);
         if (startX != null && startX < x) {
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = muted;
-          ctx.beginPath();
-          ctx.moveTo(Math.max(0, startX), Math.round(yo) + 0.5);
-          ctx.lineTo(x, Math.round(yo) + 0.5);
-          ctx.stroke();
+          const level = (yy, dash) => {
+            ctx.setLineDash(dash);
+            ctx.strokeStyle = muted;
+            ctx.beginPath();
+            ctx.moveTo(Math.max(0, startX), Math.round(yy) + 0.5);
+            ctx.lineTo(x, Math.round(yy) + 0.5);
+            ctx.stroke();
+          };
+          if (this.p.openLine) level(yo, [3, 3]);
+          if (this.p.hlLines) {
+            level(yh, [1, 3]);
+            level(yl, [1, 3]);
+          }
           ctx.setLineDash([]);
         }
       }
@@ -85,8 +99,10 @@ export class PowerOfThree {
         const fmt = (v) => pane.formatPrice(v);
         const tx = x + w + 4;
         if (tx + 40 < size.width) {
+          ctx.fillStyle = "#ffffff";
           ctx.fillText(`H ${fmt(c.high)}`, tx, yh + font / 2);
           ctx.fillText(`O ${fmt(c.open)}`, tx, yo + font / 2);
+          if (Math.abs(yc - yo) > font + 2) ctx.fillText(`C ${fmt(c.close)}`, tx, yc + font / 2);
           ctx.fillText(`L ${fmt(c.low)}`, tx, yl + font / 2);
         }
       }

@@ -44,11 +44,11 @@ My scripts and settings screenshots are in my Google Drive folder **Indicators >
 
 | Indicator on my chart | Script | Status |
 |---|---|---|
-| PO3 (HTF Power of Three) | (no script: TradingView's) | **Done**, built in: the day's candle right of price, 5pm to 4pm Chicago on futures |
-| UT Bot 2 1 (my UT BOT Buy/Sell alerts) | UT BOT.txt, UT Bot Alerts.txt | **Done**: `quant-terminal/custom/ut-bot.js`, both scripts in one, matches the Pine script bar for bar |
-| UT Bot 2 300 | same | **Done**: the same indicator with ATR period 300 |
+| PO3 (HTF Power of Three) | (no script: TradingView's) | **Done**, built in, with my settings: 1 day (5pm to 4pm Chicago on futures), Medium, light green/pink body, OHLC prices, open line, L/H lines |
+| UT Bot 2 1 (my UT BOT Buy/Sell alerts) | UT BOT.txt, UT Bot Alerts.txt | **Done**: `quant-terminal/custom/ut-bot.js`, both scripts in one, matches the Pine script bar for bar. My style: Sell labels only, no stop line, no candle colours |
+| UT Bot 2 300 | same | **Done**: the same indicator with ATR period 300, Buy labels only |
 | ORB 15 0830-0844 | ORB.txt | **Done**, built in: always the NY open's first 15 minutes (the script has no targets; the TP1-TP3 on my chart come from another indicator) |
-| Pivots Traditional Auto | (TradingView's) | **Done**, built in |
+| Pivots Traditional Auto | (TradingView's) | **Done**, built in: Traditional, Auto, S5 to R5, all orange like mine |
 | Clock + Bar Countdown + % Change | Clock + Bar Countdown.txt (the file had the script twice) | **Done**, built in: one panel, Chicago clock with daylight saving by itself, bar countdown, day % change |
 | MSB-OB 9 0.33 tiny | MSB.txt | Next. Needs boxes added to the app |
 | Support and Resistance Levels with Breaks 8 5 30 | Support and Resistance.txt | Next |

@@ -825,13 +825,23 @@ export const INDICATORS = [
     inputs: [
       { key: "tf", label: "Timeframe", type: "select", options: ["1D", "4H", "1W"], default: "1D" },
       { key: "count", label: "Candles", type: "int", default: 1, min: 1, max: 5 },
+      { key: "size", label: "Size", type: "select", options: ["Small", "Medium", "Large"], default: "Medium" },
       { key: "openLine", label: "Open line", type: "select", options: ["Show", "Hide"], default: "Show" },
+      { key: "hlLines", label: "L/H lines", type: "select", options: ["Show", "Hide"], default: "Show" },
+      { key: "prices", label: "OHLC price", type: "select", options: ["Show", "Hide"], default: "Show" },
       { key: "labels", label: "Label", type: "select", options: ["Small", "Normal", "Off"], default: "Small" },
-      { key: "prices", label: "Price labels", type: "select", options: ["Show", "Hide"], default: "Show" },
     ],
     outputs: [],
     calc: (bars, p) => ({
-      po3: { tf: p.tf, candles: htfCandles(bars, p.tf, p.count), openLine: p.openLine !== "Hide", labels: p.labels, prices: p.prices !== "Hide" },
+      po3: {
+        tf: p.tf,
+        candles: htfCandles(bars, p.tf, p.count),
+        size: p.size,
+        openLine: p.openLine !== "Hide",
+        hlLines: p.hlLines !== "Hide",
+        labels: p.labels,
+        prices: p.prices !== "Hide",
+      },
     }),
   },
   {
@@ -858,7 +868,7 @@ export const INDICATORS = [
     inputs: [],
     outputs: [
       line("high", "ORB High", "#4caf50", { lineWidth: 2, axisLabel: true }),
-      line("low", "ORB Low", "#f44336", { lineWidth: 2, axisLabel: true }),
+      line("low", "ORB Low", "#ff5252", { lineWidth: 2, axisLabel: true }),
     ],
     calc: (bars) => {
       if (bars.length > 1 && bars[1].time - bars[0].time > 900)
@@ -2200,13 +2210,18 @@ export const INDICATORS = [
       },
     ],
     outputs: [
-      line("r3", "R3", "#ef5350", { lineWidth: 1 }),
-      line("r2", "R2", "#ef5350", { lineWidth: 1 }),
-      line("r1", "R1", "#ef5350", { lineWidth: 1 }),
+      // All orange, as on my TradingView chart (Traditional, Auto, S5 to R5)
+      line("r5", "R5", "#ff9800", { lineWidth: 1 }),
+      line("r4", "R4", "#ff9800", { lineWidth: 1 }),
+      line("r3", "R3", "#ff9800", { lineWidth: 1 }),
+      line("r2", "R2", "#ff9800", { lineWidth: 1 }),
+      line("r1", "R1", "#ff9800", { lineWidth: 1 }),
       line("p", "P", "#ff9800", { lineWidth: 1 }),
-      line("s1", "S1", "#26a69a", { lineWidth: 1 }),
-      line("s2", "S2", "#26a69a", { lineWidth: 1 }),
-      line("s3", "S3", "#26a69a", { lineWidth: 1 }),
+      line("s1", "S1", "#ff9800", { lineWidth: 1 }),
+      line("s2", "S2", "#ff9800", { lineWidth: 1 }),
+      line("s3", "S3", "#ff9800", { lineWidth: 1 }),
+      line("s4", "S4", "#ff9800", { lineWidth: 1 }),
+      line("s5", "S5", "#ff9800", { lineWidth: 1 }),
     ],
     calc: (bars, p) => pivotsOf(bars, p.period),
   },
@@ -2908,7 +2923,7 @@ function pivotsOf(bars, period) {
             ? "month"
             : "year";
   }
-  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3"];
+  const keys = ["p", "r1", "s1", "r2", "s2", "r3", "s3", "r4", "s4", "r5", "s5"];
   const out = Object.fromEntries(
     keys.map((k) => [k, new Array(bars.length).fill(N)]),
   );
@@ -2937,6 +2952,11 @@ function pivotsOf(bars, period) {
       out.s2[i] = P - (prev.h - prev.l);
       out.r3[i] = prev.h + 2 * (P - prev.l);
       out.s3[i] = prev.l - 2 * (prev.h - P);
+      // TradingView's Traditional R4/S4 and R5/S5
+      out.r4[i] = P * 3 + (prev.h - 3 * prev.l);
+      out.s4[i] = P * 3 - (3 * prev.h - prev.l);
+      out.r5[i] = P * 4 + (prev.h - 4 * prev.l);
+      out.s5[i] = P * 4 - (4 * prev.h - prev.l);
     }
   });
   return { ...out, breaks: colorsBreak };

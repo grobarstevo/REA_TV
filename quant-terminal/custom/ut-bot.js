@@ -3,8 +3,9 @@
 // which run the same logic, so this one has both: the trailing stop line, coloured candles, the
 // Heikin Ashi option, and the UT BOT Buy / UT BOT Sell alert signals.
 //
-// My TradingView settings are the defaults: Key value 2, ATR period 1 (the copy my alerts are on).
-// The second copy on my NQ chart uses Key value 2, ATR period 300.
+// My TradingView settings are the defaults: Key value 2, ATR period 1 (the copy my alerts are on),
+// showing only Sell labels, with no stop line and no candle colours. The second copy on my NQ chart
+// is Key value 2, ATR period 300, showing only Buy labels.
 //
 // Alerts: Create alert > this indicator > "UT BOT Buy" (or Sell) > greater than > 0 > Once per bar close.
 export default {
@@ -14,9 +15,10 @@ export default {
     { key: "keyValue", label: "Key value (sensitivity)", type: "float", default: 2, min: 0.1 },
     { key: "atrPeriod", label: "ATR period", type: "int", default: 1, min: 1 },
     { key: "heikin", label: "Signals from Heikin Ashi candles", type: "select", options: ["No", "Yes"], default: "No" },
-    { key: "stopLine", label: "Trailing stop line", type: "select", options: ["Show", "Hide"], default: "Show" },
-    { key: "candles", label: "Colour candles", type: "select", options: ["Yes", "No"], default: "Yes" },
-    { key: "labels", label: "Buy/Sell labels", type: "select", options: ["Show", "Hide"], default: "Show" },
+    { key: "stopLine", label: "Trailing stop line", type: "select", options: ["Hide", "Show"], default: "Hide" },
+    { key: "candles", label: "Colour candles", type: "select", options: ["No", "Yes"], default: "No" },
+    { key: "buyLabels", label: "Buy labels", type: "select", options: ["Hide", "Show"], default: "Hide" },
+    { key: "sellLabels", label: "Sell labels", type: "select", options: ["Show", "Hide"], default: "Show" },
   ],
   outputs: [
     { key: "stopLong", label: "Trailing stop (long)", kind: "line", color: "#4caf50" },
@@ -57,14 +59,13 @@ export default {
     };
     if (p.candles === "Yes")
       out.barColors = stop.map((v, i) => (Number.isFinite(v) ? (src[i] > v ? "#4caf50" : "#ff5252") : null));
-    if (p.labels !== "Hide")
-      out.markers = bars.flatMap((b, i) =>
-        buy[i]
-          ? [{ time: b.time, position: "belowBar", shape: "arrowUp", color: "#4caf50", text: "Buy" }]
-          : sell[i]
-            ? [{ time: b.time, position: "aboveBar", shape: "arrowDown", color: "#ff5252", text: "Sell" }]
-            : [],
-      );
+    out.markers = bars.flatMap((b, i) =>
+      buy[i] && p.buyLabels === "Show"
+        ? [{ time: b.time, position: "belowBar", shape: "arrowUp", color: "#4caf50", text: "Buy" }]
+        : sell[i] && p.sellLabels !== "Hide"
+          ? [{ time: b.time, position: "aboveBar", shape: "arrowDown", color: "#ff5252", text: "Sell" }]
+          : [],
+    );
     return out;
   },
 };
