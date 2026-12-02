@@ -12,6 +12,7 @@ import {
 import { INDICATORS, BY_ID, registerIndicator } from "../lib/indicators.js";
 import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
+import { renderOrderBook } from "./orderbook.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { moveSymbol, shownLists } from "./watchlist.js";
@@ -257,6 +258,7 @@ export function initPanels(app) {
       alerts: renderAlerts,
       calendar: renderCalendar,
       news: () => renderNews(side, app),
+      book: () => renderOrderBook(side, app),
     })[sideTab]();
   const renderBottom = () => {
     if (!bottomEl.classList.contains("collapsed"))
@@ -1699,6 +1701,7 @@ export function initPanels(app) {
     if (sym !== lastSymbol) {
       lastSymbol = sym;
       if (sideTab === "news") renderNews(side, app);
+      if (sideTab === "book") renderOrderBook(side, app);
       if (!bottomEl.classList.contains("collapsed") && bottomTab === "seasonals") renderSeasonals(bottom, app);
       if (!bottomEl.classList.contains("collapsed") && bottomTab === "financials") renderFinancials(bottom, app);
     }

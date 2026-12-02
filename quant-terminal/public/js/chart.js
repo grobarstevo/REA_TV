@@ -1040,11 +1040,14 @@ export class ChartPane {
   }
 
   poll() {
-    const kind = ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(
-      exchange(this.cfg.symbol),
-    )
-      ? 3000
-      : 10000;
+    // NinjaTrader runs on this computer, so its charts can refresh every second.
+    const kind = this.provider === "NinjaTrader"
+      ? 1000
+      : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(
+            exchange(this.cfg.symbol),
+          )
+        ? 3000
+        : 10000;
     const tick = async () => {
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5);

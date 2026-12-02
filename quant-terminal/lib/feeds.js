@@ -7,7 +7,8 @@
 //   {
 //     "alpaca":  { "keyId": "PK...", "secretKey": "...", "feed": "iex" },
 //     "polygon": { "apiKey": "..." },
-//     "oanda":   { "token": "...", "account": "practice" }
+//     "oanda":   { "token": "...", "account": "practice" },
+//     "ninjatrader": { "url": "http://127.0.0.1:8789" }
 //   }
 //
 //   Alpaca   US stocks. A free Alpaca account gives live prices on the IEX feed ("feed": "sip" if
@@ -18,6 +19,10 @@
 //   OANDA    Forex and metals, plus anything your account lists as OANDA:XAU_USD or OANDA:NAS100_USD.
 //            These are OANDA's own prices, not exchange data. "account" is "practice" for a free
 //            demo account's token or "live" for a real account's; each only works on its own server.
+//   NinjaTrader  CME futures (NQ, ES, CL, GC and the rest) live from your own NinjaTrader 8 data
+//            connection, plus the order book. No key: the add-on in ninjatrader/ runs inside
+//            NinjaTrader on this computer and only answers this computer. "contracts":
+//            { "NQ": "NQ 03-27" } picks a contract instead of NinjaTrader's front month.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -75,13 +80,28 @@ const oandaCfg = () => {
 };
 const oandaHost = () => (oandaCfg()?.account === "live" ? OANDA.live : OANDA.practice);
 export const hasOanda = () => Boolean(oandaCfg());
+// NinjaTrader's add-on only listens on this computer, so only a 127.0.0.1 or localhost address is used.
+const NT_URL = "http://127.0.0.1:8789";
+const ntCfg = () => {
+  const n = feedConfig().ninjatrader;
+  if (!n || n.enabled === false) return null;
+  const o = n === true ? {} : n;
+  const url = String(o.url || NT_URL).replace(/\/+$/, "");
+  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url)) {
+    console.error(`data/feeds.json: ninjatrader.url must look like ${NT_URL}, so NinjaTrader is off`);
+    return null;
+  }
+  const contracts = o.contracts && typeof o.contracts === "object" ? o.contracts : {};
+  return { url, contracts };
+};
+export const hasNinjaTrader = () => Boolean(ntCfg());
 // Names only: the keys themselves never leave this module.
 export const configured = () =>
-  [alpacaCfg() && "alpaca", polygonCfg() && "polygon", oandaCfg() && "oanda"].filter(Boolean);
+  [alpacaCfg() && "alpaca", polygonCfg() && "polygon", oandaCfg() && "oanda", ntCfg() && "ninjatrader"].filter(Boolean);
 export const alpacaName = () =>
   `Alpaca (${String(alpacaCfg()?.feed || "iex").toUpperCase()})`;
 // Every name a key provider can show on a chart, so fallback notes can say "your key".
-export const isKeyProvider = (name) => /^(Alpaca|Polygon|OANDA)\b/.test(String(name));
+export const isKeyProvider = (name) => /^(Alpaca|Polygon|OANDA|NinjaTrader)\b/.test(String(name));
 
 // ---------- requests ----------
 const feedError = (message, status) =>
@@ -340,13 +360,83 @@ export async function polygonFuturesCandles(contract, tf, limit) {
   return finish(out, base, tf, limit);
 }
 
-// Sources to try before Yahoo's delayed chart for a CME future. The provider name carries the
-// contract, so the chart's legend shows which one it is.
-export function futuresChain(root, tf, limit) {
-  if (!polygonCfg()) return [];
-  const contract = frontContract(root);
-  return [[`Polygon ${contract}`, () => polygonFuturesCandles(contract, tf, limit)]];
+// Sources to try before Yahoo's delayed chart for a CME future: your NinjaTrader first, then your
+// Polygon key. Polygon's contract is worked out here for the quarterly equity index futures only.
+export function futuresChain(root, tf, limit, { polygon = true } = {}) {
+  const chain = [];
+  if (ntCfg()) chain.push(["NinjaTrader", () => ninjaTraderCandles(root, tf, limit)]);
+  if (polygonCfg() && polygon) {
+    const contract = frontContract(root);
+    chain.push([`Polygon ${contract}`, () => polygonFuturesCandles(contract, tf, limit)]);
+  }
+  return chain;
 }
+
+// ---------- NinjaTrader (CME futures and the order book, from your own NinjaTrader 8) ----------
+// The add-on (ninjatrader/QuantTerminalBridge.cs) answers on this computer only. A first chart can
+// take a while: NinjaTrader may download its history first.
+const NT_BARS_TIMEOUT_MS = Number(process.env.QT_NT_TIMEOUT_MS) || 35000;
+const NT_LAST = new Map(); // root -> { name, demo } of the contract NinjaTrader charted last
+
+async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
+  const k = ntCfg();
+  if (!k) throw feedError("NinjaTrader isn't set up in data/feeds.json");
+  let res;
+  try {
+    res = await fetch(`${k.url}${pathname}?${new URLSearchParams(params)}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    throw feedError(
+      e.name === "TimeoutError"
+        ? "NinjaTrader didn't answer in time"
+        : "NinjaTrader isn't running, or its Quant Terminal add-on is off",
+      e.name === "TimeoutError" ? "timeout" : e.cause?.code,
+    );
+  }
+  let j = null;
+  try {
+    j = await res.json();
+  } catch {
+    /* no body */
+  }
+  if (!res.ok) throw feedError(`NinjaTrader says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status);
+  return j || {};
+}
+
+const ntTarget = (root) => {
+  const pin = ntCfg()?.contracts?.[root];
+  return pin ? { instrument: String(pin) } : { root };
+};
+
+// Bars straight from NinjaTrader at the chart's own size (seconds, minutes, hours, days). Weekly,
+// monthly and multi-day charts are built from its daily bars, the same way as every other source.
+export async function ninjaTraderCandles(root, tf, limit) {
+  const { n, unit } = parseTf(tf);
+  const native =
+    unit === "s" ? ["second", n] : unit === "m" ? ["minute", n] : unit === "h" ? ["minute", n * 60] : unit === "D" && n === 1 ? ["day", 1] : null;
+  const [type, value] = native || ["day", 1];
+  const perBar = native ? 1 : unit === "W" ? 5 * n : unit === "M" ? 23 * n : n; // trading days in one bar
+  const count = Math.min(limit * perBar + (native ? 0 : perBar + 5), 50000);
+  const j = await ntGet("/bars", { ...ntTarget(root), type, value, count }, NT_BARS_TIMEOUT_MS);
+  if (j.instrument) NT_LAST.set(root, { name: String(j.instrument), demo: Boolean(j.demo) });
+  const out = [];
+  for (const r of Array.isArray(j.bars) ? j.bars : []) {
+    if (!Array.isArray(r) || r.length < 5) continue;
+    const [t, o, h, l, c, v] = r.map(Number);
+    if (![t, o, h, l, c].every(Number.isFinite)) continue;
+    out.push({ time: t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
+  }
+  return finish(out, native ? tf : "1D", tf, limit);
+}
+
+// The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root.
+export const ninjaTraderContract = (root) => NT_LAST.get(root) || null;
+
+export const ninjaTraderQuote = (root) => ntGet("/quote", ntTarget(root));
+
+export const ninjaTraderDepth = (root, levels = 10) => ntGet("/depth", { ...ntTarget(root), levels });
 
 // ---------- OANDA (forex, metals, your account's other instruments) ----------
 const OANDA_TF = { "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D" };
@@ -412,6 +502,7 @@ export function probes() {
           Authorization: `Bearer ${polygonCfg().apiKey}`,
         },
       );
+  if (ntCfg()) out["NinjaTrader (your add-on)"] = () => ntGet("/health", {});
   if (oandaCfg())
     out["OANDA (your key)"] = () =>
       getFeed("OANDA", `${oandaHost()}/v3/instruments/EUR_USD/candles?granularity=D&count=1`, {

@@ -8,7 +8,7 @@
 //   Stocks  US:AAPL           Your Alpaca / Polygon key -> Yahoo (when it isn't rate limiting you) -> Nasdaq
 //   Forex   FX:EURUSD         Your OANDA key -> Yahoo -> Kraken
 //   OANDA   OANDA:XAU_USD     Your OANDA key only (any instrument your account lists)
-//   Futures CME:NQ1!          Your Polygon key (data/feeds.json) -> Yahoo, about 10 minutes delayed
+//   Futures CME:NQ1!          Your NinjaTrader -> your Polygon key (data/feeds.json) -> Yahoo, about 10 minutes delayed
 //   Global  YAHOO:^FTSE       Yahoo only (indices, futures, non-US stocks)
 //   Deriv   DERIV:R_75        Deriv's public feed (synthetic indices, its forex, metals and OTC indices)
 //
@@ -41,14 +41,32 @@ const METALS = {
   XAUUSD: { name: "Gold / USD", word: "GOLD", yahoo: "GC=F", token: "PAXG" },
   XAGUSD: { name: "Silver / USD", word: "SILVER", yahoo: "SI=F" },
 };
-// CME equity index futures as continuous front-month charts, TradingView-style (NQ1!). The public
-// chart is Yahoo's, about 10 minutes behind; your own Polygon key (data/feeds.json) charts the live contract.
+// CME Group futures as continuous front-month charts, TradingView-style (NQ1!, CL1!, GC1!). The public
+// chart is Yahoo's, about 10 minutes behind. Your own NinjaTrader (data/feeds.json) charts every one
+// of them live; your own Polygon key charts the quarterly equity index ones (index: true) live.
 export const FUTURES = {
-  NQ: { name: "E-mini Nasdaq-100 futures", yahoo: "NQ=F" },
-  MNQ: { name: "Micro E-mini Nasdaq-100 futures", yahoo: "MNQ=F" },
-  ES: { name: "E-mini S&P 500 futures", yahoo: "ES=F" },
-  MES: { name: "Micro E-mini S&P 500 futures", yahoo: "MES=F" },
+  NQ: { name: "E-mini Nasdaq-100 futures", yahoo: "NQ=F", index: true },
+  MNQ: { name: "Micro E-mini Nasdaq-100 futures", yahoo: "MNQ=F", index: true },
+  ES: { name: "E-mini S&P 500 futures", yahoo: "ES=F", index: true },
+  MES: { name: "Micro E-mini S&P 500 futures", yahoo: "MES=F", index: true },
+  YM: { name: "E-mini Dow futures", yahoo: "YM=F", index: true },
+  MYM: { name: "Micro E-mini Dow futures", yahoo: "MYM=F", index: true },
+  RTY: { name: "E-mini Russell 2000 futures", yahoo: "RTY=F", index: true },
+  M2K: { name: "Micro E-mini Russell 2000 futures", yahoo: "M2K=F", index: true },
+  CL: { name: "Crude oil futures", yahoo: "CL=F" },
+  MCL: { name: "Micro crude oil futures", yahoo: "MCL=F" },
+  NG: { name: "Natural gas futures", yahoo: "NG=F" },
+  GC: { name: "Gold futures", yahoo: "GC=F" },
+  MGC: { name: "Micro gold futures", yahoo: "MGC=F" },
+  SI: { name: "Silver futures", yahoo: "SI=F" },
+  HG: { name: "Copper futures", yahoo: "HG=F" },
+  ZN: { name: "10-year Treasury note futures", yahoo: "ZN=F" },
+  ZB: { name: "30-year Treasury bond futures", yahoo: "ZB=F" },
+  "6E": { name: "Euro FX futures", yahoo: "6E=F" },
+  "6B": { name: "British pound futures", yahoo: "6B=F" },
 };
+// TradingView's exchange names for these, so symbols copied from TradingView work as they are.
+const FUT_PREFIX = /^(?:CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX):/;
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- plumbing ----------
@@ -254,8 +272,9 @@ export async function resolve(raw) {
     .toUpperCase()
     .replace(/\s+/g, "");
   if (!input) throw badInput("Empty symbol");
-  // NQ1!, CME_MINI:NQ1!, MNQ: futures. A bare root that is also a US stock ticker (ES) stays the stock.
-  const fut = /^(CME(?:_MINI)?:)?([A-Z]{2,3})(1!)?$/.exec(input);
+  // NQ1!, CME_MINI:NQ1!, NYMEX:CL1!, MNQ: futures. A bare root that is also a US stock ticker (ES, CL)
+  // stays the stock; NQ1! or CL1! is always the future.
+  const fut = /^((?:CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX):)?([A-Z0-9]{2,3})(1!)?$/.exec(input);
   if (fut && FUTURES[fut[2]] && (fut[1] || fut[3] || !(await usTickerSet()).has(fut[2])))
     return { id: `CME:${fut[2]}1!`, exchange: "CME", ticker: `${fut[2]}1!` };
   // BTCUSDT.P, BTC.P, BTCPERP, BINANCE:ETHUSDT.P: crypto perpetual futures, TradingView's ".P".
@@ -1207,7 +1226,8 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       notes: [],
     };
   }
-  return cached(`candles:${sym.id}:${tf}:${limit}`, ttlFor(tf), async () => {
+  const ttl = sym.exchange === "CME" && feeds.hasNinjaTrader() ? 750 : ttlFor(tf);
+  return cached(`candles:${sym.id}:${tf}:${limit}`, ttl, async () => {
     const t = sym.ticker;
     const notes = [];
     let chain;
@@ -1260,7 +1280,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       chain = [["OANDA", () => feeds.oandaCandles(t, tf, limit)]];
     } else if (sym.exchange === "CME" && FUTURES[t.replace(/1!$/, "")]) {
       const root = t.replace(/1!$/, "");
-      chain = feeds.futuresChain(root, tf, limit).concat([
+      chain = feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
         ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit)],
       ]);
     } else if (sym.exchange === "US") {
@@ -1295,8 +1315,16 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
     }
     if (res.provider === "Yahoo (delayed)")
       notes.push(
-        "Delayed about 10 minutes, because CME charges for live futures data. Your own Polygon futures key in data/feeds.json makes it live.",
+        "Delayed about 10 minutes, because CME charges for live futures data. Your own NinjaTrader (ninjatrader/README.md) or Polygon futures key in data/feeds.json makes it live.",
       );
+    if (sym.exchange === "CME" && res.provider === "NinjaTrader") {
+      const c = feeds.ninjaTraderContract(t.replace(/1!$/, ""));
+      notes.push(
+        c?.demo
+          ? "PRACTICE DATA from the demo bridge (ninjatrader/mock-bridge.js). These prices are made up."
+          : `Live from your NinjaTrader connection${c ? `, contract ${c.name}` : ""}. For your own screen only.`,
+      );
+    }
     if (sym.exchange === "CME" && res.provider.startsWith("Polygon "))
       notes.push(
         `Front contract ${res.provider.slice(8)} from your Polygon key, not joined to older contracts. Whether it's live depends on your Polygon futures plan.`,
@@ -1414,11 +1442,43 @@ export async function getSpread(rawSymbol) {
     if (j.error?.length) throw new Error(`Kraken: ${j.error.join(", ")}`);
     const r = Object.values(j.result)[0];
     [bid, ask, source] = [+r.b[0], +r.a[0], "Kraken"];
-  } else throw badInput("A live spread is only published for crypto (Binance, Bybit, BloFin, Coinbase and Kraken). Enter one by hand for this market.");
+  } else if (sym.exchange === "CME" && FUTURES[sym.ticker.replace(/1!$/, "")] && feeds.hasNinjaTrader()) {
+    const r = await feeds.ninjaTraderQuote(sym.ticker.replace(/1!$/, ""));
+    [bid, ask, source] = [+r.bid, +r.ask, `NinjaTrader ${r.instrument || ""}`.trim()];
+  } else throw badInput("A live spread is only published for crypto (Binance, Bybit, BloFin, Coinbase and Kraken), and for CME futures with NinjaTrader connected. Enter one by hand for this market.");
   if (!(bid > 0 && ask >= bid)) throw new Error(`${source} sent no usable bid and ask`);
   return { symbol: sym.id, bid, ask, spreadPct: (200 * (ask - bid)) / (ask + bid), source };
 }
 
+// The order book (Level 2) for a CME future, from your NinjaTrader. Bids best (highest) first,
+// asks best (lowest) first, each [price, size].
+export async function getDepth(rawSymbol, levels = 10) {
+  const sym = await resolve(rawSymbol);
+  const root = sym.ticker.replace(/1!$/, "");
+  if (sym.exchange !== "CME" || !FUTURES[root])
+    throw badInput("The order book comes from NinjaTrader, for CME futures like NQ1!, ES1! or CL1!.");
+  if (!feeds.hasNinjaTrader())
+    throw badInput("The order book needs NinjaTrader with the Quant Terminal add-on. See ninjatrader/README.md.");
+  const n = Math.max(1, Math.min(Number(levels) || 10, 50));
+  const j = await feeds.ninjaTraderDepth(root, n);
+  const side = (rows, dir) =>
+    (Array.isArray(rows) ? rows : [])
+      .map((r) => (Array.isArray(r) ? [Number(r[0]), Number(r[1])] : [NaN, NaN]))
+      .filter(([p, q]) => Number.isFinite(p) && p > 0 && Number.isFinite(q) && q >= 0)
+      .sort((a, b) => dir * (a[0] - b[0]))
+      .slice(0, n);
+  const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+  return {
+    symbol: sym.id,
+    instrument: j.instrument || null,
+    demo: Boolean(j.demo),
+    tickSize: num(j.tickSize),
+    bids: side(j.bids, -1),
+    asks: side(j.asks, 1),
+    last: num(j.last),
+    time: num(j.time),
+  };
+}
 export async function search(q) {
   const query = String(q || "")
     .trim()
@@ -1440,7 +1500,7 @@ export async function search(q) {
       type: "your feed",
       exchange: "OANDA",
     });
-  const root = query.replace(/^CME(_MINI)?:/, "").replace(/1!?$/, "");
+  const root = query.replace(FUT_PREFIX, "").replace(/1!?$/, "");
   for (const [t, f] of Object.entries(FUTURES))
     if (
       (root.length >= 2 && t.startsWith(root)) ||

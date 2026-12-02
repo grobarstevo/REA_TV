@@ -247,6 +247,7 @@ async function handle(req, res) {
       return send(res, 200, await data.resolve(q.symbol));
     if (p === "/api/search") return send(res, 200, await data.search(q.q));
     if (p === "/api/spread") return send(res, 200, await data.getSpread(q.symbol));
+    if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
     if (p === "/api/candles")
       return send(
         res,

@@ -1137,3 +1137,25 @@ body.has-ribbon .main { height: calc(100% - 90px); }
 .ptq-brand h4 { font-family: "Fragment Mono", ui-monospace, monospace; font-weight: 400; text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; color: #a4a9b4; margin: 16px 0 8px; }
 .tester.ptq-brand .left { border-right-color: rgba(255, 255, 255, 0.1); }
 .tabs button[data-tab="ptq"] { color: #6cb8ff; font-weight: 600; }
+
+/* ---------- order book (Level 2 from NinjaTrader) ---------- */
+/* Five side tabs: a little less padding, and the row scrolls rather than widening the page. */
+#sideTabs { overflow-x: auto; scrollbar-width: none; }
+#sideTabs::-webkit-scrollbar { display: none; }
+#sideTabs button { padding: 0 6px; }
+.ob-src { color: var(--muted); font-size: 12px; }
+.ob-demo { color: var(--gold); background: var(--gold-soft); border-radius: 4px; padding: 1px 6px; font-weight: 600; font-size: 11px; letter-spacing: 0.04em; }
+.ob-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.ob-table th { color: var(--muted); font-weight: 500; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.ob-table td { padding: 2px 8px; width: 33%; }
+.ob-px { text-align: center; color: var(--text); }
+.ob-ask .ob-px { color: var(--down); }
+.ob-bid .ob-px { color: var(--up); }
+.ob-size { position: relative; }
+.ob-size span { position: relative; }
+.ob-bid .ob-size { text-align: right; }
+.ob-bar { position: absolute; top: 2px; bottom: 2px; opacity: 0.22; border-radius: 2px; }
+.ob-bar.bid { right: 0; background: var(--up); }
+.ob-bar.ask { left: 0; background: var(--down); }
+.ob-mid td { text-align: center; color: var(--muted); padding: 4px 8px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.ob-foot { color: var(--muted); font-size: 12px; }
