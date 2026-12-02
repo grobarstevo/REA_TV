@@ -61,8 +61,13 @@ export function checkToken(req) {
   return Boolean(c) && got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
-// What the phone's "Can't reach your PC" page needs: where the always-on copy is. Nothing secret.
-export const publicInfo = () => (role() === "primary" ? { standby: peerConfig().peer } : {});
+// What the phone needs to switch by itself (nothing secret): on the PC, where the always-on copy
+// is; on the cloud copy, where the PC is and whether it's answering again.
+export async function publicInfo() {
+  if (role() === "primary") return { standby: peerConfig().peer };
+  if (role() === "standby") return { primary: peerConfig().peer, primaryUp: await peerAlive() };
+  return {};
+}
 
 export function workspace() {
   const state = store.read("state", {});

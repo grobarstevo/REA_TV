@@ -114,6 +114,23 @@ class App {
     $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
   }
 
+  // On the cloud copy: go back to the PC (live) as soon as it answers again.
+  watchForPc() {
+    if (this.pcWatch) return;
+    this.pcWatch = setInterval(async () => {
+      try {
+        const j = await api.get("/api/peer/public");
+        if (j.primaryUp && /^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(j.primary || "")) {
+          clearInterval(this.pcWatch);
+          this.toast("Your PC is back: switching to live data.");
+          setTimeout(() => location.replace(j.primary), 1200);
+        }
+      } catch {
+        /* keep watching */
+      }
+    }, 10000);
+  }
+
   // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
   // to show it, unless a change made here is still waiting to be saved.
   async checkStamp() {
@@ -139,14 +156,17 @@ class App {
     } catch {
       s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
     }
-    const state = !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const state = s.standby ? "cloud" : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", "Live data · Bridge connected. Futures are live from NinjaTrader."],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
       down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
+      cloud: ["off", "BRIDGE OFF", "Your always-on cloud copy: your PC can't be reached, so futures are about 10 minutes delayed. This switches back to your PC by itself when it's on again."],
     }[state];
+    document.body.classList.toggle("is-standby", state === "cloud");
+    if (state === "cloud") this.watchForPc();
     const btn = $("#bridgeBtn");
     btn.className = `bridge-pill ${cls}`;
     btn.querySelector("b").textContent = main;

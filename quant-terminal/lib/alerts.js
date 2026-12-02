@@ -150,7 +150,7 @@ export function describe(a, symbol = a.symbol) {
 async function sendWebhook(url, text, payload) {
   let body;
   const host = new URL(url).host;
-  if (host.includes("discord")) body = { content: text };
+  if (host.includes("discord")) body = { content: text, username: "Quant Terminal" };
   else if (host.includes("slack.com")) body = { text };
   else if (host.includes("telegram.org")) body = { text };
   else body = { text, content: text, ...payload };

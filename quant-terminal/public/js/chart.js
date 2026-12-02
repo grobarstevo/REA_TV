@@ -145,7 +145,7 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="pane-msg hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     this.countdownEl = el.querySelector(".bar-countdown");

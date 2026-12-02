@@ -6,7 +6,7 @@ Quant Terminal keeps running on my **home PC**, with NinjaTrader. My phone and l
 
 - **BRIDGE ON** (NinjaTrader running on the PC): live futures, the same as on the PC.
 - **BRIDGE OFF**: everything still works, with futures about 10 minutes delayed.
-- **PC off**: the phone shows "Can't reach your PC", with a button to the always-on cloud copy (delayed data) once that's set up ([CLOUD.md](CLOUD.md)).
+- **PC off**: the phone switches to the always-on cloud copy by itself (delayed data, with a small "Delayed · cloud copy" tag on the charts), and back to the PC when it's on again ([CLOUD.md](CLOUD.md)). Without the cloud copy set up, it says "Can't reach your PC".
 
 Nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires.
 
@@ -37,7 +37,7 @@ On the **phone** (and the laptop):
 
 To stop sharing it: `node scripts/remote.js off`. To see what's shared: `node scripts/remote.js status`.
 
-Alerts already reach the phone through Telegram or Discord: add the link in an alert's "Also send to" box.
+Every alert reaches the phone through Discord: Settings > **Alerts to my phone** (steps in [CLOUD.md](CLOUD.md#alerts-on-my-phone-through-discord)).
 
 ## The phone screens (next project, after the PC works)
 

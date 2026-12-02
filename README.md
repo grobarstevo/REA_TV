@@ -26,8 +26,8 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **My watchlist** is built in, and the app opens on NQ1! 5-minute.
 - **Views and Save**: tabs above the charts hold saved sets of charts ("NQ scalping", "Gold"...). **Save** syncs views, watchlists, drawings, settings and alerts to my OneDrive (or Dropbox or Google Drive) folder, and Quant Terminal on another computer picks up where I left off.
 - **Phone and laptop through Tailscale**: `node scripts/remote.js setup` shares it with my own devices only, and Chrome installs it as an app. See [PHONE.md](PHONE.md).
-- **Alerts to my phone, always**: Settings > Alerts to my phone sends every alert to my Telegram or Discord, on top of any alert's own link.
-- **Always-on cloud copy** (Google Cloud free tier): my phone keeps working with delayed data while the PC is off, and the cloud copy's alerts take over then, so every alert reaches my phone once. See [CLOUD.md](CLOUD.md).
+- **Alerts to my phone, always**: Settings > Alerts to my phone sends every alert to my Discord (or Telegram), on top of any alert's own link.
+- **Always-on cloud copy** (Google Cloud free tier): my phone switches to it by itself with delayed data while the PC is off (and back when the PC is on), and the cloud copy's alerts take over then, so every alert reaches my phone once. See [CLOUD.md](CLOUD.md).
 - **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
 - **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. Paper trading uses contracts at their real dollar value per point. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
@@ -47,7 +47,7 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 > 7. Run `node scripts/launch.js`, give me the address, and show me the Book tab on NQ1!.
 > 8. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
 > 9. Once everything above works, set up Tailscale with me (PHONE.md): ask me to install it and sign in, then run `node scripts/remote.js setup` and give me the phone address.
-> 10. Then the always-on Google Cloud copy with me (CLOUD.md), step by step, and add my Telegram link in Settings > Alerts to my phone.
+> 10. Then the always-on Google Cloud copy with me (CLOUD.md), step by step, and add my Discord link in Settings > Alerts to my phone.
 
 ## Checks
 

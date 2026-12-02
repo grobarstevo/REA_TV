@@ -102,7 +102,9 @@ test("a change made while the PC was off reaches it when it's back", async () =>
   await until(async () => (await get(cloudPort, "/api/health")).peer?.alertsRunning === false);
 });
 
-test("the phone's can't-reach page learns where the cloud copy is, from the PC only", async () => {
+test("the phone learns where the cloud copy is from the PC, and from the cloud copy when the PC is back", async () => {
   assert.deepEqual(await get(pcPort, "/api/peer/public"), { standby: `http://127.0.0.1:${cloudPort}` });
-  assert.deepEqual(await get(cloudPort, "/api/peer/public"), {});
+  assert.deepEqual(await get(cloudPort, "/api/peer/public"), { primary: `http://127.0.0.1:${pcPort}`, primaryUp: true });
+  assert.equal((await get(cloudPort, "/api/bridge")).standby, true);
+  assert.equal((await get(pcPort, "/api/bridge")).standby, false);
 });

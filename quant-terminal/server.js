@@ -267,7 +267,7 @@ async function handle(req, res) {
     if (p === "/api/search") return send(res, 200, await data.search(q.q));
     if (p === "/api/spread") return send(res, 200, await data.getSpread(q.symbol));
     if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
-    if (p === "/api/bridge") return send(res, 200, await feeds.ninjaTraderStatus());
+    if (p === "/api/bridge") return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby() });
     if (p === "/api/candles")
       return send(
         res,
@@ -440,7 +440,7 @@ async function handle(req, res) {
     // When the workspace was last changed: open pages reload when another device changed it.
     if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read("state", {}).savedAt) || 0 });
     // The always-on cloud copy and the PC (lib/peer.js).
-    if (p === "/api/peer/public") return send(res, 200, peer.publicInfo());
+    if (p === "/api/peer/public") return send(res, 200, await peer.publicInfo());
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       if (p === "/api/peer/ping") return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt });

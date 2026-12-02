@@ -5,7 +5,7 @@ A second Quant Terminal on Google Cloud's free server, so my phone still works w
 ## How it works
 
 - **PC on:** my phone opens the PC's Quant Terminal, live through the bridge. The PC sends my alerts to my phone.
-- **PC off:** the phone's "Can't reach your PC" page has an **Open the always-on copy** button, with the same charts, watchlists and views on delayed data. The cloud copy sends my alerts to my phone.
+- **PC off:** the phone switches to the always-on copy by itself, with the same charts, watchlists and views on delayed data. Each chart shows a small **Delayed · cloud copy** tag in its corner, and the top button reads red **BRIDGE OFF**. When the PC is back, the phone switches back to it (live) by itself. The cloud copy sends my alerts to my phone meanwhile.
 - **Every alert reaches my phone once:** from the PC while it's on, from the cloud copy while it's off. The cloud copy checks the PC every few seconds, and its alerts wait while the PC answers.
 - **The two stay in step:** a change on either reaches the other within seconds, or within a minute of the PC coming back. Whichever was changed last wins.
 - **Private:** only my own devices on my Tailscale network can reach either copy, and the two copies share a secret key between them. My data feed keys stay on the PC.
@@ -59,9 +59,19 @@ It copies the app (not my data folder), links the server and the PC with a secre
 
 ### 5. Check it
 
-1. Settings > **Alerts to my phone**: add my Telegram or Discord link and press **Send a test**. Both copies use it.
-2. Turn the PC off (or quit Quant Terminal), and open Quant Terminal on the phone. It says "Can't reach your PC" with **Open the always-on copy**. That opens my charts, on delayed data.
+1. Settings > **Alerts to my phone**: add my Discord link (below) and press **Send a test**. Both copies use it.
+2. Turn the PC off (or quit Quant Terminal), and open Quant Terminal on the phone. It switches to the always-on copy by itself, with the **Delayed · cloud copy** tag on the charts. Turn the PC back on, and it switches back.
 3. `node scripts/cloud.js status` on the PC, once it's back on, says the cloud copy's alerts are waiting again.
+
+## Alerts on my phone through Discord
+
+1. In the Discord app, make a server for myself (the **+** on the left, then **Create My Own**), or use one I have.
+2. Pick a channel (for example `#alerts`), open its settings (the gear), then **Integrations** > **Webhooks** > **New Webhook**.
+3. Name it `Quant Terminal`, press **Copy Webhook URL**.
+4. In Quant Terminal: Settings > **Alerts to my phone**, paste it, press **Send a test**, then **Save**.
+5. In Discord on my phone, make sure notifications are on for that channel.
+
+The link works like a password for that channel: I paste it only into Quant Terminal's Settings, never into a chat. Alerts arrive as messages from "Quant Terminal", from the PC while it's on and from the cloud copy while it's off.
 
 ## Good to know
 
