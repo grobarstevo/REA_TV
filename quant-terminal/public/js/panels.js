@@ -11,6 +11,7 @@ import {
 } from "./api.js";
 import { INDICATORS, BY_ID, registerIndicator, withSession } from "../lib/indicators.js";
 import { sessionOf } from "../lib/sessions.js";
+import { contractOf, toTick, futuresPnl } from "../lib/contracts.js";
 import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { renderOrderBook } from "./orderbook.js";
@@ -1327,12 +1328,16 @@ export function initPanels(app) {
     const rp = acct ? null : replayPane();
     const signed = side === "buy" ? qty : -qty;
     const pos = p.positions[sym] || { qty: 0, avg: 0 };
-    const fee = Math.abs(qty * px) * (p.feePct / 100);
+    // Futures trade in contracts: a point is worth the contract's point value, the fee is per
+    // contract, and only profit, loss and fees move cash (no one pays the full contract value).
+    const spec = contractOf(sym);
+    const mult = spec ? spec.pointValue : 1;
+    const fee = spec ? Math.abs(qty) * futFee(p) : Math.abs(qty * px) * (p.feePct / 100);
     let realized = 0;
     if (pos.qty !== 0 && Math.sign(pos.qty) !== Math.sign(signed)) {
       const closing =
         Math.sign(signed) * Math.min(Math.abs(signed), Math.abs(pos.qty));
-      realized = -closing * (px - pos.avg);
+      realized = -closing * (px - pos.avg) * mult;
     }
     const nq = pos.qty + signed;
     if (nq === 0) delete p.positions[sym];
@@ -1344,7 +1349,8 @@ export function initPanels(app) {
         avg: (pos.qty * pos.avg + signed * px) / nq,
       };
     else p.positions[sym] = { qty: nq, avg: pos.avg };
-    p.cash -= signed * px + fee;
+    if (spec) p.cash += realized - fee;
+    else p.cash -= signed * px + fee;
     p.history.unshift({
       time: rp ? rp.bars[rp.replay.index].time * 1000 : Date.now(),
       symbol: sym,
@@ -1358,9 +1364,14 @@ export function initPanels(app) {
     p.history = p.history.slice(0, 500);
     app.persist();
     app.toast(
-      `Paper ${side} ${fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px)}`,
+      `Paper ${side} ${spec ? `${qty} contract${qty === 1 ? "" : "s"}` : fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px)}`,
     );
   }
+  // Dollars per contract per side for futures; set in the account settings.
+  const futFee = (p) => (Number.isFinite(p.futFee) ? p.futFee : 2);
+  // Open profit or loss in dollars, and the position's value toward equity.
+  const openPnl = (s, pos, px) => (contractOf(s) ? futuresPnl(pos.qty, pos.avg, px, contractOf(s)) : pos.qty * (px - pos.avg));
+  const holdingValue = (s, pos, px) => (contractOf(s) ? futuresPnl(pos.qty, pos.avg, px, contractOf(s)) : pos.qty * px);
   function checkOrders(sym, px) {
     const p = app.state.paper;
     if (!p?.orders.length) return;
@@ -1403,7 +1414,7 @@ export function initPanels(app) {
     return (
       p.cash +
       Object.entries(p.positions).reduce(
-        (a, [s, pos]) => a + pos.qty * (price(s) ?? pos.avg),
+        (a, [s, pos]) => a + holdingValue(s, pos, price(s) ?? pos.avg),
         0,
       )
     );
@@ -1421,8 +1432,11 @@ export function initPanels(app) {
         Object.entries(p.positions)
           .map(([s, x]) => {
             const px = price(s) ?? x.avg,
-              pnl = x.qty * (px - x.avg);
-            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)} (${fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty))})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
+              pnl = openPnl(s, x, px),
+              fut = contractOf(s);
+            const pts = (px - x.avg) * Math.sign(x.qty);
+            const move = fut ? `${pts >= 0 ? "+" : ""}${fmtNum(pts, 2)} pts` : fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty));
+            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fut ? Math.abs(x.qty) : fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)} (${move})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
           })
           .join("") ||
         '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
@@ -1432,12 +1446,14 @@ export function initPanels(app) {
     const p = paper();
     const sym = app.active?.cfg.symbol || "";
     const px = price(sym) ?? app.active?.bars.at(-1)?.close;
+    const fut = contractOf(sym);
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
-      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="any" value="${px ? Number(px.toPrecision(6)) : ""}" style="width:110px"></label><label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label></div>
-      <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss % (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit % (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
+      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="${fut ? fut.tick : "any"}" value="${px ? (fut ? toTick(px, fut.tick) : Number(px.toPrecision(6))) : ""}" style="width:110px"></label>${fut ? `<label class="field">Contracts<input id="ppAmt" type="number" step="1" min="1" value="1" style="width:80px"></label>` : `<label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label>`}</div>
+      <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss ${fut ? "(points)" : "%"} (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit ${fut ? "(points)" : "%"} (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
+      ${fut ? `<p class="hint-text" style="margin:6px 0 0">1 point = $${fmtNum(fut.pointValue, fut.pointValue < 1 ? 2 : 0)} per contract · 1 tick (${fut.tick}) = $${fmtNum(fut.pointValue * fut.tick, 2)}</p>` : ""}
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>
-      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${p.initial}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${p.feePct}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
+      <h4>Account</h4><div class="row-flex"><label class="field">Starting balance<input id="ppInit" type="number" value="${p.initial}" style="width:110px"></label><label class="field">Fee % per trade<input id="ppFee" type="number" step="any" value="${p.feePct}" style="width:80px"></label><label class="field" title="What your broker charges per contract, each side">Futures fee $/contract<input id="ppFutFee" type="number" step="any" value="${futFee(p)}" style="width:80px"></label><button class="btn danger" id="ppReset" style="align-self:end">Reset account</button></div>
       <p class="hint-text">${replayPane() ? `<b>Replay trading.</b> Orders fill at the replayed bars' prices in a separate practice account. Step or play the replay to fill limit and stop orders. Exit replay to go back to your live paper account.` : "Simulated fills at the live price. No real money, no exchange connection."}</p>
     </div><div class="right"><div class="stats" id="ppEq"></div>
       <h4>Positions</h4><table class="t"><thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Avg price</th><th>Last</th><th>P&amp;L</th><th></th></tr></thead><tbody id="ppPos"></tbody></table>
@@ -1464,12 +1480,16 @@ export function initPanels(app) {
       }
       if (!cur || !(amt > 0))
         return app.toast("Need a live price and an amount.", "err");
-      const qty = amt / cur;
+      if (fut && !Number.isInteger(amt))
+        return app.toast("Futures trade in whole contracts.", "err");
+      const qty = fut ? amt : amt / cur;
       const sl = Number($("#ppSl").value),
         tp = Number($("#ppTp").value);
-      const entry = type === "market" ? cur : Number($("#ppPrice").value);
+      const entry = type === "market" ? cur : fut ? toTick(Number($("#ppPrice").value), fut.tick) : Number($("#ppPrice").value);
       const exitSide = side === "buy" ? "sell" : "buy",
         dir = side === "buy" ? 1 : -1;
+      // Brackets: points away for futures (on the tick grid), percent away for everything else.
+      const away = (dist, sign) => (fut ? toTick(entry + sign * dist, fut.tick) : entry * (1 + (sign * dist) / 100));
       const addBracket = () => {
         const oco = sl > 0 && tp > 0 ? `oco${Date.now()}` : null;
         if (sl > 0)
@@ -1478,7 +1498,7 @@ export function initPanels(app) {
             symbol: sym,
             side: exitSide,
             type: "stop",
-            price: entry * (1 - (dir * sl) / 100),
+            price: away(sl, -dir),
             qty,
             oco,
             note: "stop loss",
@@ -1489,7 +1509,7 @@ export function initPanels(app) {
             symbol: sym,
             side: exitSide,
             type: "limit",
-            price: entry * (1 + (dir * tp) / 100),
+            price: away(tp, dir),
             qty,
             oco,
             note: "take profit",
@@ -1506,7 +1526,7 @@ export function initPanels(app) {
           side,
           type,
           price: entry,
-          qty: amt / entry,
+          qty: fut ? amt : amt / entry,
         });
         addBracket();
         app.toast(`${type} ${side} order placed.`);
@@ -1528,6 +1548,7 @@ export function initPanels(app) {
         initial: Number($("#ppInit").value) || 100000,
         cash: Number($("#ppInit").value) || 100000,
         feePct: Number($("#ppFee").value) || 0,
+        futFee: Number($("#ppFutFee").value) || 0,
         positions: {},
         orders: [],
         history: [],
@@ -1537,6 +1558,10 @@ export function initPanels(app) {
     };
     $("#ppFee").onchange = (e) => {
       paper().feePct = Number(e.target.value) || 0;
+      app.persist();
+    };
+    $("#ppFutFee").onchange = (e) => {
+      paper().futFee = Math.max(0, Number(e.target.value) || 0);
       app.persist();
     };
     bottom.onclick = (e) => {
