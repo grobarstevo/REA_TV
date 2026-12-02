@@ -40,6 +40,17 @@ Claude can add these to the app when one of your indicators needs them:
 
 ## Status
 
-| Indicator | File | Status |
-|---|---|---|
-| _(none yet: paste your first one in the chat)_ | | |
+The 8 indicators on my NQ1! chart in TradingView (from my [screenshot](../docs/phone-reference/tv-chart-indicators-open.jpg)):
+
+| # | Indicator (settings as TradingView shows them) | What it draws | Status |
+|---|---|---|---|
+| 1 | P… 1D 0 Small 1 1 Pri… (name cut off) | | Need the full name and code |
+| 2 | UT Bot 2 1 (my UT BOT Buy/Sell alerts) | Buy/Sell signals | Need the code |
+| 3 | UT Bot 2 300 | Buy/Sell signals | Same script as 2, different settings |
+| 4 | MSB-OB 9 0.33 tiny | Order block boxes (Bu-OB, Be-OB, Bu-MB, Be-MB) | Need the code. Needs boxes added to the app |
+| 5 | Support and Resistance Levels with Breaks 8 5 30 | Support and resistance lines and break labels | Need the code |
+| 6 | ORB 15 0830-0844 | Opening range high/low (8:30-8:44 Chicago) with TP1-TP3 targets | Need the code. Needs level labels on the price scale |
+| 7 | S… Auto 13 2 close 20 0.5 100 0.4 1.5 0.5 0.5 Off 5 (name cut off) | BUY/SELL labels with numbers (33, 66, 47) | Need the full name and code |
+| 8 | Pivots Traditional Auto | Pivot levels | **Already built in** (Pivot Points Standard). Nothing to do |
+
+To rebuild them exactly, the app needs two drawing features it doesn't have yet: **boxes** (for order blocks) and **labelled levels on the price scale** (ORB High, TP1). I'll add both when the first indicator that uses them comes in.

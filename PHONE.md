@@ -53,6 +53,34 @@ Today the phone shows the desktop screen squeezed down: the chart works, but the
 
 The same app serves both: a phone gets the phone screens and the PC keeps the desktop, from the same settings and data. My views, drawings and alerts are shared between them.
 
+### Matching TradingView's app, screen by screen
+
+From my TradingView screenshots in [docs/phone-reference](docs/phone-reference):
+
+**Chart** ([collapsed](docs/phone-reference/tv-chart-collapsed.jpg), [indicators open](docs/phone-reference/tv-chart-indicators-open.jpg))
+
+- **Top left:** the symbol with its round icon (NQ1!), and under it the change in points and percent in green or red, plus volume ("+34.00 (+0.12%) Vol 646").
+- **Indicators:** a small "∨ 8" button shows how many indicators are on. Tapping it opens the list, one indicator a line with its settings ("UT Bot 2 300"), and an alarm-clock mark on any with an alert. Tapping one gives eye (hide), settings, delete and more. A "∧" closes the list.
+- **Price scale on the right:** the last price in a red or green box with a countdown to the bar's close underneath ("27,291.75 / 03:05"). Indicator levels have their own labels on the scale ("ORB:ORB High 27,265.75", "TP1 27206").
+- **Chart area:** the full screen width. One finger on the chart shows the crosshair with the date and time at the bottom ("Tue 01 Dec '26 23:25"). Indicators draw boxes (order blocks), lines, and Buy/Sell labels.
+- **Bottom bar:** symbol (NQ1!), timeframe (5m), drawing pencil, drawing tools, indicators, more (…), undo. Swiping the symbol and timeframe up or down steps through my watchlist and timeframes (USDCAD 3m, NQ1! 5m, ES1! 15m).
+- **Tabs at the very bottom:** Watchlist, Chart, then Alerts, Book and Menu in place of TradingView's Explore and Community.
+
+**Watchlist** ([screenshot](docs/phone-reference/tv-watchlist.jpg))
+
+- One row per symbol: round icon, symbol, full name under it, last price, then change in points and percent in green or red.
+- Coloured flags down the left edge (red, green, yellow), and a flag filter at the top.
+- For US stocks, the after-hours price on a second line with a moon icon ("☾ 418.99 −5.93 −1.4%").
+- "+ Add Symbol" at the bottom.
+
+**Alerts** ([screenshot](docs/phone-reference/tv-alerts.jpg))
+
+- A List / Log switch, with a red count on Log ("100+").
+- Each alert shows its name ("UT BOT Buy"), then symbol and timeframe, Active in green, the condition icon, and the time it last fired ("NQ1!, 3m • Active • ∿ • 01 Dec 23:32:54").
+- A big "Create alert" button at the bottom, plus edit and filter at the top.
+
+**Worth bringing to the PC version too:** the countdown to the bar's close under the last price, and indicator level labels on the price scale.
+
 ### Later, if wanted
 
 - **Alerts as phone notifications** straight from Quant Terminal, without Telegram or Discord.
