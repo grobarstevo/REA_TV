@@ -181,3 +181,13 @@ test("NinjaTrader is only ever reached on this computer", async () => {
   assert.equal(F.hasNinjaTrader(), false);
   writeFeeds(null);
 });
+
+test("alerts on CME futures get the quick checks only while NinjaTrader is on", async () => {
+  const A = await import("../lib/alerts.js");
+  writeFeeds({ ninjatrader: true });
+  assert.equal(await A.isFastSymbol("CME:NQ1!"), true);
+  assert.equal(await A.isFastSymbol("NQ1!"), true, "saved the way it was typed");
+  assert.equal(await A.isFastSymbol("BINANCE:BTCUSDT"), false);
+  writeFeeds(null);
+  assert.equal(await A.isFastSymbol("CME:NQ1!"), false);
+});

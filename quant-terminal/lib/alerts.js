@@ -9,10 +9,11 @@
 // (read fresh each time, so edits to the list count). "Only once" then means once per symbol.
 
 import crypto from "node:crypto";
-import { getCandles } from "./providers.js";
+import { getCandles, resolve } from "./providers.js";
 import { conditionFn } from "../public/lib/backtest.js";
 import { withSession } from "../public/lib/indicators.js";
 import { sessionOf } from "../public/lib/sessions.js";
+import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
 
 let alerts = store.read("alerts", []);
@@ -164,15 +165,25 @@ async function fire(a, bar, price, symbol = a.symbol) {
 }
 
 // One evaluation at a time: the timer and a manual "check now" must not both fire a "once" alert.
+// only(symbol) limits a check to some symbols; the timer uses it for the quick CME checks.
 let running = null;
-export function evaluate() {
-  running ||= evaluateOnce().finally(() => {
+export function evaluate(only = null) {
+  running ||= evaluateOnce(only).finally(() => {
     running = null;
   });
   return running;
 }
 
-async function evaluateOnce() {
+// CME futures on your own NinjaTrader feed come from this computer, so their alerts can be checked
+// every few seconds; the public sources keep the slower pace so they don't rate limit you.
+// The symbol is resolved first, so an alert saved as "NQ1!" or "CME_MINI:NQ1!" counts too.
+export async function isFastSymbol(symbol) {
+  if (!hasNinjaTrader()) return false;
+  const id = (await resolve(symbol).catch(() => null))?.id;
+  return sessionOf(id) === "cme";
+}
+
+async function evaluateOnce(only) {
   const active = alerts.filter((a) => a.active);
   const lists = store.read("state", {}).watchlists || {};
   const groups = new Map();
@@ -185,9 +196,10 @@ async function evaluateOnce() {
   }
   for (const [k, group] of groups) {
     const [symbol, tf] = k.split("|");
-    let bars;
+    if (only && !(await only(symbol))) continue;
+    let bars, id;
     try {
-      ({ candles: bars } = await getCandles(symbol, tf, 400));
+      ({ candles: bars, symbol: id } = await getCandles(symbol, tf, 400));
     } catch {
       continue;
     }
@@ -196,7 +208,7 @@ async function evaluateOnce() {
       try {
         const make = conditionFn(bars, a.indicators);
         // Indicators are worked out here, on the symbol's trading session (CME days start at 6pm New York).
-        const tests = withSession(sessionOf(symbol), () => conditionsOf(a).map((c) => make(c)));
+        const tests = withSession(sessionOf(id), () => conditionsOf(a).map((c) => make(c)));
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         const i =
           a.trigger === "oncePerBarClose" ? bars.length - 2 : bars.length - 1;
@@ -223,13 +235,17 @@ async function evaluateOnce() {
   save();
 }
 
-export function start(intervalMs = 15000) {
+// Every alert every intervalMs; between those, alerts on fast symbols (CME futures from NinjaTrader)
+// every fastMs.
+export function start(intervalMs = 15000, fastMs = 3000) {
   if (timer) return;
+  const every = Math.max(1, Math.round(intervalMs / fastMs));
+  let n = 0;
   const tick = () =>
-    evaluate()
+    evaluate(n++ % every === 0 ? null : isFastSymbol)
       .catch(() => {})
       .finally(() => {
-        timer = setTimeout(tick, intervalMs);
+        timer = setTimeout(tick, fastMs);
       });
   timer = setTimeout(tick, 2000);
 }

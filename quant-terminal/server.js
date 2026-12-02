@@ -287,14 +287,14 @@ async function handle(req, res) {
       const rules = body.rules || [];
       const results = await mapLimit(symbols, 4, async (symbol) => {
         try {
-          const { candles } = await data.getCandles(
+          const { candles, symbol: id } = await data.getCandles(
             symbol,
             body.tf || "1D",
             400,
           );
           const make = conditionFn(candles, body.indicators || {});
           const i = candles.length - 1;
-          const passes = withSession(sessionOf(symbol), () => rules.map((r) => make(r)(i)));
+          const passes = withSession(sessionOf(id), () => rules.map((r) => make(r)(i)));
           return {
             symbol,
             pass: passes.every(Boolean),
