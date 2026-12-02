@@ -431,6 +431,23 @@ export async function ninjaTraderCandles(root, tf, limit) {
   return finish(out, native ? tf : "1D", tf, limit);
 }
 
+// Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked
+// every few seconds by each open page, so the answer is kept for two seconds.
+let ntStatusMemo = { at: 0, value: null };
+export async function ninjaTraderStatus() {
+  if (!ntCfg()) return { setUp: false, connected: false };
+  if (Date.now() - ntStatusMemo.at < 2000 && ntStatusMemo.value) return ntStatusMemo.value;
+  let value;
+  try {
+    const h = await ntGet("/health", {}, 1500);
+    value = { setUp: true, connected: true, demo: Boolean(h.demo) };
+  } catch (e) {
+    value = { setUp: true, connected: false, reason: e.message };
+  }
+  ntStatusMemo = { at: Date.now(), value };
+  return value;
+}
+
 // The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root.
 export const ninjaTraderContract = (root) => NT_LAST.get(root) || null;
 

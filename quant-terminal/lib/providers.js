@@ -1337,6 +1337,10 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       notes.push(
         "OANDA's own prices from your token, not exchange data: volume counts price changes, not contracts or shares.",
       );
+    if (METALS[t] && res.provider === "Yahoo")
+      notes.push(
+        `This is the ${t === "XAUUSD" ? "gold" : "silver"} futures price (${METALS[t].yahoo.replace("=F", "")}), which runs a little above spot. A free OANDA practice token in data/feeds.json gives true spot.`,
+      );
     if (METALS[t] && res.provider !== "Yahoo" && res.provider !== "OANDA")
       notes.push(
         `This chart follows ${METALS[t].token}, a token backed by real gold, until Yahoo's gold feed is back.`,

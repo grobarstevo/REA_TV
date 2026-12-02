@@ -2,15 +2,26 @@
 // app is running). An alert is a condition in the same format the strategy tester uses:
 //
 // { symbol: 'BINANCE:BTCUSDT', tf: '1h', left: 'close', op: 'crossesAbove', right: 100000,
-//   indicators: {}, trigger: 'once' | 'oncePerBar' | 'oncePerBarClose', webhook: 'https://...',
-//   message: 'BTC broke 100k' }
+//   indicators: {}, trigger: 'once' | 'oncePerBar' | 'oncePerBarClose' | 'oncePerMinute',
+//   webhook: 'https://...', message: '{{ticker}} broke 100k at {{close}}' }
+//
+// They behave like TradingView's alerts:
+// - They never expire. An "Only once" alert stops after it fires; the others run until you stop them.
+// - "Only once", "Once per bar" and "Once per minute" act on every price, not just the price at each
+//   check: a price alert (price against a number or a drawn line) counts the bar's new high or low
+//   since the last check, so a spike through your level between checks still fires. A new alert
+//   only reacts to prices from when it's created.
+// - "Once per bar close" acts on each finished bar, like an alertcondition() set to bar close.
+// - Indicators are worked out on 1,500 bars, so long averages match the chart.
+// - Messages can use {{ticker}}, {{exchange}}, {{interval}}, {{open}}, {{high}}, {{low}}, {{close}},
+//   {{volume}}, {{time}} and {{timenow}}.
 //
 // Give `watchlist: 'Main'` instead of a symbol and the alert checks every symbol on that list
 // (read fresh each time, so edits to the list count). "Only once" then means once per symbol.
 
 import crypto from "node:crypto";
 import { getCandles, resolve } from "./providers.js";
-import { conditionFn } from "../public/lib/backtest.js";
+import { conditionFn, resolveSeries } from "../public/lib/backtest.js";
 import { withSession } from "../public/lib/indicators.js";
 import { sessionOf } from "../public/lib/sessions.js";
 import { hasNinjaTrader } from "./feeds.js";
@@ -31,6 +42,9 @@ export function onFire(fn) {
 const save = () => store.write("alerts", alerts);
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const OPS = [">", "<", ">=", "<=", "crossesAbove", "crossesBelow", "crosses"];
+const TRIGGERS = ["once", "oncePerBar", "oncePerBarClose", "oncePerMinute"];
+// Bars each check works on: enough for a 200-period average to settle, as on the chart.
+export const ALERT_BARS = 1500;
 // A short synthetic series is enough to check that every operand and indicator in a rule exists.
 const PROBE = Array.from({ length: 300 }, (_, t) => {
   const c = 100 + 10 * Math.sin(t / 7);
@@ -50,6 +64,7 @@ function validate(a) {
   if (conds.length > 5) throw bad("An alert can have up to 5 conditions");
   if (!["all", "any"].includes(a.match || "all")) throw bad('match must be "all" or "any"');
   if (a.webhook && !/^https?:\/\/\S+$/i.test(a.webhook)) throw bad("Webhook must be an http(s) URL");
+  if (!TRIGGERS.includes(a.trigger || "once")) throw bad(`Unknown trigger "${a.trigger}". Use one of ${TRIGGERS.join(", ")}`);
   for (const c of conds) {
     if (c.right === undefined || c.right === null || c.right === "")
       throw bad("An alert needs something to compare against");
@@ -135,8 +150,26 @@ async function sendWebhook(url, text, payload) {
   if (!res.ok) throw new Error(`Webhook returned HTTP ${res.status}`);
 }
 
+// TradingView-style placeholders in an alert's message.
+export function fillPlaceholders(text, { symbol, tf, bar }) {
+  const [exchange, ticker] = String(symbol).includes(":") ? String(symbol).split(":") : ["", String(symbol)];
+  const values = {
+    ticker,
+    exchange,
+    interval: tf,
+    open: bar?.open,
+    high: bar?.high,
+    low: bar?.low,
+    close: bar?.close,
+    volume: bar?.volume,
+    time: bar ? new Date(bar.time * 1000).toISOString() : "",
+    timenow: new Date().toISOString(),
+  };
+  return String(text).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => (k in values && values[k] !== undefined ? String(values[k]) : m));
+}
+
 async function fire(a, bar, price, symbol = a.symbol) {
-  const text = `Alert: ${describe(a, symbol)} (price ${price})`;
+  const text = `Alert: ${fillPlaceholders(describe(a, symbol), { symbol, tf: a.tf, bar })} (price ${price})`;
   const event = {
     id: crypto.randomUUID(),
     alertId: a.id,
@@ -162,6 +195,72 @@ async function fire(a, bar, price, symbol = a.symbol) {
   log = log.slice(0, 500);
   store.write("alert-log", log);
   for (const fn of listeners) fn(event);
+}
+
+// Price alerts: the price against a number or a drawn line.
+const isPriceLevel = (c) =>
+  c.left === "close" &&
+  (typeof c.right === "number" || (typeof c.right === "string" && c.right.trim() !== "" && !Number.isNaN(Number(c.right))) ||
+    (c.right && typeof c.right === "object" && c.right.line));
+
+// Every price between two checks, as far as the bars show it: TradingView acts on each trade, and a
+// check every few seconds would miss a spike through your level that came back before the next one.
+// seen is the forming bar at the last check ({ t, h, l }). Since then, prices reached the bar's new
+// high or low if it made one, and always the latest price. With no last check (a new alert, or the
+// app just started), only the latest price counts, so an alert doesn't fire on what happened before.
+export function crossedSinceLastCheck(op, bars, i, seen, level) {
+  const b = bars[i];
+  if (!b || !Number.isFinite(level)) return false;
+  let hi = b.close,
+    lo = b.close;
+  if (seen && seen.t === b.time) {
+    if (b.high > seen.h) hi = b.high;
+    if (b.low < seen.l) lo = b.low;
+  } else if (seen && b.time > seen.t) {
+    hi = b.high; // the whole bar came after the last check
+    lo = b.low;
+  }
+  const prev = bars[i - 1]?.close; // crossings count from the previous bar's close, as in Pine's ta.cross
+  const up = prev !== undefined && prev <= level && hi > level;
+  const down = prev !== undefined && prev >= level && lo < level;
+  switch (op) {
+    case ">": return hi > level;
+    case ">=": return hi >= level;
+    case "<": return lo < level;
+    case "<=": return lo <= level;
+    case "crossesAbove": return up;
+    case "crossesBelow": return down;
+    case "crosses": return up || down;
+    default: return false;
+  }
+}
+
+// The forming bar each alert saw at its last check, per symbol. Kept in memory: after a restart an
+// alert starts watching again from the latest price.
+const ticks = new Map();
+
+// Whether an alert fires now, by its trigger, and firing it.
+async function check(a, symbol, bar, test, i) {
+  const now = Date.now();
+  if (a.watchlist) {
+    a.lastBars ||= {};
+    a.lastMinute ||= {};
+    if (a.trigger === "once" && symbol in a.lastBars) return;
+    if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBars[symbol] === bar.time) return;
+    if (a.trigger === "oncePerMinute" && now - (a.lastMinute[symbol] || 0) < 60000) return;
+    if (!test(i)) return;
+    a.lastBars[symbol] = bar.time;
+    a.lastMinute[symbol] = now;
+    await fire(a, bar, bar.close, symbol);
+    return;
+  }
+  if (!a.active) return;
+  if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBar === bar.time) return;
+  if (a.trigger === "oncePerMinute" && now - (a.lastMinuteAt || 0) < 60000) return;
+  if (!test(i)) return;
+  a.lastBar = bar.time;
+  a.lastMinuteAt = now;
+  await fire(a, bar, bar.close);
 }
 
 // One evaluation at a time: the timer and a manual "check now" must not both fire a "once" alert.
@@ -199,36 +298,37 @@ async function evaluateOnce(only) {
     if (only && !(await only(symbol))) continue;
     let bars, id;
     try {
-      ({ candles: bars, symbol: id } = await getCandles(symbol, tf, 400));
+      ({ candles: bars, symbol: id } = await getCandles(symbol, tf, ALERT_BARS));
     } catch {
       continue;
     }
     if (bars.length < 3) continue;
     for (const a of group) {
+      const key = `${a.id}|${symbol}`;
+      const seen = ticks.get(key);
       try {
-        const make = conditionFn(bars, a.indicators);
-        // Indicators are worked out here, on the symbol's trading session (CME days start at 6pm New York).
-        const tests = withSession(sessionOf(id), () => conditionsOf(a).map((c) => make(c)));
-        const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
-        const i =
-          a.trigger === "oncePerBarClose" ? bars.length - 2 : bars.length - 1;
+        const realtime = a.trigger !== "oncePerBarClose";
+        const i = realtime ? bars.length - 1 : bars.length - 2;
         const bar = bars[i];
-        if (a.watchlist) {
-          a.lastBars ||= {};
-          if (a.trigger === "once" ? symbol in a.lastBars : a.lastBars[symbol] === bar.time) continue;
-          if (!test(i)) continue;
-          a.lastBars[symbol] = bar.time;
-          await fire(a, bar, bar.close, symbol);
-          continue;
-        }
-        if (!a.active) continue;
-        if (a.trigger !== "once" && a.lastBar === bar.time) continue;
-        if (test(i)) {
-          a.lastBar = bar.time;
-          await fire(a, bar, bar.close);
-        }
+        const make = conditionFn(bars, a.indicators);
+        const get = resolveSeries(bars, a.indicators || {});
+        // Indicators are worked out here, on the symbol's trading session (CME days start at 6pm New York).
+        const tests = withSession(sessionOf(id), () =>
+          conditionsOf(a).map((c) => {
+            if (realtime && isPriceLevel(c)) {
+              const level = get(c.right);
+              return (k) => crossedSinceLastCheck(c.op, bars, k, seen, level(k));
+            }
+            return make(c);
+          }),
+        );
+        const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
+        await check(a, symbol, bar, test, i);
       } catch (e) {
         a.error = e.message;
+      } finally {
+        const last = bars.at(-1);
+        ticks.set(key, { t: last.time, h: last.high, l: last.low });
       }
     }
   }

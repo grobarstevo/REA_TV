@@ -15,16 +15,30 @@ import { CHART_ZONES } from "../lib/sessions.js";
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
+// My watchlist, in my order (from my TradingView list, 2 Dec 2026).
 const DEFAULT_WATCHLISTS = {
   Main: [
-    "BINANCE:BTCUSDT",
-    "BINANCE:ETHUSDT",
-    "BINANCE:SOLUSDT",
-    "US:AAPL",
+    "CME:NQ1!",
+    "CME:ES1!",
+    "CME:GC1!",
+    "FX:XAUUSD",
+    "US:TSLA",
     "US:NVDA",
-    "US:SPY",
-    "US:QQQ",
+    "US:AAPL",
+    "US:AMZN",
+    "US:META",
+    "US:PLTR",
+    "US:MSFT",
+    "US:GOOGL",
+    "BINANCE:BTCUSD",
+    "CME:CL1!",
+    "CME:SI1!",
+    "CME:YM1!",
+    "CME:ZB1!",
+    "YAHOO:^FTSE",
+    "FX:USDJPY",
     "FX:EURUSD",
+    "FX:USDCAD",
   ],
 };
 
@@ -49,8 +63,8 @@ class App {
       layout: "1",
       panes: [
         {
-          symbol: "BINANCE:BTCUSDT",
-          tf: "1D",
+          symbol: "CME:NQ1!",
+          tf: "5m",
           type: "candles",
           indicators: [
             { uid: newUid(), id: "ema", params: { length: 21 } },
@@ -83,10 +97,42 @@ class App {
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.bindKeys();
-    this.showRibbon();
     this.listenAlerts();
     this.checkHealth();
     setInterval(() => this.checkHealth(), 60000);
+    this.checkBridge();
+    setInterval(() => this.checkBridge(), 5000);
+    $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
+  }
+
+  // The NinjaTrader bridge button: live futures data when it's connected, Yahoo's 10-minute delayed
+  // data when it isn't. When that changes, CME charts reload so each one shows where its prices
+  // come from now.
+  async checkBridge() {
+    let s;
+    try {
+      s = await api.get("/api/bridge");
+    } catch {
+      s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
+    }
+    const state = !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
+    const [cls, main, note] = {
+      live: ["on", "BRIDGE ON", "Live data · Bridge connected. Futures are live from NinjaTrader."],
+      demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
+      down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
+    }[state];
+    const btn = $("#bridgeBtn");
+    btn.className = `bridge-pill ${cls}`;
+    btn.querySelector("b").textContent = main;
+    btn.title = note;
+    this.bridgeNote = note;
+    if (this.bridgeState && this.bridgeState !== state) {
+      this.toast(note, state === "live" ? "" : "err");
+      for (const p of this.panes) if (/(^|[\s:])CME:/.test(p.cfg.symbol)) p.load({ keepView: true });
+    }
+    this.bridgeState = state;
   }
 
   // ---------- persistence ----------
@@ -485,10 +531,9 @@ class App {
         (groups[d.group || "Other"] ||= []).push(d);
       }
       list.innerHTML = Object.entries(groups)
-        .sort(([g1], [g2]) => (g2 === "Quant (bonus)") - (g1 === "Quant (bonus)"))
         .map(
           ([g, ds]) =>
-            `<div class="group ${g === "Quant (bonus)" ? "gold-text" : ""}">${esc(g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
+            `<div class="group">${esc(g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
         )
         .join("");
     };
@@ -797,20 +842,6 @@ class App {
     this.panels?.onReplayChange?.();
   }
 
-  // The Academy ribbon: hidden for a week after it's closed.
-  showRibbon() {
-    const el = $("#ribbon");
-    let hiddenUntil = 0;
-    try { hiddenUntil = Number(localStorage.getItem("qt-ribbon-hidden-until")) || 0; } catch { /* storage off */ }
-    if (Date.now() < hiddenUntil) return;
-    el.classList.remove("hidden");
-    document.body.classList.add("has-ribbon");
-    el.querySelector(".ribbon-x").onclick = () => {
-      el.classList.add("hidden");
-      document.body.classList.remove("has-ribbon");
-      try { localStorage.setItem("qt-ribbon-hidden-until", String(Date.now() + 7 * 86400e3)); } catch { /* storage off */ }
-    };
-  }
 
   // ---------- prices, alerts, status ----------
   onPrice(symbol, price) {

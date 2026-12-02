@@ -12,7 +12,6 @@ import {
 import { INDICATORS, BY_ID, registerIndicator, withSession } from "../lib/indicators.js";
 import { sessionOf } from "../lib/sessions.js";
 import { contractOf, toTick, futuresPnl } from "../lib/contracts.js";
-import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { renderOrderBook } from "./orderbook.js";
 import { mountQuantChecks } from "./quantui.js";
@@ -272,7 +271,6 @@ export function initPanels(app) {
         financials: () => renderFinancials(bottom, app),
         paper: renderPaper,
         editor: renderEditor,
-        ptq: () => renderPtqTab(bottom, app),
       })[bottomTab]();
   };
 
@@ -446,7 +444,7 @@ export function initPanels(app) {
       list
         .map(
           (a) =>
-            `<div class="card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close" }[a.trigger] || a.trigger}${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
+            `<div class="card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || a.trigger} · no expiry${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
       '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
@@ -502,9 +500,9 @@ export function initPanels(app) {
       `<div class="form-grid"><label class="field">Symbol<input id="aSym" value="${esc(preset.symbol || p?.cfg.symbol || "")}"></label><label class="field">Check<select id="aScope"><option value="">Just this symbol</option>${Object.keys(app.state.watchlists || {}).map((n) => `<option value="${esc(n)}">Every symbol on ${esc(n)}</option>`).join("")}</select></label><label class="field">Timeframe<input id="aTf" value="${esc(p?.cfg.tf || "1h")}"></label></div>
       <h4>Conditions</h4><div class="rules" id="aRule">${rules.map(ruleHtml).join("")}</div>
       <div class="row-flex"><button class="btn small" id="aAdd">+ Condition</button><label class="field" style="flex-direction:row;align-items:center;gap:6px">Fire when<select id="aMatch"><option value="all">all are true</option><option value="any">any is true</option></select></label><span class="hint-text">Up to 5.</span></div>
-      <div class="form-grid"><label class="field">Trigger<select id="aTrig"><option value="once">Only once</option><option value="oncePerBar">Once per bar</option><option value="oncePerBarClose">Once per bar close</option></select></label><label class="field">Message (optional)<input id="aMsg" placeholder="BTC broke out"></label></div>
+      <div class="form-grid"><label class="field">Trigger<select id="aTrig"><option value="once">Only once</option><option value="oncePerBar">Once per bar</option><option value="oncePerBarClose">Once per bar close</option><option value="oncePerMinute">Once per minute</option></select></label><label class="field">Message (optional)<input id="aMsg" placeholder="{{ticker}} broke out at {{close}}"></label></div>
       <h4>Also send to (optional)</h4><div class="row-flex"><input class="in" id="aHook" placeholder="Discord, Slack or Telegram webhook URL" style="flex:1"><button class="btn" id="aTest">Test</button></div>
-      <p class="hint-text">Telegram: https://api.telegram.org/bot&lt;token&gt;/sendMessage?chat_id=&lt;your id&gt;. Alerts are checked every 15 seconds while the app runs, and every 3 seconds for CME futures on your NinjaTrader feed.</p>`,
+      <p class="hint-text">Telegram: https://api.telegram.org/bot&lt;token&gt;/sendMessage?chat_id=&lt;your id&gt;. Alerts never expire. They're checked every 15 seconds while the app runs, and every 3 seconds for CME futures on your NinjaTrader feed; a price alert also counts the bar's highs and lows in between, so a quick spike through your level still fires. Messages can use {{ticker}}, {{interval}}, {{close}}, {{open}}, {{high}}, {{low}}, {{volume}} and {{time}}, like TradingView.</p>`,
       {
         foot: '<button class="btn primary" id="aOk">Create alert</button>',
         wide: true,
@@ -924,7 +922,6 @@ export function initPanels(app) {
       ${futRow}
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>
-      <div id="tPtq"></div>
       <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th>${fut ? "<th>Points</th>" : ""}<th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${r.trades
         .slice()
         .reverse()
@@ -980,7 +977,6 @@ export function initPanels(app) {
     );
     equityChart.timeScale().fitContent();
     mountQuantChecks($("#tQuant"), r);
-    mountPtqCheck($("#tPtq"), { strategy: r.strat, symbol: r.symbol, tf: r.tf, name: tState.name || `${ticker(r.symbol)} ${r.tf}` });
   }
 
   // ======================= SCREENER =======================

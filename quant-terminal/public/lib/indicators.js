@@ -2404,7 +2404,7 @@ export const INDICATORS = [
     // row. Walk-forward: each bar only uses transitions that had already happened.
     id: "markov",
     name: "Markov Regime (bull, bear, sideways)",
-    group: "Quant (bonus)",
+    group: "Quant",
     overlay: false,
     inputs: [
       {

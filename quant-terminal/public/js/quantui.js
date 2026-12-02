@@ -1,4 +1,4 @@
-// The gold "Bonus: quant checks" box under a strategy tester result.
+// The quant checks box under a strategy tester result.
 import { esc, fmtPct } from "./api.js";
 import { quantChecks } from "../lib/quant.js";
 import { withSession } from "../lib/indicators.js";
@@ -6,7 +6,7 @@ import { sessionOf } from "../lib/sessions.js";
 
 export function mountQuantChecks(el, result) {
   el.innerHTML = `<div class="gold-box">
-    <div class="gold-head"><span class="gold-badge">Bonus</span><b>Quant checks</b></div>
+    <div class="gold-head"><b>Quant checks</b></div>
     <p class="hint-text">The checks quant desks run before they trust a backtest: walk-forward, overfitting (PBO), deflated Sharpe, cost stress, nearby settings, and a Monte Carlo of these trades. It re-runs this strategy about 25 times with nearby settings, here on your computer.</p>
     <div class="row-flex"><button class="btn gold" data-run>Run quant checks</button></div>
     <div data-out></div>
@@ -38,7 +38,7 @@ function render(q) {
       : q.passed === 0
         ? "It failed every check. The backtest result is most likely luck or tuned to the past."
         : "Some checks failed. Part of this result may be luck or tuned to the past.";
-  let html = `<div class="ptq-verdict ${cls}">Passed ${q.passed} of ${total} checks</div><p>${verdict}</p>`;
+  let html = `<div class="qc-verdict ${cls}">Passed ${q.passed} of ${total} checks</div><p>${verdict}</p>`;
   html += `<table class="t"><tbody>${q.gates.map((g) => `<tr><td class="l"><b>${esc(g.label)}</b></td><td class="l muted">${esc(g.value)}</td><td class="${g.pass ? "up" : "down"}">${g.pass ? "Pass" : "Fail"}</td></tr>`).join("")}</tbody></table>`;
 
   if (q.walkForward) {

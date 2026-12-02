@@ -6,12 +6,12 @@ It's one small Node.js app with no dependencies. Your watchlists, drawings, aler
 
 ## Install
 
-**With an AI coding agent (easiest).** Paste the setup prompt into Claude Code or Codex. It checks your machine, installs this, tests it, opens it in your browser and sets up your watchlist. It takes a couple of minutes.
+This is my own copy of Quant Terminal, with the NinjaTrader connection and futures fixes, and no marketing. Install it from my repository: the README at the top of the repository has the steps.
 
 **By hand.**
 
 1. Install Node.js 18 or newer from [nodejs.org](https://nodejs.org) (the LTS version is fine).
-2. Download [quant-terminal.zip](https://part-timequant.com/kit/quant-terminal.zip) from part-timequant.com, the only official source, and unzip it. To check it's the real file, run `shasum -a 256 quant-terminal.zip` and compare it with [quant-terminal-sha256.txt](https://part-timequant.com/kit/quant-terminal-sha256.txt).
+2. Get this `quant-terminal` folder from my repository (git clone, or GitHub's Download ZIP).
 3. In that folder, run:
 
 ```bash
@@ -150,17 +150,8 @@ python3 examples/python/quant_terminal.py
 cd examples/rust && cargo run --release
 ```
 
-Add `--listen` to either one to print alerts as they fire. Trading real money happens in PTQ (below).
+Add `--listen` to either one to print alerts as they fire.
 
-## Works with PTQ
-
-If you run [PTQ](https://www.part-timequant.com/) on the same computer (`ptq serve`), Quant Terminal finds it automatically:
-
-- **Check with PTQ** appears under every strategy tester result. It sends the rules to PTQ, which backtests them on its own engine and checks whether the result was luck: walk-forward, overfitting (PBO), deflated Sharpe and higher costs. The strategy is saved in your PTQ.
-- **The PTQ tab** shows your PTQ account, positions, armed strategies and recent orders, with a button that stops all PTQ trading.
-- **Trading it** happens in PTQ. Connect your account in PTQ, then arm the strategy on the command line (`ptq arm-strategy <id> --max-notional 100`). PTQ shows what you're agreeing to before anything trades.
-
-Quant Terminal never sees your PTQ licence key or your exchange keys, never places an order and never arms a strategy. It can only make PTQ do less: engage its stop, or disarm a strategy. It reads the lease `ptq activate` saved on this computer and talks to PTQ on `127.0.0.1:8787` (set `PTQ_URL` to change that). PTQ's builder takes SMA, EMA, RSI, ATR, ROC, standard deviation, Bollinger Bands, MACD, Donchian highs and lows and volume; anything else is refused with the reason rather than approximated.
 
 ## Commands
 
@@ -171,7 +162,6 @@ Quant Terminal never sees your PTQ licence key or your exchange keys, never plac
 | `npm run doctor` | Check Node and which data sources you can reach |
 | `npm test` | Offline tests (indicators, backtester, server) |
 | `npm run smoke` | Start the server and check it serves live data |
-| `PTQ_URL=http://127.0.0.1:8787 npm start` | Point the PTQ connector somewhere else |
 | `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |
 
 `PORT=4000 npm start` picks a port. `HOST=0.0.0.0 npm start` lets a phone on your home network open it (only do that on a network you trust).
