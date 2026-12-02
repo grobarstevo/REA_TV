@@ -51,7 +51,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
    - What stays: the license notices, which the licenses require, and the small TradingView logo on the chart, which the chart library's license asks for.
 8. **BRIDGE ON / BRIDGE OFF button**, green or red, checked every 5 seconds, with details on hover. When it changes, futures charts switch between live and delayed by themselves.
 9. **Your watchlist** (21 symbols, your order) is built in, and the app opens on NQ1! 5-minute.
-10. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+10. **A fold arrow under each chart's indicator list** hides the indicators' names and values and shows them again (the lines stay on the chart), like TradingView. Each chart remembers it.
+11. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 
 ## Still to do, most important first
 

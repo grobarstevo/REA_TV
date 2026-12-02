@@ -1078,3 +1078,8 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
   #chartType { max-width: 112px; }
   #layoutSel { max-width: 96px; }
 }
+
+/* Legend arrow: folds the chart's indicator list away and back */
+.legend .legend-toggle { pointer-events: auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 3px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.legend .legend-toggle:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
+.legend .legend-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }

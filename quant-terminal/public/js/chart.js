@@ -59,6 +59,8 @@ const ICON = {
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
 };
 const css = (name) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -760,10 +762,18 @@ export class ChartPane {
     if (b)
       html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
     html += "</div>";
-    for (const sym of this.cfg.compare) {
+    // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
+    // remembers it. Notes about where the data comes from stay visible either way.
+    const count = this.cfg.compare.length + this.cfg.indicators.filter((x) => BY_ID[x.id]).length;
+    const folded = Boolean(this.cfg.legendCollapsed) && count > 0;
+    const toggle = count
+      ? `<div class="row"><button class="legend-toggle" data-act="fold" title="${folded ? "Show indicators" : "Hide indicators"}">${folded ? `${ICON.down}<span>${count} indicator${count === 1 ? "" : "s"}</span>` : ICON.up}</button></div>`
+      : "";
+    if (folded) html += toggle;
+    for (const sym of folded ? [] : this.cfg.compare) {
       html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="Remove">${ICON.x}</button></span></div>`;
     }
-    for (const ind of this.cfg.indicators) {
+    for (const ind of folded ? [] : this.cfg.indicators) {
       const def = BY_ID[ind.id];
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
@@ -784,6 +794,7 @@ export class ChartPane {
         /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
       html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
     }
+    if (!folded) html += toggle;
     for (const note of this.notes || [])
       html += `<div class="row note">${esc(note)}</div>`;
     this.legendEl.innerHTML = html;
@@ -792,6 +803,11 @@ export class ChartPane {
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === "symbol") return this.app.openSymbolSearch();
+      if (act === "fold") {
+        this.cfg.legendCollapsed = !this.cfg.legendCollapsed;
+        this.app.persist();
+        return this.updateLegend();
+      }
       if (act === "rmcompare") {
         this.cfg.compare = this.cfg.compare.filter(
           (s) => s !== btn.closest("[data-compare]").dataset.compare,
