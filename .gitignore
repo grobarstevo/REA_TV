@@ -1,0 +1,4 @@
+node_modules/
+quant-terminal/data/
+.DS_Store
+*.tmp
