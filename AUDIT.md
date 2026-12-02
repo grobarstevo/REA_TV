@@ -75,6 +75,12 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 7. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
 8. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
 
+## Next idea: live data straight from my NinjaTrader account (no PC needed)
+
+My NinjaTrader brokerage account already has approved API access and CME data. Quant Terminal could sign in through NinjaTrader's official API (the same way LockoutSync does, with my API key, never my password in chat) and stream live prices, the order book and chart bars from NinjaTrader's servers. It would work on the PC and on the cloud copy, so the phone gets live data with the PC off. The bridge stays as a backup.
+
+First, a two-minute test with my account: ask the API for NQ's live price. If it answers, build it. If it says market data isn't allowed for API apps, ask NinjaTrader to switch that on. Docs: https://docs.ninjatrader.com/market-data/getting-started
+
 ## Tomorrow's checklist
 
 1. Install with the message in [README.md](README.md).
@@ -89,7 +95,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
 11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.
 12. Set up the always-on Google Cloud copy ([CLOUD.md](CLOUD.md)) and add your Discord link in Settings > Alerts to my phone.
-13. Paste your first Pine indicator.
+13. Test live data through my NinjaTrader account's API (see "Next idea" above).
+14. Paste your first Pine indicator.
 
 ## Safe by design
 
