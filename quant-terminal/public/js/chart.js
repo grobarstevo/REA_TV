@@ -384,6 +384,7 @@ export class ChartPane {
       if (token !== this.loadToken) return;
       this.cfg.symbol = r.symbol;
       this.provider = r.provider;
+      this.contract = r.contract || null;
       this.notes = r.notes || [];
       this.bars = r.candles;
       this.mtf = {};
@@ -1056,6 +1057,12 @@ export class ChartPane {
     const tick = async () => {
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5);
+        // NQ1! rolled to the next contract (or the source changed): reload the whole chart, so it
+        // shows one contract's history joined the way the source joins them, not two mixed together.
+        if (r.contract && this.contract && r.contract !== this.contract) {
+          this.app.toast(`${ticker(this.cfg.symbol)} rolled to ${r.contract}.`);
+          return this.load({ keepView: true });
+        }
         this.merge(r.candles);
       } catch {
         /* keep trying */

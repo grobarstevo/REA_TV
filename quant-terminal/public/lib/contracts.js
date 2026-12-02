@@ -23,11 +23,25 @@ export const CONTRACTS = {
   "6B": { pointValue: 62500, tick: 0.0001 },
 };
 
-// The contract behind a symbol like CME:NQ1!, or null for anything that isn't a CME future.
-export function contractOf(symbol) {
-  const m = /^CME:([A-Z0-9]{2,3})1!$/.exec(String(symbol || ""));
+// One named contract in TradingView's style, like GCG2026 or NQH2027: root, month code, year.
+// Returns { root, code, month, year, ninja: "GC 02-26", short: "GCG6" } or null.
+const MONTH_CODES = "FGHJKMNQUVXZ";
+export function parseContract(ticker) {
+  const m = /^([A-Z0-9]{1,3}?)([FGHJKMNQUVXZ])(20\d{2})$/.exec(String(ticker || ""));
   if (!m || !CONTRACTS[m[1]]) return null;
-  return { root: m[1], ...CONTRACTS[m[1]] };
+  const month = MONTH_CODES.indexOf(m[2]) + 1;
+  const year = Number(m[3]);
+  const yy = String(year % 100).padStart(2, "0");
+  return { root: m[1], code: m[2], month, year, ninja: `${m[1]} ${String(month).padStart(2, "0")}-${yy}`, yy, short: `${m[1]}${m[2]}${year % 10}` };
+}
+
+// The contract behind a symbol like CME:NQ1! or CME:GCG2026, or null for anything that isn't a CME future.
+export function contractOf(symbol) {
+  const t = /^CME:(.+)$/.exec(String(symbol || ""))?.[1];
+  if (!t) return null;
+  const front = /^([A-Z0-9]{2,3})1!$/.exec(t)?.[1];
+  const root = front && CONTRACTS[front] ? front : parseContract(t)?.root;
+  return root ? { root, ...CONTRACTS[root] } : null;
 }
 
 // A price moved to the nearest tick (kept free of floating-point dust).

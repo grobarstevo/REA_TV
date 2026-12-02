@@ -23,6 +23,8 @@
 //            connection, plus the order book. No key: the add-on in ninjatrader/ runs inside
 //            NinjaTrader on this computer and only answers this computer. "contracts":
 //            { "NQ": "NQ 03-27" } picks a contract instead of NinjaTrader's front month.
+//            "merge" joins older contracts onto NQ1!'s history: "plain" (the default, like
+//            TradingView's NQ1!), "adjusted" (NinjaTrader's back-adjusted) or "none".
 
 import fs from "node:fs";
 import path from "node:path";
@@ -92,7 +94,8 @@ const ntCfg = () => {
     return null;
   }
   const contracts = o.contracts && typeof o.contracts === "object" ? o.contracts : {};
-  return { url, contracts };
+  const merge = ["plain", "adjusted", "none"].includes(o.merge) ? o.merge : "plain";
+  return { url, contracts, merge };
 };
 export const hasNinjaTrader = () => Boolean(ntCfg());
 // Names only: the keys themselves never leave this module.
@@ -362,11 +365,12 @@ export async function polygonFuturesCandles(contract, tf, limit) {
 
 // Sources to try before Yahoo's delayed chart for a CME future: your NinjaTrader first, then your
 // Polygon key. Polygon's contract is worked out here for the quarterly equity index futures only.
-export function futuresChain(root, tf, limit, { polygon = true } = {}) {
+// A named contract (GCG2026) passes its NinjaTrader name and Polygon code; the front month passes neither.
+export function futuresChain(root, tf, limit, { polygon = true, instrument = null, polygonContract = null } = {}) {
   const chain = [];
-  if (ntCfg()) chain.push(["NinjaTrader", () => ninjaTraderCandles(root, tf, limit)]);
-  if (polygonCfg() && polygon) {
-    const contract = frontContract(root);
+  if (ntCfg()) chain.push(["NinjaTrader", () => ninjaTraderCandles(root, tf, limit, instrument)]);
+  if (polygonCfg() && (polygon || polygonContract)) {
+    const contract = polygonContract || frontContract(root);
     chain.push([`Polygon ${contract}`, () => polygonFuturesCandles(contract, tf, limit)]);
   }
   return chain;
@@ -376,7 +380,7 @@ export function futuresChain(root, tf, limit, { polygon = true } = {}) {
 // The add-on (ninjatrader/QuantTerminalBridge.cs) answers on this computer only. A first chart can
 // take a while: NinjaTrader may download its history first.
 const NT_BARS_TIMEOUT_MS = Number(process.env.QT_NT_TIMEOUT_MS) || 35000;
-const NT_LAST = new Map(); // root -> { name, demo } of the contract NinjaTrader charted last
+const NT_LAST = new Map(); // root or named contract -> { name, demo } of the contract NinjaTrader charted last
 
 async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
   const k = ntCfg();
@@ -405,22 +409,23 @@ async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
   return j || {};
 }
 
-const ntTarget = (root) => {
+const ntTarget = (root, instrument = null) => {
+  if (instrument) return { instrument };
   const pin = ntCfg()?.contracts?.[root];
   return pin ? { instrument: String(pin) } : { root };
 };
 
 // Bars straight from NinjaTrader at the chart's own size (seconds, minutes, hours, days). Weekly,
 // monthly and multi-day charts are built from its daily bars, the same way as every other source.
-export async function ninjaTraderCandles(root, tf, limit) {
+export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
   const { n, unit } = parseTf(tf);
   const native =
     unit === "s" ? ["second", n] : unit === "m" ? ["minute", n] : unit === "h" ? ["minute", n * 60] : unit === "D" && n === 1 ? ["day", 1] : null;
   const [type, value] = native || ["day", 1];
   const perBar = native ? 1 : unit === "W" ? 5 * n : unit === "M" ? 23 * n : n; // trading days in one bar
   const count = Math.min(limit * perBar + (native ? 0 : perBar + 5), 50000);
-  const j = await ntGet("/bars", { ...ntTarget(root), type, value, count }, NT_BARS_TIMEOUT_MS);
-  if (j.instrument) NT_LAST.set(root, { name: String(j.instrument), demo: Boolean(j.demo) });
+  const j = await ntGet("/bars", { ...ntTarget(root, instrument), type, value, count, merge: ntCfg().merge }, NT_BARS_TIMEOUT_MS);
+  if (j.instrument) NT_LAST.set(instrument || root, { name: String(j.instrument), demo: Boolean(j.demo) });
   const out = [];
   for (const r of Array.isArray(j.bars) ? j.bars : []) {
     if (!Array.isArray(r) || r.length < 5) continue;
@@ -448,12 +453,12 @@ export async function ninjaTraderStatus() {
   return value;
 }
 
-// The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root.
-export const ninjaTraderContract = (root) => NT_LAST.get(root) || null;
+// The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root or named contract.
+export const ninjaTraderContract = (key) => NT_LAST.get(key) || null;
 
-export const ninjaTraderQuote = (root) => ntGet("/quote", ntTarget(root));
+export const ninjaTraderQuote = (root, instrument = null) => ntGet("/quote", ntTarget(root, instrument));
 
-export const ninjaTraderDepth = (root, levels = 10) => ntGet("/depth", { ...ntTarget(root), levels });
+export const ninjaTraderDepth = (root, levels = 10, instrument = null) => ntGet("/depth", { ...ntTarget(root, instrument), levels });
 
 // ---------- OANDA (forex, metals, your account's other instruments) ----------
 const OANDA_TF = { "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D" };

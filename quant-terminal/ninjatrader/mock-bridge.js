@@ -101,6 +101,8 @@ const contract = (root) => {
   return `${root} ${String(m).padStart(2, "0")}-${String(y).padStart(2, "0")} (DEMO)`;
 };
 
+const nameOf = (q, root) => (q.get("instrument") ? `${q.get("instrument").trim().toUpperCase()} (DEMO)` : contract(root));
+
 function rootOf(q) {
   const named = (q.get("instrument") || "").trim().toUpperCase().split(" ")[0];
   const root = named || (q.get("root") || "").trim().toUpperCase();
@@ -133,15 +135,15 @@ const server = http.createServer((req, res) => {
       const type = (q.get("type") || "minute").toLowerCase();
       if (!["second", "minute", "day"].includes(type)) return send(400, { error: "type must be second, minute or day" });
       const value = type === "day" ? 1 : int(q.get("value"), 1, 1, 10080);
-      return send(200, { instrument: contract(root), type, value, demo: true, bars: bars(root, type, value, int(q.get("count"), 500, 1, 50000)) });
+      return send(200, { instrument: nameOf(q, root), type, value, demo: true, bars: bars(root, type, value, int(q.get("count"), 500, 1, 50000)) });
     }
     if (u.pathname === "/quote") {
       const root = rootOf(q);
-      return send(200, { instrument: contract(root), demo: true, ...quote(root) });
+      return send(200, { instrument: nameOf(q, root), demo: true, ...quote(root) });
     }
     if (u.pathname === "/depth") {
       const root = rootOf(q);
-      return send(200, { instrument: contract(root), tickSize: MARKETS[root][1], demo: true, ...depth(root, int(q.get("levels"), 10, 1, 50)) });
+      return send(200, { instrument: nameOf(q, root), tickSize: MARKETS[root][1], demo: true, ...depth(root, int(q.get("levels"), 10, 1, 50)) });
     }
     return send(404, { error: `Unknown path ${u.pathname}` });
   } catch (e) {

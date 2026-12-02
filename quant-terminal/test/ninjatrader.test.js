@@ -23,14 +23,16 @@ function writeFeeds(obj) {
 const NT = "127.0.0.1:8789";
 const MON = Date.UTC(2026, 10, 2) / 1000; // Monday 2 Nov 2026
 let ntDown = false;
+let frontMonth = "03-27"; // the contract NinjaTrader calls the front month
 let ntDemo = false;
 const calls = [];
+const yahooAsked = [];
 globalThis.fetch = async (url, opts = {}) => {
   const u = new URL(url);
   calls.push({ host: u.host, path: u.pathname, q: Object.fromEntries(u.searchParams), headers: opts.headers || {} });
   if (u.host === NT) {
     if (ntDown) throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
-    const instrument = u.searchParams.get("instrument") || `${u.searchParams.get("root")} 03-27`;
+    const instrument = u.searchParams.get("instrument") || `${u.searchParams.get("root")} ${frontMonth}`;
     if (u.pathname === "/health") return Response.json({ ok: true, app: "QuantTerminalBridge" });
     if (u.pathname === "/bars") {
       const type = u.searchParams.get("type");
@@ -55,6 +57,7 @@ globalThis.fetch = async (url, opts = {}) => {
     return Response.json({ error: "Unknown path" }, { status: 404 });
   }
   if (u.host === "query1.finance.yahoo.com") {
+    yahooAsked.push(decodeURIComponent(u.pathname.split("/").pop()));
     const ts = Array.from({ length: 60 }, (_, i) => MON + 14 * 3600 + i * 300);
     return Response.json({
       chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: ts, indicators: { quote: [{ open: ts.map(() => 25000), high: ts.map(() => 25010), low: ts.map(() => 24990), close: ts.map(() => 25005), volume: ts.map(() => 7) }] } }] },
@@ -92,13 +95,13 @@ test("with NinjaTrader on, CME charts come from it at the chart's own bar size",
   assert.equal(r.provider, "NinjaTrader");
   assert.equal(r.candles.length, 50);
   assert.ok(r.notes.includes("Live from your NinjaTrader connection, contract NQ 03-27. For your own screen only."), r.notes.join(" | "));
-  assert.deepEqual(ntCalls()[0].q, { root: "NQ", type: "minute", value: "5", count: "50" });
+  assert.deepEqual(ntCalls()[0].q, { root: "NQ", type: "minute", value: "5", count: "50", merge: "plain" });
   await P.getCandles("CL1!", "4h", 30);
-  assert.deepEqual(ntCalls()[1].q, { root: "CL", type: "minute", value: "240", count: "30" });
+  assert.deepEqual(ntCalls()[1].q, { root: "CL", type: "minute", value: "240", count: "30", merge: "plain" });
   await P.getCandles("GC1!", "15s", 30);
-  assert.deepEqual(ntCalls()[2].q, { root: "GC", type: "second", value: "15", count: "30" });
+  assert.deepEqual(ntCalls()[2].q, { root: "GC", type: "second", value: "15", count: "30", merge: "plain" });
   const d = await P.getCandles("ES1!", "1D", 20);
-  assert.deepEqual(ntCalls()[3].q, { root: "ES", type: "day", value: "1", count: "20" });
+  assert.deepEqual(ntCalls()[3].q, { root: "ES", type: "day", value: "1", count: "20", merge: "plain" });
   assert.equal(d.candles.at(-1).time % 86400, 0, "daily bars sit on UTC midnight");
   assert.ok(!calls.some((c) => c.host === "query1.finance.yahoo.com"), "Yahoo isn't asked when NinjaTrader answers");
 });
@@ -117,7 +120,7 @@ test("a contract pinned in feeds.json is asked for by name", async () => {
   writeFeeds({ ninjatrader: { contracts: { NQ: "NQ 06-27" } } });
   calls.length = 0;
   const r = await P.getCandles("NQ1!", "1m", 40);
-  assert.deepEqual(ntCalls()[0].q, { instrument: "NQ 06-27", type: "minute", value: "1", count: "40" });
+  assert.deepEqual(ntCalls()[0].q, { instrument: "NQ 06-27", type: "minute", value: "1", count: "40", merge: "plain" });
   assert.ok(r.notes.some((n) => n.includes("contract NQ 06-27")), r.notes.join(" | "));
   writeFeeds({ ninjatrader: true });
 });
@@ -190,4 +193,52 @@ test("alerts on CME futures get the quick checks only while NinjaTrader is on", 
   assert.equal(await A.isFastSymbol("BINANCE:BTCUSDT"), false);
   writeFeeds(null);
   assert.equal(await A.isFastSymbol("CME:NQ1!"), false);
+});
+
+test("named contracts like GCG2026 and NQH2027 resolve, chart from NinjaTrader, and fall back to Yahoo's same contract", async () => {
+  for (const [typed, id] of [["GCG2026", "CME:GCG2026"], ["COMEX:GCG2027", "CME:GCG2027"], ["NQH2027", "CME:NQH2027"], ["CME_MINI:MNQH2027", "CME:MNQH2027"], ["6EH2027", "CME:6EH2027"]])
+    assert.equal((await P.resolve(typed)).id, id, typed);
+  writeFeeds({ ninjatrader: true });
+  calls.length = 0;
+  const r = await P.getCandles("COMEX:GCG2027", "5m", 45);
+  assert.equal(r.provider, "NinjaTrader");
+  assert.equal(ntCalls()[0].q.instrument, "GC 02-27");
+  assert.equal(r.contract, "GC 02-27");
+  ntDown = true;
+  yahooAsked.length = 0;
+  const y = await P.getCandles("NQH2027", "5m", 46);
+  assert.equal(y.provider, "Yahoo (delayed)");
+  assert.deepEqual(yahooAsked, ["NQH27.CME"]);
+  assert.equal(y.contract, "NQH2027");
+  ntDown = false;
+});
+
+test("older contracts join NQ1!'s history plainly, like TradingView, unless feeds.json says otherwise", async () => {
+  writeFeeds({ ninjatrader: true });
+  calls.length = 0;
+  await P.getCandles("NQ1!", "15m", 47);
+  assert.equal(ntCalls()[0].q.merge, "plain");
+  writeFeeds({ ninjatrader: { merge: "adjusted" } });
+  calls.length = 0;
+  await P.getCandles("NQ1!", "15m", 48);
+  assert.equal(ntCalls()[0].q.merge, "adjusted");
+  writeFeeds({ ninjatrader: true });
+});
+
+test("when NinjaTrader moves NQ1! to the next contract, the chart's contract changes with it", async () => {
+  writeFeeds({ ninjatrader: true });
+  frontMonth = "12-26";
+  const before = await P.getCandles("NQ1!", "30m", 49);
+  frontMonth = "03-27";
+  await new Promise((r) => setTimeout(r, 800)); // past the 750 ms the server keeps a live chart
+  const after = await P.getCandles("NQ1!", "30m", 49);
+  assert.equal(before.contract, "NQ 12-26");
+  assert.equal(after.contract, "NQ 03-27");
+});
+
+test("paper trading knows the contract size of a named contract", async () => {
+  const { contractOf } = await import("../public/lib/contracts.js");
+  assert.equal(contractOf("CME:GCG2027").pointValue, 100);
+  assert.equal(contractOf("CME:MNQH2027").pointValue, 2);
+  assert.equal(contractOf("US:AAPL"), null);
 });

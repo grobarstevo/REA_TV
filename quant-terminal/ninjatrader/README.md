@@ -30,11 +30,11 @@ This connects Quant Terminal to NinjaTrader 8 on the same Windows PC. Your CME f
    `READY` and an NQ price means it works.
 5. Start Quant Terminal as usual and type `NQ1!` (or `ES1!`, `CL1!`, `GC1!`...). The top of the chart says **NinjaTrader**, and the note under it names the contract.
 
-If step 2 shows red errors, copy them and send them to Claude. This add-on was written without a copy of NinjaTrader to test against, so a small fix on the first compile is normal.
+If step 2 shows red errors, copy them and send them to Claude. This add-on was written without a copy of NinjaTrader to test against, so a small fix on the first compile is normal. If the only error is about `MergePolicy`, deleting the two `MergePolicy` lines it names fixes it.
 
 ## Every day
 
-Open NinjaTrader and log in to your data connection first, then start Quant Terminal. If NinjaTrader is closed, CME charts quietly fall back to the free data, about 10 minutes delayed, and the chart says so.
+Open NinjaTrader and log in to your data connection first, then start Quant Terminal. The button at the top right says **BRIDGE ON** (green) or **BRIDGE OFF** (red); hover over it for details. With the bridge off, CME charts fall back to the free data, about 10 minutes delayed, and each chart says so. When the bridge comes back, they switch back to live by themselves.
 
 ## Markets
 
@@ -46,7 +46,19 @@ Open NinjaTrader and log in to your data connection first, then start Quant Term
 
 TradingView's names work too, for example `CME_MINI:NQ1!`, `NYMEX:CL1!`, `COMEX:GC1!` and `CBOT:ZN1!`. `1!` means the front month: whichever contract NinjaTrader treats as current, from its rollover dates.
 
-To stay on one contract, for example during roll week, add it to `data/feeds.json`:
+## Rolls
+
+`NQ1!` always shows the front month, using NinjaTrader's own roll dates (about 8 days before expiry for NQ and ES, where the volume moves). The add-on checks for a new front month every 10 minutes. On roll day an open chart reloads onto the new contract and tells you.
+
+History before the roll joins the older contracts the way TradingView's `NQ1!` does: real prices, with a small jump at each roll. To use NinjaTrader's back-adjusted history instead, add `"merge": "adjusted"` (or `"none"` for this contract only):
+
+```json
+{ "ninjatrader": { "url": "http://127.0.0.1:8789", "merge": "adjusted" } }
+```
+
+To chart one contract, type its TradingView name: `NQH2027`, `ESM2027`, `GCG2027`, `CLF2027`.
+
+To stay on one contract for `NQ1!`, for example during roll week, add it to `data/feeds.json`:
 
 ```json
 { "ninjatrader": { "url": "http://127.0.0.1:8789", "contracts": { "NQ": "NQ 03-27" } } }

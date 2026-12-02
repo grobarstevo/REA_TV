@@ -20,9 +20,16 @@
 // Endpoints (GET only, JSON)
 //   /health
 //   /bars?root=NQ&type=minute&value=5&count=500    type: second, minute or day
+//        &merge=plain (default) | adjusted | none     how older contracts join the history
 //   /quote?root=NQ
 //   /depth?root=NQ&levels=10
 //   Any of them takes instrument=NQ 03-27 in place of root=NQ to pick a contract yourself.
+//
+// Rolls
+//   root=NQ means the front month: the contract NinjaTrader's own rollover dates say is current
+//   (Tools > Instruments), looked up again every 10 minutes, so charts move to the new contract on
+//   roll day by themselves. History joins the older contracts on: "plain" (TradingView's NQ1!: real
+//   prices, a jump at each roll), "adjusted" (NinjaTrader's back-adjusted) or "none" (this contract only).
 //
 // Written for the C# version NinjaTrader 8 compiles (no string interpolation or ?. operators).
 
@@ -324,14 +331,20 @@ namespace NinjaTrader.NinjaScript.AddOns
 			else throw new QtBridgeException(400, "type must be second, minute or day");
 			int value = type == BarsPeriodType.Day ? 1 : GetInt(q, "value", 1, 1, 10080);
 			int count = GetInt(q, "count", 500, 1, 50000);
+			string merge = Get(q, "merge", "plain").ToLowerInvariant();
+			// If this line doesn't compile on your NinjaTrader version, delete the MergePolicy lines
+			// here and in Ensure(): NinjaTrader then uses its own setting (Tools > Options > Market data).
+			MergePolicy policy = merge == "adjusted" ? MergePolicy.MergeBackAdjusted
+				: merge == "none" ? MergePolicy.DoNotMerge
+				: MergePolicy.MergeNonBackAdjusted;
 
-			string key = instrument.FullName + "|" + typeName + "|" + value;
+			string key = instrument.FullName + "|" + typeName + "|" + value + "|" + policy;
 			QtBarsFeed feed;
 			lock (gate)
 			{
 				if (!barsFeeds.TryGetValue(key, out feed))
 				{
-					feed = new QtBarsFeed(instrument, type, value, value * unitSeconds);
+					feed = new QtBarsFeed(instrument, type, value, value * unitSeconds, policy);
 					barsFeeds[key] = feed;
 				}
 				feed.LastUsed = DateTime.UtcNow;
@@ -397,7 +410,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			lock (gate)
 			{
 				KeyValuePair<DateTime, Instrument> hit;
-				if (fronts.TryGetValue(root, out hit) && DateTime.UtcNow - hit.Key < TimeSpan.FromHours(1)) return hit.Value;
+				if (fronts.TryGetValue(root, out hit) && DateTime.UtcNow - hit.Key < TimeSpan.FromMinutes(10)) return hit.Value;
 			}
 			Instrument front = FrontMonth(root);
 			lock (gate) fronts[root] = new KeyValuePair<DateTime, Instrument>(DateTime.UtcNow, front);
@@ -493,18 +506,20 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private readonly BarsPeriodType type;
 		private readonly int value;
 		private readonly long stepSeconds;
+		private readonly MergePolicy mergePolicy;
 		private readonly object gate = new object();
 		private readonly object loadGate = new object();
 		private readonly List<QtBar> bars = new List<QtBar>();
 		private BarsRequest request;
 		private int loaded;
 
-		public QtBarsFeed(Instrument instrument, BarsPeriodType type, int value, long stepSeconds)
+		public QtBarsFeed(Instrument instrument, BarsPeriodType type, int value, long stepSeconds, MergePolicy mergePolicy)
 		{
 			this.instrument = instrument;
 			this.type = type;
 			this.value = value;
 			this.stepSeconds = stepSeconds;
+			this.mergePolicy = mergePolicy;
 		}
 
 		// Loads history (again, with more bars, when more are asked for) and waits for NinjaTrader.
@@ -520,6 +535,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				period.Value = value;
 				r.BarsPeriod = period;
 				r.TradingHours = instrument.MasterInstrument.TradingHours;
+				r.MergePolicy = mergePolicy;
 				r.Update += OnUpdate;
 
 				ManualResetEventSlim done = new ManualResetEventSlim(false);

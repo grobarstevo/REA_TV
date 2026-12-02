@@ -27,6 +27,7 @@ import {
 } from "../public/lib/series.js";
 import * as feeds from "./feeds.js";
 import * as imports from "./imports.js";
+import { parseContract } from "../public/lib/contracts.js";
 
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
@@ -67,6 +68,20 @@ export const FUTURES = {
 };
 // TradingView's exchange names for these, so symbols copied from TradingView work as they are.
 const FUT_PREFIX = /^(?:CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX):/;
+// Yahoo's exchange suffix for a named contract (NQH27.CME, GCG27.CMX).
+const YAHOO_FUT_EXCH = { CBOT: ["YM", "MYM", "ZN", "ZB"], NYM: ["CL", "MCL", "NG"], CMX: ["GC", "MGC", "SI", "HG"] };
+const yahooContract = (c) => {
+  const ex = Object.entries(YAHOO_FUT_EXCH).find(([, roots]) => roots.includes(c.root))?.[0];
+  return `${c.root}${c.code}${c.yy}.${ex === "CBOT" ? "CBT" : ex || "CME"}`;
+};
+// A CME symbol's root, and its named contract when it isn't the front month (NQ1!).
+function cmeParts(sym) {
+  if (sym.exchange !== "CME") return null;
+  const front = sym.ticker.replace(/1!$/, "");
+  if (sym.ticker.endsWith("1!") && FUTURES[front]) return { root: front, contract: null };
+  const c = parseContract(sym.ticker);
+  return c && FUTURES[c.root] ? { root: c.root, contract: c } : null;
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- plumbing ----------
@@ -272,6 +287,10 @@ export async function resolve(raw) {
     .toUpperCase()
     .replace(/\s+/g, "");
   if (!input) throw badInput("Empty symbol");
+  // GCG2026, NQH2027, COMEX:GCG2026: one named contract, TradingView-style.
+  const named = /^(?:(?:CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX):)?([A-Z0-9]{2,8})$/.exec(input);
+  const nc = named && parseContract(named[1]);
+  if (nc && FUTURES[nc.root]) return { id: `CME:${named[1]}`, exchange: "CME", ticker: named[1] };
   // NQ1!, CME_MINI:NQ1!, NYMEX:CL1!, MNQ: futures. A bare root that is also a US stock ticker (ES, CL)
   // stays the stock; NQ1! or CL1! is always the future.
   const fut = /^((?:CME|CME_MINI|CBOT|CBOT_MINI|NYMEX|COMEX):)?([A-Z0-9]{2,3})(1!)?$/.exec(input);
@@ -1278,11 +1297,15 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       if (!feeds.hasOanda())
         throw badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.");
       chain = [["OANDA", () => feeds.oandaCandles(t, tf, limit)]];
-    } else if (sym.exchange === "CME" && FUTURES[t.replace(/1!$/, "")]) {
-      const root = t.replace(/1!$/, "");
-      chain = feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
-        ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit)],
-      ]);
+    } else if (cmeParts(sym)) {
+      const { root, contract } = cmeParts(sym);
+      chain = contract
+        ? feeds.futuresChain(root, tf, limit, { instrument: contract.ninja, polygonContract: contract.short }).concat([
+            ["Yahoo (delayed)", () => yahooCandles(yahooContract(contract), tf, limit)],
+          ])
+        : feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
+            ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit)],
+          ]);
     } else if (sym.exchange === "US") {
       // Your own keys (data/feeds.json) go first; the public sources stay behind them.
       chain = feeds.stockChain(t, tf, limit).concat(isIntraday(tf)
@@ -1317,8 +1340,13 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       notes.push(
         "Delayed about 10 minutes, because CME charges for live futures data. Your own NinjaTrader (ninjatrader/README.md) or Polygon futures key in data/feeds.json makes it live.",
       );
-    if (sym.exchange === "CME" && res.provider === "NinjaTrader") {
-      const c = feeds.ninjaTraderContract(t.replace(/1!$/, ""));
+    const cme = cmeParts(sym);
+    let contract = null; // the contract this chart shows, so a chart can tell when NQ1! rolls
+    if (cme && res.provider === "NinjaTrader") contract = feeds.ninjaTraderContract(cme.contract?.ninja || cme.root)?.name || null;
+    else if (cme && res.provider.startsWith("Polygon ")) contract = res.provider.slice(8);
+    else if (cme?.contract) contract = sym.ticker;
+    if (cme && res.provider === "NinjaTrader") {
+      const c = feeds.ninjaTraderContract(cme.contract?.ninja || cme.root);
       notes.push(
         c?.demo
           ? "PRACTICE DATA from the demo bridge (ninjatrader/mock-bridge.js). These prices are made up."
@@ -1357,6 +1385,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       provider: res.provider,
       candles: res.candles,
       notes,
+      ...(cme ? { contract } : {}),
     };
   });
 }
@@ -1446,8 +1475,9 @@ export async function getSpread(rawSymbol) {
     if (j.error?.length) throw new Error(`Kraken: ${j.error.join(", ")}`);
     const r = Object.values(j.result)[0];
     [bid, ask, source] = [+r.b[0], +r.a[0], "Kraken"];
-  } else if (sym.exchange === "CME" && FUTURES[sym.ticker.replace(/1!$/, "")] && feeds.hasNinjaTrader()) {
-    const r = await feeds.ninjaTraderQuote(sym.ticker.replace(/1!$/, ""));
+  } else if (cmeParts(sym) && feeds.hasNinjaTrader()) {
+    const { root, contract } = cmeParts(sym);
+    const r = await feeds.ninjaTraderQuote(root, contract?.ninja);
     [bid, ask, source] = [+r.bid, +r.ask, `NinjaTrader ${r.instrument || ""}`.trim()];
   } else throw badInput("A live spread is only published for crypto (Binance, Bybit, BloFin, Coinbase and Kraken), and for CME futures with NinjaTrader connected. Enter one by hand for this market.");
   if (!(bid > 0 && ask >= bid)) throw new Error(`${source} sent no usable bid and ask`);
@@ -1458,13 +1488,13 @@ export async function getSpread(rawSymbol) {
 // asks best (lowest) first, each [price, size].
 export async function getDepth(rawSymbol, levels = 10) {
   const sym = await resolve(rawSymbol);
-  const root = sym.ticker.replace(/1!$/, "");
-  if (sym.exchange !== "CME" || !FUTURES[root])
+  const cme = cmeParts(sym);
+  if (!cme)
     throw badInput("The order book comes from NinjaTrader, for CME futures like NQ1!, ES1! or CL1!.");
   if (!feeds.hasNinjaTrader())
     throw badInput("The order book needs NinjaTrader with the Quant Terminal add-on. See ninjatrader/README.md.");
   const n = Math.max(1, Math.min(Number(levels) || 10, 50));
-  const j = await feeds.ninjaTraderDepth(root, n);
+  const j = await feeds.ninjaTraderDepth(cme.root, n, cme.contract?.ninja);
   const side = (rows, dir) =>
     (Array.isArray(rows) ? rows : [])
       .map((r) => (Array.isArray(r) ? [Number(r[0]), Number(r[1])] : [NaN, NaN]))
