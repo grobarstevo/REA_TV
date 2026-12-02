@@ -30,7 +30,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 2. **Paper trading valued futures like stocks.** You bought a dollar amount, and a point was worth $1. Now you trade whole contracts at their real value per point (NQ $20, MNQ $2, ES $50, CL $1,000 and the rest). Stop loss and take profit are in points and land on the tick grid. Fees are per contract.
 3. **The strategy tester charged crypto-sized costs on futures.** Its defaults came to about 30 NQ points a side, roughly $1,260 a round trip. Futures now default to one tick of slippage plus your fee per contract, and a **Futures costs** button sets them too. Results add net points, dollars per contract before and after fees, and points for every trade.
 4. **Alerts on futures were checked only every 15 seconds.** CME futures on NinjaTrader are now checked every 3 seconds. Other markets stay at 15 seconds so the free data sources don't block you.
-5. **The chart could only show your local time or UTC.** Settings now also offer New York, Chicago (CME) and London time.
+5. **The chart could only show your local time or UTC.** It still follows your PC's time zone by default; Settings also offer New York, Chicago (CME) and London time if you ever want them.
 6. **Added earlier today:** live CME data through NinjaTrader, the Book tab (Level 2), 15 more CME markets, TradingView symbol names, and practice mode.
 
 ## Still to do, most important first
@@ -53,8 +53,9 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 6. Open NQ on the daily chart. It goes back years (item 3 above).
 7. Open the **Book** tab. It matches NinjaTrader's SuperDOM.
 8. Paper trade 1 MNQ contract and close it. The dollar result should be the points times $2, minus fees.
-9. Settings > Time axis: pick New York or Chicago if you prefer.
-10. Paste your first Pine indicator.
+9. Paste your first Pine indicator.
+
+The chart's times follow your PC's time zone automatically, so there's nothing to set.
 
 ## Safe by design
 
