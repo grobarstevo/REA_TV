@@ -68,13 +68,15 @@ class App {
           type: "candles",
           indicators: [
             // My NQ chart from TradingView: PO3, UT Bot 2/1 (my alerts) and 2/300, MSB-OB, Support and
-            // Resistance with Breaks, SATS, the NY ORB, Pivots Traditional Auto, and the clock panel.
+            // Resistance with Breaks, SATS, Smart Money Concepts, the NY ORB, Pivots Traditional Auto, and
+            // the clock panel.
             { uid: newUid(), id: "po3", params: {} },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" } },
             { uid: newUid(), id: "custom:msb-ob", params: {} },
             { uid: newUid(), id: "custom:sr-breaks", params: {} },
             { uid: newUid(), id: "custom:sats", params: {} },
+            { uid: newUid(), id: "custom:smc", params: {} },
             { uid: newUid(), id: "orbny", params: {} },
             { uid: newUid(), id: "pivots", params: { period: "auto" } },
             { uid: newUid(), id: "clockbar", params: {} },

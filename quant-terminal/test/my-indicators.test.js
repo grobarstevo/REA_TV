@@ -1,5 +1,6 @@
 // My TradingView indicators, rewritten: UT Bot (custom/ut-bot.js) against a line-by-line copy of the
-// Pine script, the Clock + Bar Countdown + % Change panel, MSB-OB, Support & Resistance and SATS.
+// Pine script, the Clock + Bar Countdown + % Change panel, MSB-OB, Support & Resistance, SATS and
+// Smart Money Concepts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compute, registerIndicator, indicatorProblems, INDICATORS, atr, withSession, ta } from "../public/lib/indicators.js";
@@ -284,4 +285,148 @@ test("SATS auto-calibration only steps in after a full window of 30 closed trade
     break;
   }
   for (const k of ["trend", ...SIGNALS]) assert.deepEqual(on[k].slice(0, epochEnd + 1), off[k].slice(0, epochEnd + 1), k);
+});
+
+// ---------- Smart Money Concepts (LuxAlgo) ----------
+const smc = (await import("../custom/smc.js")).default;
+registerIndicator({ ...smc, id: "custom:smc" });
+const smcAlerts = smc.outputs.filter((o) => !o.key.endsWith("Trend")).map((o) => o.key);
+const tIndex = new Map(nq.map((b, i) => [b.time, i]));
+
+test("Smart Money Concepts follows the format, with my settings as defaults (FVGs on, no boxes)", () => {
+  assert.deepEqual(indicatorProblems(smc), []);
+  const d = Object.fromEntries(smc.inputs.map((i) => [i.key, i.default]));
+  assert.deepEqual(
+    [d.mode, d.style, d.colorCandles, d.showInternals, d.internalSize, d.showStructure, d.swingSize, d.showSwings, d.swingsLength, d.showHighLow],
+    ["Historical", "Colored", "No", "Yes", "tiny", "Yes", "small", "No", 50, "Yes"],
+  );
+  assert.deepEqual([d.showInternalOB, d.internalOBCount, d.showSwingOB, d.obFilter, d.obMitigation], ["Yes", 5, "No", "Atr", "High/Low"]);
+  assert.deepEqual([d.showEqual, d.equalLength, d.equalThreshold, d.showFVG, d.fvgAuto, d.fvgExtend], ["Yes", 3, 0.1, "Yes", "Yes", 1]);
+  assert.deepEqual([d.showDaily, d.showWeekly, d.showMonthly, d.showZones, d.showBoxes], ["No", "No", "No", "No", "No"]);
+  assert.equal(smcAlerts.length, 16, "all 16 of the script's alerts");
+  assert.ok(smc.outputs.every((o) => o.hidden), "nothing plotted, only drawings");
+  const r = compute("custom:smc", nq, {});
+  assert.equal(r.shapes.boxes.length, 0, "Boxes unticked in my Style tab");
+  assert.ok(total(r.bullishFVG) > 0 && total(r.internalBullishOB) > 0, "gaps and order blocks still work out, for their alerts");
+});
+
+test("Smart Money Concepts: BOS and CHoCH when the close crosses the last pivot, CHoCH when it turns the trend", () => {
+  const r = compute("custom:smc", nq, {});
+  const bySpot = new Map(r.shapes.lines.map((l) => [`${l.to}|${l.p1}|${l.style || "solid"}`, l]));
+  let checked = 0;
+  for (const [internal, size, style] of [[true, 5, "dashed"], [false, 50, "solid"]]) {
+    const pre = internal ? "internal" : "swing",
+      trend = r[`${pre}Trend`];
+    for (let i = 1; i < nq.length; i++)
+      for (const [dir, color] of [["Bullish", "#089981"], ["Bearish", "#F23645"]]) {
+        const bos = r[`${pre}${dir}BOS`][i],
+          choch = r[`${pre}${dir}CHoCH`][i];
+        if (!bos && !choch) continue;
+        const up = dir === "Bullish";
+        assert.equal(trend[i], up ? 1 : -1, `${pre} trend turns at ${i}`);
+        assert.equal(choch === 1, trend[i - 1] === (up ? -1 : 1), "CHoCH only against the trend before");
+        const line = [...bySpot.values()].find((l) => l.to === nq[i].time && (l.style || "solid") === style && l.color === color);
+        assert.ok(line, `${pre} ${dir} line ends on bar ${i}`);
+        const lvl = line.p1,
+          j = tIndex.get(line.from);
+        assert.ok(up ? nq[i].close > lvl && nq[i - 1].close <= lvl : nq[i].close < lvl && nq[i - 1].close >= lvl, "the close crosses the level");
+        const next = nq.slice(j + 1, j + 1 + size);
+        assert.equal(lvl, up ? nq[j].high : nq[j].low, "the level is the pivot candle's own high or low");
+        assert.ok(next.every((b) => (up ? b.high < lvl : b.low > lvl)), `a ${size}-bar pivot`);
+        const label = r.shapes.labels.find((l) => l.time === nq[Math.round((j + i) / 2)].time && l.price === lvl && l.color === color);
+        assert.ok(label, "the label sits halfway along its line");
+        assert.equal(label.text, choch ? "CHoCH" : "BOS");
+        assert.equal(label.position, up ? "above" : "below");
+        assert.equal(label.size, internal ? "tiny" : "small");
+        checked++;
+      }
+  }
+  assert.ok(checked > 60, `checked ${checked}`);
+  assert.ok(total(r.swingBullishBOS) + total(r.swingBullishCHoCH) + total(r.swingBearishBOS) + total(r.swingBearishCHoCH) > 0, "swing structure too");
+});
+
+test("Smart Money Concepts: equal highs and lows within 0.1 ATR, dotted, with EQH / EQL", () => {
+  const r = compute("custom:smc", nq, {});
+  const atr200 = atr(nq, 200);
+  const eq = r.shapes.lines.filter((l) => l.style === "dotted");
+  assert.equal(eq.length, total(r.equalHighs) + total(r.equalLows), "one line per alert");
+  for (const l of eq) {
+    const i = tIndex.get(l.to) + 3; // confirmed 3 bars after the second high or low
+    assert.ok(Math.abs(l.p1 - l.p2) < 0.1 * atr200[i], "within the threshold");
+    const high = l.color === "#F23645";
+    assert.equal(high ? nq[tIndex.get(l.to)].high : nq[tIndex.get(l.to)].low, l.p2);
+    assert.ok(r[high ? "equalHighs" : "equalLows"][i], "alert on the confirming bar");
+    assert.ok(r.shapes.labels.some((t) => t.text === (high ? "EQH" : "EQL") && t.price === l.p2 && t.size === "tiny"));
+  }
+});
+
+test("Smart Money Concepts: Strong / Weak High and Low from the last swing pivot to 20 bars ahead", () => {
+  const r = compute("custom:smc", nq, {});
+  const n = nq.length,
+    right = nq[n - 1].time + 20 * 300;
+  for (const [text, side] of [["High", "high"], ["Low", "low"]]) {
+    const label = r.shapes.labels.find((l) => l.text.endsWith(` ${text}`));
+    const line = r.shapes.lines.find((l) => l.to === right && l.p1 === label.price);
+    const k = tIndex.get(line.from);
+    const rest = nq.slice(k).map((b) => b[side]);
+    assert.equal(label.price, side === "high" ? Math.max(...rest) : Math.min(...rest), "the extreme since its candle");
+    assert.equal(nq[k][side], label.price);
+    assert.equal(label.time, right);
+    const strong = side === "high" ? r.swingTrend[n - 1] === -1 : r.swingTrend[n - 1] === 1;
+    assert.equal(label.text, `${strong ? "Strong" : "Weak"} ${text}`);
+  }
+});
+
+test("Smart Money Concepts: order blocks and gaps drawn as boxes when switched on", () => {
+  const r = compute("custom:smc", nq, { showBoxes: "Yes" });
+  const ob = r.shapes.boxes.filter((b) => b.extend === "right");
+  assert.ok(ob.length > 0 && ob.length <= 5, "the newest 5 internal order blocks");
+  for (const b of ob) {
+    const k = tIndex.get(b.from);
+    assert.ok((b.top === nq[k].high && b.bottom === nq[k].low) || (b.top === nq[k].low && b.bottom === nq[k].high), "a real candle");
+    assert.equal(b.border, null, "internal order blocks have no border");
+    const bull = b.fill === "rgba(49,121,245,0.2)";
+    assert.ok(bull || b.fill === "rgba(247,124,128,0.2)");
+    const last = nq[nq.length - 1];
+    assert.ok(bull ? last.low >= b.bottom : last.high <= b.top, "not broken yet");
+  }
+  const gaps = r.shapes.boxes.filter((b) => !b.extend);
+  assert.ok(gaps.length > 0 && gaps.length % 2 === 0, "two halves per gap");
+  for (let g = 0; g < gaps.length; g += 2) {
+    const k = tIndex.get(gaps[g].from) + 1; // the gap's third candle
+    const bull = gaps[g].fill === "rgba(0,255,104,0.3)";
+    assert.ok(r[bull ? "bullishFVG" : "bearishFVG"][k], "alert on the bar the gap formed");
+    assert.equal(gaps[g].to, nq[k].time + 300, "extended one bar");
+    const lo = Math.min(gaps[g].bottom, gaps[g + 1].bottom),
+      hi = Math.max(gaps[g].top, gaps[g + 1].top);
+    for (let m = k + 1; m < nq.length; m++) assert.ok(bull ? nq[m].low >= lo : nq[m].high <= hi, "an open gap hasn't been filled");
+  }
+});
+
+test("Smart Money Concepts: fair value gaps follow the script's rule, auto threshold included", () => {
+  const r = compute("custom:smc", nq, {});
+  let cum = 0;
+  for (let i = 1; i < nq.length; i++) {
+    const delta = (nq[i - 1].close - nq[i - 1].open) / (nq[i - 1].open * 100);
+    cum += Math.abs(delta);
+    const th = (cum / i) * 2;
+    const bull = i >= 2 && nq[i].low > nq[i - 2].high && nq[i - 1].close > nq[i - 2].high && delta > th;
+    const bear = i >= 2 && nq[i].high < nq[i - 2].low && nq[i - 1].close < nq[i - 2].low && -delta > th;
+    assert.equal(r.bullishFVG[i], bull ? 1 : 0, `bar ${i}`);
+    assert.equal(r.bearishFVG[i], bear ? 1 : 0, `bar ${i}`);
+  }
+});
+
+test("Smart Money Concepts never looks ahead, and Present mode keeps only the latest of each", () => {
+  const full = compute("custom:smc", nq, {});
+  for (const cut of [700, 1600]) {
+    const part = compute("custom:smc", nq.slice(0, cut), {});
+    for (const k of [...smcAlerts, "internalTrend", "swingTrend"]) assert.deepEqual(part[k], full[k].slice(0, cut), `${k} at ${cut}`);
+  }
+  const present = compute("custom:smc", nq, { mode: "Present" });
+  const count = (t) => present.shapes.labels.filter((l) => l.text === t).length;
+  assert.ok(count("BOS") + count("CHoCH") <= 4, "one per kind: internal and swing, bullish and bearish");
+  assert.ok(count("EQH") <= 1 && count("EQL") <= 1);
+  assert.ok(present.shapes.lines.length <= 8);
+  for (const k of smcAlerts) assert.deepEqual(present[k], full[k], "alerts don't depend on the mode");
 });

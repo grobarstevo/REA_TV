@@ -1,5 +1,6 @@
 // Drawings an indicator returns as `shapes` (Pine's box.new, line.new and label.new):
-//   boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize }]   from/to are bar times
+//   boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize, extend: "right" }]   from/to
+//           are bar times; extend "right" runs the box to the chart's right edge (Pine's extend.right)
 //   lines:  [{ from, p1, to, p2, color, width, style: "solid" | "dashed" | "dotted" }]
 //   labels: [{ time, price, text, color, background, position: "above" | "below" | "center" | "right", size }]
 //   A label with a background is drawn like Pine's: a box with a small pointer at (time, price), below
@@ -42,7 +43,7 @@ export class IndicatorShapes {
     if (!this.series) return;
     for (const b of this.s.boxes || []) {
       const x1 = this.x(b.from),
-        x2 = this.x(b.to),
+        x2 = b.extend === "right" ? size.width : this.x(b.to),
         y1 = this.y(b.top),
         y2 = this.y(b.bottom);
       if ([x1, x2, y1, y2].some((v) => v == null) || Math.max(x1, x2) < 0 || Math.min(x1, x2) > size.width) continue;
@@ -95,6 +96,13 @@ export class IndicatorShapes {
       ctx.font = `600 ${fs}px -apple-system, "Segoe UI", Roboto, sans-serif`;
       if (t.background && ["above", "below", "right"].includes(t.position)) {
         this.drawTag(ctx, t, x, y, fs);
+        continue;
+      }
+      if (t.position === "right") {
+        // text only, starting just right of the point (label.style_label_left with no background)
+        ctx.textAlign = "left";
+        ctx.fillStyle = t.color || "#d1d4dc";
+        ctx.fillText(t.text, x + 4, y + fs / 3);
         continue;
       }
       ctx.textAlign = "center";

@@ -129,13 +129,13 @@ Return `shapes` to draw them on the price chart:
 
 ```js
 shapes: {
-  boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize }],   // from/to: bar times
+  boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize, extend }], // from/to: bar times
   lines:  [{ from, p1, to, p2, color, width, style }],                             // style: solid, dashed, dotted
   labels: [{ time, price, text, color, background, position, size }],              // position: above, below, center, right
 }
 ```
 
-Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`), and the chart leaves room for them on the right. Sizes are `tiny`, `small`, `normal`, `large` and `huge`. A label with a `background` is drawn like Pine's: a box with a small pointer at its point, under it (`below`, like `label.style_label_up`), over it (`above`, `style_label_down`) or to its right (`right`, `style_label_left`).
+Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`), and the chart leaves room for them on the right. Sizes are `tiny`, `small`, `normal`, `large` and `huge`. A label with a `background` is drawn like Pine's: a box with a small pointer at its point, under it (`below`, like `label.style_label_up`), over it (`above`, `style_label_down`) or to its right (`right`, `style_label_left`). Without a background only the text is drawn, in the same place. A box with `extend: "right"` runs to the chart's right edge, like Pine's `extend.right`.
 
 An output with `hidden: true` is worked out and offered to alerts and the strategy tester, but not drawn: use it for alert signals on an overlay. Return `lineAlpha: { <output key>: [0..1 per bar] }` to fade a line bar by bar, like Pine's `color.new(c, transp)` on a plot.
 
@@ -146,6 +146,7 @@ An output with `hidden: true` is worked out and offered to alerts and the strate
 | `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince`, `ta.valuewhen` | The same names |
 | `ta.highestbars`, `ta.lowestbars` | `highestbars(src, n)`, `lowestbars(src, n)`: 0 or a negative offset; on a tie the latest bar wins |
 | `ta.cum` | `cum(src)` |
+| `request.security(..., "D")` for the previous day's, week's or month's high and low | `periodKey(time, "day" \| "week" \| "month")`: bars with the same key are in the same period, on the chart's trading session (a CME day starts at 5pm Chicago) |
 | `timeframe.in_seconds()`, `syminfo.mintick`, `barstate.isconfirmed` | `chartInfo(bars)` returns `{ tfSeconds, tick, lastClosed }`: the bar length, the price step (a CME contract's own tick, otherwise read from the prices) and whether the latest bar has finished |
 
 ## Grouping settings

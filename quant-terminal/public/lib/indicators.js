@@ -3343,6 +3343,7 @@ export const ta = {
   lowestbars,
   cum,
   chartInfo,
+  periodKey,
   compute,
   source,
   macd: (s, fast = 12, slow = 26, signal = 9) =>
