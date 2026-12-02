@@ -1,0 +1,36 @@
+# REA TV
+
+My trading setup: **Quant Terminal**, a free charting app that runs on my own computer, plus live CME futures from NinjaTrader and my old TradingView indicators.
+
+## What's in here
+
+| Folder | What it is |
+|---|---|
+| `quant-terminal/` | The app. The official 1.0.0 release (first commit, unchanged), plus my additions in later commits |
+| `quant-terminal/ninjatrader/` | The NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
+| `pine/` | My TradingView Pine Script indicators, waiting to be rewritten for the app. [How to export them](pine/README.md) |
+
+## Added on top of the official app
+
+- **Live CME futures from NinjaTrader**: NQ, MNQ, ES, MES, YM, MYM, RTY, M2K, CL, MCL, NG, GC, MGC, SI, HG, ZN, ZB, 6E and 6B, at any bar size, refreshing every second. If NinjaTrader is closed, charts fall back to the free data, about 10 minutes delayed, and say so.
+- **Book tab**: the order book (Level 2) for the chart's future, best prices in the middle, size bars on each side.
+- **TradingView symbol names** like `CME_MINI:NQ1!`, `NYMEX:CL1!` and `COMEX:GC1!`.
+- **The tester's live spread** reads NinjaTrader's bid and ask for futures.
+- **Practice mode**: `node scripts/ninjatrader.js demo` serves made-up prices so everything can be tried without NinjaTrader. Charts say **PRACTICE DATA** while it's on.
+
+## Installing on my Windows PC
+
+Install Claude Code from https://claude.com/claude-code, open it in a terminal in the folder where you want this (for example Documents), and paste this:
+
+> Install my trading setup from my GitHub repository grobarstevo/REA_TV (branch `ccr-4383961c-jlemgm` until it's merged, then `main`). Talk to me in plain words, one short step at a time, and run the commands yourself.
+> 1. Check Node.js is 18 or newer (`node -v`). If not, ask me, then install it with `winget install --id OpenJS.NodeJS.LTS -e`.
+> 2. Get the repository into a folder called REA_TV here (git clone, or GitHub's Download ZIP if git isn't installed). Use the `quant-terminal` folder from my repository, not a fresh download from lewiswjackson.com, because mine has the NinjaTrader additions.
+> 3. In `REA_TV/quant-terminal`, run `node scripts/check.js` and fix anything that fails.
+> 4. Ask me for my watchlist, then run `node scripts/setup.js --watchlist "..." --symbol NQ1! --tf 5m`.
+> 5. Run `node scripts/ninjatrader.js setup`. Then tell me to open NinjaTrader 8, log in to my data, and compile the add-on (New > NinjaScript Editor, press F5). If it shows errors, ask me to paste them and fix QuantTerminalBridge.cs.
+> 6. Run `node scripts/ninjatrader.js check` until it says READY.
+> 7. Run `node scripts/launch.js`, give me the address, and show me the Book tab on NQ1!.
+
+## Checks
+
+From `quant-terminal/`, `npm test` runs the app's own tests plus the NinjaTrader ones: 242 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
