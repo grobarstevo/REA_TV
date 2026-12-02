@@ -9,7 +9,8 @@ import {
   ticker,
   exchange,
 } from "./api.js";
-import { INDICATORS, BY_ID, registerIndicator } from "../lib/indicators.js";
+import { INDICATORS, BY_ID, registerIndicator, withSession } from "../lib/indicators.js";
+import { sessionOf } from "../lib/sessions.js";
 import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { renderOrderBook } from "./orderbook.js";
@@ -834,7 +835,7 @@ export function initPanels(app) {
           subBars = r.candles.filter((c) => c.time >= bars[0].time && c.time < bars.at(-1).time + sec);
         }
       }
-      const r = backtest(bars, strat, { subBars });
+      const r = withSession(sessionOf(p.cfg.symbol), () => backtest(bars, strat, { subBars }));
       lastResult = { ...r, symbol: p.cfg.symbol, tf: p.cfg.tf, bars, strat, subBars };
       p.extraMarkers = r.trades.flatMap((t) => [
         {

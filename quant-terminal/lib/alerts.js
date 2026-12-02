@@ -11,6 +11,8 @@
 import crypto from "node:crypto";
 import { getCandles } from "./providers.js";
 import { conditionFn } from "../public/lib/backtest.js";
+import { withSession } from "../public/lib/indicators.js";
+import { sessionOf } from "../public/lib/sessions.js";
 import * as store from "./store.js";
 
 let alerts = store.read("alerts", []);
@@ -193,7 +195,8 @@ async function evaluateOnce() {
     for (const a of group) {
       try {
         const make = conditionFn(bars, a.indicators);
-        const tests = conditionsOf(a).map((c) => make(c));
+        // Indicators are worked out here, on the symbol's trading session (CME days start at 6pm New York).
+        const tests = withSession(sessionOf(symbol), () => conditionsOf(a).map((c) => make(c)));
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         const i =
           a.trigger === "oncePerBarClose" ? bars.length - 2 : bars.length - 1;

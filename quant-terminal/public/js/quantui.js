@@ -1,6 +1,8 @@
 // The gold "Bonus: quant checks" box under a strategy tester result.
 import { esc, fmtPct } from "./api.js";
 import { quantChecks } from "../lib/quant.js";
+import { withSession } from "../lib/indicators.js";
+import { sessionOf } from "../lib/sessions.js";
 
 export function mountQuantChecks(el, result) {
   el.innerHTML = `<div class="gold-box">
@@ -16,7 +18,7 @@ export function mountQuantChecks(el, result) {
     btn.textContent = "Checking…";
     setTimeout(() => {
       try {
-        out.innerHTML = render(quantChecks(result.bars, result.strat, { subBars: result.subBars }));
+        out.innerHTML = render(withSession(sessionOf(result.symbol), () => quantChecks(result.bars, result.strat, { subBars: result.subBars })));
       } catch (err) {
         out.innerHTML = `<p class="down">${esc(err.message)}</p>`;
       }

@@ -17,7 +17,8 @@ import * as alerts from "./lib/alerts.js";
 import * as store from "./lib/store.js";
 import * as ptq from "./lib/ptq.js";
 import * as info from "./lib/market-info.js";
-import { registerIndicator, INDICATORS } from "./public/lib/indicators.js";
+import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
+import { sessionOf } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
@@ -293,7 +294,7 @@ async function handle(req, res) {
           );
           const make = conditionFn(candles, body.indicators || {});
           const i = candles.length - 1;
-          const passes = rules.map((r) => make(r)(i));
+          const passes = withSession(sessionOf(symbol), () => rules.map((r) => make(r)(i)));
           return {
             symbol,
             pass: passes.every(Boolean),
@@ -327,8 +328,10 @@ async function handle(req, res) {
       }
       let r, q;
       try {
-        r = backtest(candles, strategy, { subBars });
-        if (body.quantChecks) q = quantChecks(candles, strategy, { subBars });
+        withSession(sessionOf(symbol), () => {
+          r = backtest(candles, strategy, { subBars });
+          if (body.quantChecks) q = quantChecks(candles, strategy, { subBars });
+        });
       } catch (e) {
         throw httpError(400, e.message);
       }

@@ -3,6 +3,8 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
+import { SESSIONS } from "./sessions.js";
+
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
 
@@ -380,8 +382,25 @@ function swma(src) {
   );
 }
 
-// Period key used by VWAP resets and pivot points. Times are UTC seconds.
-export function periodKey(t, period) {
+// The trading session indicators run under (public/lib/sessions.js): null is the plain UTC day.
+// withSession() sets it around a calculation, so VWAP, pivots and previous-day levels on a CME
+// chart start the day at 6pm New York. Calculations are synchronous, so this can't leak.
+let sessionClock = null;
+export function withSession(session, fn) {
+  const before = sessionClock;
+  sessionClock = (session && SESSIONS[session]) || null;
+  try {
+    return fn();
+  } finally {
+    sessionClock = before;
+  }
+}
+
+// Period key used by VWAP resets and pivot points. Times are UTC seconds. Pass a session to use it
+// instead of the one set by withSession().
+export function periodKey(t, period, session) {
+  const clock = session === undefined ? sessionClock : (session && SESSIONS[session]) || null;
+  if (clock) t = clock(t);
   const d = new Date(t * 1000);
   if (period === "day")
     return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`;

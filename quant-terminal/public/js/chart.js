@@ -1,6 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
-import { BY_ID, compute, periodKey } from "../lib/indicators.js";
+import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
+import { sessionOf } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -563,6 +564,10 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
+    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars));
+  }
+
+  computeIndicatorIn(ind, bars) {
     const src = String(ind.params?.source || "");
     if (ind.tf && ind.tf !== this.cfg.tf) {
       const h = this.mtf[ind.tf];
@@ -652,7 +657,7 @@ export class ChartPane {
       }
       if (res.sessionProfile) {
         const sp = new SessionVolumeProfile(this, res.sessionProfile);
-        sp.keyOf = periodKey;
+        sp.keyOf = (t, period) => periodKey(t, period, sessionOf(this.cfg.symbol));
         sp.tfSeconds = parseTf(this.cfg.tf).seconds;
         this.main.attachPrimitive(sp);
         this.vpPrims.push(sp);
