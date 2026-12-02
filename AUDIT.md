@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **257 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **260 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -57,18 +57,20 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Save** puts your views, watchlists, drawings, settings and alerts in your OneDrive, Dropbox or Google Drive folder. Changes follow by themselves a few seconds later.
     - Quant Terminal on another computer with the same folder picks up where you left off when it opens.
     - Your data feed keys never leave the computer they're on.
-12. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
-13. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+12. **Phone and laptop through Tailscale**: the app answers your own devices at your private Tailscale address (and nothing else), installs from Chrome as an app with its own icon, and shows a plain "Can't reach your PC" page when the PC is off. The phone screens come next ([PHONE.md](PHONE.md)).
+13. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
+14. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 
 ## Still to do, most important first
 
 1. **Compile the NinjaTrader add-on and check it** (tomorrow, checklist below). It was written without NinjaTrader to test against, so expect a small fix or two.
-2. **Rewrite your 6 to 8 Pine indicators**, starting with UT Bot so your UT BOT Buy/Sell alerts can be set up again on NQ1! 3m and 5m. Paste the code in the chat (see [pine/README.md](pine/README.md)).
-3. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
-4. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
-5. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
-6. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
-7. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
+2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
+3. **Rewrite your 6 to 8 Pine indicators**, starting with UT Bot so your UT BOT Buy/Sell alerts can be set up again on NQ1! 3m and 5m. Paste the code in the chat (see [pine/README.md](pine/README.md)).
+4. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
+5. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
+6. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
+7. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
+8. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
 
 ## Tomorrow's checklist
 
@@ -82,7 +84,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 8. Paper trade 1 MNQ contract and close it. The dollar result should be the points times $2, minus fees.
 9. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
 10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
-11. Paste your first Pine indicator.
+11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.
+12. Paste your first Pine indicator.
 
 ## Safe by design
 

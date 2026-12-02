@@ -9,6 +9,7 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 | `quant-terminal/` | The app. The official 1.0.0 release (first commit, unchanged), plus my additions in later commits |
 | `quant-terminal/ninjatrader/` | The NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
 | `pine/` | My TradingView Pine Script indicators, waiting to be rewritten for the app. [How to export them](pine/README.md) |
+| `PHONE.md` | Using it from my phone and laptop through Tailscale, and the plan for the phone screens |
 
 ## Added on top of the official app
 
@@ -23,6 +24,7 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **Automatic rolls**: `NQ1!` follows NinjaTrader's front month and reloads on roll day. Named contracts like `GCG2027` work too.
 - **My watchlist** is built in, and the app opens on NQ1! 5-minute.
 - **Views and Save**: tabs above the charts hold saved sets of charts ("NQ scalping", "Gold"...). **Save** syncs views, watchlists, drawings, settings and alerts to my OneDrive (or Dropbox or Google Drive) folder, and Quant Terminal on another computer picks up where I left off.
+- **Phone and laptop through Tailscale**: `node scripts/remote.js setup` shares it with my own devices only, and Chrome installs it as an app. See [PHONE.md](PHONE.md).
 - **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
 - **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. Paper trading uses contracts at their real dollar value per point. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
@@ -41,7 +43,8 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 > 6. Run `node scripts/ninjatrader.js check` until it says READY.
 > 7. Run `node scripts/launch.js`, give me the address, and show me the Book tab on NQ1!.
 > 8. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
+> 9. Once everything above works, set up Tailscale with me (PHONE.md): ask me to install it and sign in, then run `node scripts/remote.js setup` and give me the phone address.
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 257 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 260 tests, all passing on 2 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.

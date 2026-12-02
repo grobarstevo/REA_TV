@@ -15,6 +15,7 @@ import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
 import * as sync from "./lib/sync.js";
+import { remoteHosts } from "./lib/remote.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
@@ -41,6 +42,7 @@ const MIME = {
   ".json": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
 };
@@ -92,20 +94,26 @@ async function readText(req, limit = 300e6) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-// The server only answers to this machine's browser. Writes need a custom header, which a random
+// The server only answers to this machine's browser, and to your own devices through Tailscale
+// (the names in data/remote.json, see lib/remote.js). Writes need a custom header, which a random
 // website can't add to a cross-site request, so other pages can't drive your terminal.
 function allowed(req) {
   const host = (req.headers.host || "")
     .replace(/:\d+$/, "")
-    .replace(/^\[|\]$/g, "");
-  const okHosts = new Set(["localhost", "127.0.0.1", "::1", ...lanAddresses()]);
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const remote = remoteHosts();
+  const okHosts = new Set(["localhost", "127.0.0.1", "::1", ...lanAddresses(), ...remote]);
   if (!okHosts.has(host)) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {
     if (req.headers["x-qt"] !== "1") return false;
     const origin = req.headers.origin;
     if (origin) {
       try {
-        if (new URL(origin).host !== req.headers.host) return false;
+        const o = new URL(origin);
+        // tailscale serve may pass the request on as 127.0.0.1; the page's own Tailscale name still counts.
+        const fromTailscale = o.protocol === "https:" && remote.includes(o.hostname.toLowerCase());
+        if (o.host !== req.headers.host && !fromTailscale) return false;
       } catch {
         return false; // "null" and other opaque origins
       }

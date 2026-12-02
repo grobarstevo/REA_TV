@@ -103,6 +103,8 @@ class App {
     setInterval(() => this.checkHealth(), 60000);
     this.checkBridge();
     setInterval(() => this.checkBridge(), 5000);
+    // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     if (this.state.pickedUp) {
       const p = this.state.pickedUp;
       this.toast(`Picked up where you left off on ${p.computer} (${new Date(p.savedAt).toLocaleString()}).`, "", 7000);
