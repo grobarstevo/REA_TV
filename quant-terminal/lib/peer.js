@@ -1,0 +1,165 @@
+// The always-on cloud copy and this PC keep each other up to date over Tailscale.
+//
+// - The PC is the "primary"; the cloud copy (Google Cloud, delayed data) is the "standby".
+// - Each sends its workspace (views, watchlists, drawings, settings, alerts, the phone link) to the
+//   other a few seconds after a change, and asks the other for a newer one every minute and on
+//   start. Whichever was changed last wins, so changes made on the phone while the PC was off reach
+//   the PC when it's back.
+// - The standby's alerts only run while the PC can't be reached, so every alert reaches the phone
+//   once: from the PC while it's on, from the cloud copy while it's off.
+// - Requests between the two carry a shared secret (x-qt-peer), on top of Tailscale.
+//
+// data/peer.json (scripts/cloud.js writes both):
+//   PC:    { "role": "primary", "peer": "https://qt-cloud.tail1234.ts.net", "token": "<secret>" }
+//   cloud: { "role": "standby", "peer": "https://trading-pc.tail1234.ts.net", "token": "<secret>" }
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DATA_DIR } from "./store.js";
+import * as store from "./store.js";
+
+export const PEER_FILE = path.join(DATA_DIR, "peer.json");
+const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
+const LOCAL_URL = /^http:\/\/127\.0\.0\.1:\d{2,5}$/; // tests only (QT_PEER_ALLOW_LOCAL=1)
+const ALIVE_MS = Number(process.env.QT_PEER_TTL_MS) || 20000;
+const PULL_MS = Number(process.env.QT_PEER_PULL_MS) || 60000;
+
+let memo = { mtime: -1, value: null };
+export function peerConfig() {
+  let st;
+  try {
+    st = fs.statSync(PEER_FILE);
+  } catch {
+    return null;
+  }
+  if (st.mtimeMs !== memo.mtime) {
+    let value = null;
+    try {
+      const j = JSON.parse(fs.readFileSync(PEER_FILE, "utf8")) || {};
+      const url = String(j.peer || "").replace(/\/+$/, "").toLowerCase();
+      const okUrl = TS_URL.test(url) || (process.env.QT_PEER_ALLOW_LOCAL === "1" && LOCAL_URL.test(url));
+      if (["primary", "standby"].includes(j.role) && okUrl && typeof j.token === "string" && j.token.length >= 32)
+        value = { role: j.role, peer: url, token: j.token };
+      else console.error("data/peer.json needs a role (primary or standby), a Tailscale https address and a token, so the cloud link is off");
+    } catch (e) {
+      console.error(`data/peer.json isn't valid JSON, so the cloud link is off: ${e.message}`);
+    }
+    memo = { mtime: st.mtimeMs, value };
+  }
+  return memo.value;
+}
+export const role = () => peerConfig()?.role || null;
+export const isStandby = () => role() === "standby";
+export const newToken = () => crypto.randomBytes(24).toString("hex");
+
+// Requests from the other side carry the shared secret.
+export function checkToken(req) {
+  const c = peerConfig();
+  const got = Buffer.from(String(req.headers["x-qt-peer"] || ""));
+  const want = Buffer.from(c?.token || "");
+  return Boolean(c) && got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+// What the phone's "Can't reach your PC" page needs: where the always-on copy is. Nothing secret.
+export const publicInfo = () => (role() === "primary" ? { standby: peerConfig().peer } : {});
+
+export function workspace() {
+  const state = store.read("state", {});
+  return {
+    app: "quant-terminal",
+    version: 1,
+    savedAt: Number(state.savedAt) || 0,
+    computer: os.hostname(),
+    state,
+    alerts: store.read("alerts", []),
+    notify: store.read("notify", {}),
+  };
+}
+
+// Take the other side's workspace if it's newer than ours. Returns true when it was taken.
+export function adopt(doc) {
+  if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
+  const mine = Number(store.read("state", {}).savedAt) || 0;
+  if (!(Number(doc.savedAt) > mine)) return false;
+  store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) });
+  if (Array.isArray(doc.alerts)) store.write("alerts", doc.alerts);
+  if (doc.notify && typeof doc.notify === "object") store.write("notify", doc.notify);
+  return true;
+}
+
+async function peerFetch(pathname, { method = "GET", body, timeout = 5000 } = {}) {
+  const c = peerConfig();
+  if (!c) throw new Error("No cloud link set up");
+  const res = await fetch(`${c.peer}${pathname}`, {
+    method,
+    headers: { "x-qt": "1", "x-qt-peer": c.token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (!res.ok) throw new Error(`The other copy answered ${res.status}`);
+  return res.json();
+}
+
+// Is the other side answering? Asked by the standby's alert loop, so the answer is kept a while.
+let alive = { at: 0, ok: false };
+export async function peerAlive() {
+  if (!peerConfig()) return false;
+  if (Date.now() - alive.at < ALIVE_MS) return alive.ok;
+  let ok = false;
+  try {
+    ok = (await peerFetch("/api/peer/ping", { timeout: 4000 })).ok === true;
+  } catch {
+    ok = false;
+  }
+  alive = { at: Date.now(), ok };
+  return ok;
+}
+
+// The standby's alerts wait while the PC is up; the PC's always run.
+export async function alertsShouldRun() {
+  if (!isStandby()) return true;
+  return !(await peerAlive());
+}
+
+let pushTimer = null;
+export function pushSoon(ms = 3000) {
+  if (!peerConfig()) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000 }).catch(() => {
+      /* the other side is off; it asks for this when it's back */
+    });
+  }, ms);
+  pushTimer.unref?.();
+}
+
+export async function pullIfNewer(onAdopt = () => {}) {
+  if (!peerConfig()) return false;
+  try {
+    const doc = await peerFetch("/api/peer/workspace", { timeout: 10000 });
+    if (adopt(doc)) {
+      onAdopt(doc);
+      return true;
+    }
+  } catch {
+    /* the other side is off */
+  }
+  return false;
+}
+
+let pullTimer = null;
+export function startPeerSync(onAdopt) {
+  if (pullTimer) return;
+  const tick = () => pullIfNewer(onAdopt).finally(() => {
+    pullTimer = setTimeout(tick, PULL_MS);
+    pullTimer.unref?.();
+  });
+  pullTimer = setTimeout(tick, 1500);
+  pullTimer.unref?.();
+}
+export function stopPeerSync() {
+  clearTimeout(pullTimer);
+  clearTimeout(pushTimer);
+  pullTimer = null;
+}

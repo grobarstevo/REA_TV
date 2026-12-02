@@ -16,6 +16,7 @@ import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
 import * as sync from "./lib/sync.js";
 import { remoteHosts } from "./lib/remote.js";
+import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
@@ -212,6 +213,14 @@ async function mapLimit(items, n, fn) {
   return out;
 }
 
+// A change to the workspace made here on the server (alerts, the phone link): time-stamp it so the
+// other computer and the cloud copy take it, then send it on.
+function workspaceChanged({ stamp = false } = {}) {
+  if (stamp) store.write("state", { ...store.read("state", {}), savedAt: Date.now() });
+  sync.saveSoon();
+  peer.pushSoon();
+}
+
 // ---------- routes ----------
 async function handle(req, res) {
   if (!allowed(req))
@@ -247,6 +256,7 @@ async function handle(req, res) {
         platform: process.platform,
         providers: data.health,
         feeds: feeds.configured(),
+        peer: peer.role() ? { role: peer.role(), alertsRunning: alerts.running_ } : null,
         yahoo: data.yahooAvailable() ? "available" : "rate limited",
         alerts: alerts.list().filter((a) => a.active).length,
       });
@@ -418,7 +428,7 @@ async function handle(req, res) {
         const next = { ...store.read("state", {}), ...patch };
         delete next.pickedUp;
         store.write("state", next);
-        sync.saveSoon();
+        workspaceChanged();
         return send(res, 200, { ok: true });
       }
     }
@@ -427,6 +437,23 @@ async function handle(req, res) {
       if (req.method === "PUT") return send(res, 200, sync.setFolder((await readBody(req)).folder));
     }
     if (p === "/api/sync/save" && req.method === "POST") return send(res, 200, sync.save());
+    // When the workspace was last changed: open pages reload when another device changed it.
+    if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read("state", {}).savedAt) || 0 });
+    // The always-on cloud copy and the PC (lib/peer.js).
+    if (p === "/api/peer/public") return send(res, 200, peer.publicInfo());
+    if (p.startsWith("/api/peer/")) {
+      if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
+      if (p === "/api/peer/ping") return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt });
+      if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
+      if (p === "/api/peer/workspace" && req.method === "PUT") {
+        const adopted = peer.adopt(await readBody(req, 20e6));
+        if (adopted) {
+          alerts.reload();
+          sync.saveSoon();
+        }
+        return send(res, 200, { adopted });
+      }
+    }
     if (p === "/api/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -442,11 +469,19 @@ async function handle(req, res) {
       if (req.method === "GET") return send(res, 200, alerts.list());
       if (req.method === "POST") {
         const a = alerts.add(await readBody(req));
-        sync.saveSoon();
+        workspaceChanged({ stamp: true });
         return send(res, 200, a);
       }
     }
     if (p === "/api/alerts/log") return send(res, 200, alerts.history());
+    if (p === "/api/notify") {
+      if (req.method === "GET") return send(res, 200, alerts.notifySettings());
+      if (req.method === "PUT") {
+        const r = alerts.setNotify(await readBody(req));
+        workspaceChanged({ stamp: true });
+        return send(res, 200, r);
+      }
+    }
     if (p === "/api/alerts/check" && req.method === "POST") {
       await alerts.evaluate();
       return send(res, 200, { ok: true });
@@ -455,12 +490,12 @@ async function handle(req, res) {
       const id = p.split("/")[3];
       if (req.method === "DELETE") {
         alerts.remove(id);
-        sync.saveSoon();
+        workspaceChanged({ stamp: true });
         return send(res, 200, { ok: true });
       }
       if (req.method === "PATCH") {
         const a = alerts.update(id, await readBody(req));
-        sync.saveSoon();
+        workspaceChanged({ stamp: true });
         return send(res, 200, a);
       }
     }
@@ -573,7 +608,11 @@ if (isMain) {
   for (const c of listCustom()) await loadCustom(c.file);
   const { port } = await start();
   const url = `http://localhost:${port}`;
+  // The cloud copy's alerts wait while the PC answers; the two keep each other up to date.
+  alerts.setGate(peer.alertsShouldRun);
   alerts.start();
+  peer.startPeerSync(() => alerts.reload());
+  if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);
   console.log(
     `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,
   );

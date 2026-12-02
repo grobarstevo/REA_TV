@@ -103,6 +103,7 @@ class App {
     setInterval(() => this.checkHealth(), 60000);
     this.checkBridge();
     setInterval(() => this.checkBridge(), 5000);
+    setInterval(() => this.checkStamp(), 5000);
     // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     if (this.state.pickedUp) {
@@ -111,6 +112,21 @@ class App {
       delete this.state.pickedUp;
     }
     $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
+  }
+
+  // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
+  // to show it, unless a change made here is still waiting to be saved.
+  async checkStamp() {
+    try {
+      const { savedAt } = await api.get("/api/state/stamp");
+      const mine = Number(this.state.savedAt) || 0;
+      if (savedAt > mine + 1500 && !this.saveTimer) {
+        this.toast("Updated from your other device.");
+        setTimeout(() => location.reload(), 800);
+      }
+    } catch {
+      /* the app answers again soon */
+    }
   }
 
   // The NinjaTrader bridge button: live futures data when it's connected, Yahoo's 10-minute delayed
@@ -151,7 +167,10 @@ class App {
       () =>
         api
           .put("/api/state", this.state)
-          .catch((e) => this.toast(`Couldn't save: ${e.message}`, "err")),
+          .catch((e) => this.toast(`Couldn't save: ${e.message}`, "err"))
+          .finally(() => {
+            this.saveTimer = null;
+          }),
       400,
     );
   }
@@ -169,6 +188,7 @@ class App {
   }
   async saveNow() {
     clearTimeout(this.saveTimer);
+    this.saveTimer = null;
     this.captureView();
     await api.put("/api/state", this.state);
   }
@@ -761,9 +781,10 @@ class App {
   }
 
   async openSettings() {
-    let sync = {};
+    let sync = {},
+      notify = {};
     try {
-      sync = await api.get("/api/sync");
+      [sync, notify] = await Promise.all([api.get("/api/sync"), api.get("/api/notify")]);
     } catch {
       /* the app answers below anyway */
     }
@@ -787,11 +808,19 @@ class App {
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
-    </div><h4>Sync</h4><div class="form-grid">
+    </div><h4>Alerts to my phone</h4><div class="form-grid">
+      <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
+    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC. With the always-on cloud copy, it keeps coming while the PC is off. <button class="btn small" id="sNotifyTest" type="button">Send a test</button></p>
+    <h4>Sync</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
     </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>`,
       { foot: '<button class="btn" data-reset>Default look</button><button class="btn primary" data-ok>Save</button>' },
     );
+    card.querySelector("#sNotifyTest").onclick = () =>
+      api
+        .post("/api/webhook-test", { url: $("#sNotify").value.trim() })
+        .then(() => this.toast("Test sent. Check your phone."))
+        .catch((e) => this.toast(e.message, "err"));
     card.querySelector("[data-reset]").onclick = () => {
       delete s.look;
       this.closeModal();
@@ -818,6 +847,12 @@ class App {
         syncCrosshair: $("#sSync").value === "1",
         countdown: $("#sCountdown").value === "1",
       });
+      const hook = $("#sNotify").value.trim();
+      if (hook !== (notify.webhook || ""))
+        api
+          .put("/api/notify", { webhook: hook })
+          .then((r) => this.toast(r.webhook ? "Every alert now goes to your phone too." : "Alerts no longer go to a phone link."))
+          .catch((e) => this.toast(e.message, "err"));
       const dir = $("#sSyncDir").value.trim();
       if (dir !== (sync.folder || ""))
         api

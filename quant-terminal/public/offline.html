@@ -11,6 +11,7 @@
   main { max-width: 420px; padding: 24px; }
   h1 { font-size: 20px; margin: 0 0 12px; color: #fff; }
   li { margin: 6px 0; }
+  a.btn { display: inline-block; margin-top: 4px; padding: 10px 18px; border-radius: 8px; background: #089981; color: #fff; font-weight: 600; text-decoration: none; }
   button { margin-top: 16px; height: 40px; padding: 0 18px; border: 0; border-radius: 8px; background: #2962ff; color: #fff; font-size: 15px; font-weight: 600; }
 </style>
 </head>
@@ -23,6 +24,8 @@
     <li>Tailscale is on, here and on your PC.</li>
   </ul>
   <button id="retry">Try again</button>
+  <p id="standbyNote" hidden>Your always-on copy is running in the cloud, with futures about 10 minutes delayed:</p>
+  <a id="standby" class="btn" hidden>Open the always-on copy</a>
 </main>
 <script src="/offline.js"></script>
 </body>

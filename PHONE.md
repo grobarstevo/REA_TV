@@ -6,7 +6,7 @@ Quant Terminal keeps running on my **home PC**, with NinjaTrader. My phone and l
 
 - **BRIDGE ON** (NinjaTrader running on the PC): live futures, the same as on the PC.
 - **BRIDGE OFF**: everything still works, with futures about 10 minutes delayed.
-- **PC off**: the phone shows "Can't reach your PC". Quant Terminal lives on the PC, so the PC has to be on.
+- **PC off**: the phone shows "Can't reach your PC", with a button to the always-on cloud copy (delayed data) once that's set up ([CLOUD.md](CLOUD.md)).
 
 Nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires.
 
@@ -84,4 +84,4 @@ From my TradingView screenshots in [docs/phone-reference](docs/phone-reference):
 ### Later, if wanted
 
 - **Alerts as phone notifications** straight from Quant Terminal, without Telegram or Discord.
-- **An always-on copy** in the cloud, so the phone works with delayed data while the PC is off. This is a bigger project with a small monthly cost.
+- **The always-on copy** on Google Cloud's free server is built and ready to set up: see [CLOUD.md](CLOUD.md).

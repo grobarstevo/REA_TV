@@ -33,6 +33,15 @@ let listeners = new Set();
 let timer = null;
 
 export const list = () => alerts;
+// "Send every alert to my phone": one Telegram or Discord link that every alert goes to, on top of
+// any link an alert has of its own. Kept in data/notify.json and synced with the rest.
+export const notifySettings = () => store.read("notify", {}) || {};
+export function setNotify({ webhook = "" } = {}) {
+  const w = String(webhook || "").trim();
+  if (w && !/^https?:\/\/\S+$/i.test(w)) throw bad("The link must start with https://");
+  store.write("notify", { webhook: w });
+  return { webhook: w };
+}
 // After the sync folder brings in another computer's alerts.
 export function reload() {
   alerts = store.read("alerts", []);
@@ -187,14 +196,17 @@ async function fire(a, bar, price, symbol = a.symbol) {
   a.fired += 1;
   a.lastFiredAt = event.at;
   if (a.trigger === "once" && !a.watchlist) a.active = false;
-  if (a.webhook) {
+  const targets = [...new Set([a.webhook, notifySettings().webhook].filter(Boolean))];
+  const results = [];
+  for (const url of targets) {
     try {
-      await sendWebhook(a.webhook, text, { alert: a, event });
-      event.webhook = "sent";
+      await sendWebhook(url, text, { alert: a, event });
+      results.push("sent");
     } catch (e) {
-      event.webhook = `failed: ${e.message}`;
+      results.push(`failed: ${e.message}`);
     }
   }
+  if (results.length) event.webhook = results.every((r) => r === "sent") ? "sent" : results.find((r) => r !== "sent");
   log.unshift(event);
   log = log.slice(0, 500);
   store.write("alert-log", log);
@@ -339,18 +351,30 @@ async function evaluateOnce(only) {
   save();
 }
 
+// Whether the timer's checks run now. The always-on cloud copy sets this so its alerts wait while
+// the PC is up (lib/peer.js); everywhere else they always run.
+let gate = async () => true;
+export function setGate(fn) {
+  gate = fn;
+}
+export let running_ = true; // whether the last tick ran alerts, for /api/health
+
 // Every alert every intervalMs; between those, alerts on fast symbols (CME futures from NinjaTrader)
 // every fastMs.
 export function start(intervalMs = 15000, fastMs = 3000) {
   if (timer) return;
   const every = Math.max(1, Math.round(intervalMs / fastMs));
   let n = 0;
-  const tick = () =>
-    evaluate(n++ % every === 0 ? null : isFastSymbol)
-      .catch(() => {})
-      .finally(() => {
-        timer = setTimeout(tick, fastMs);
-      });
+  const tick = async () => {
+    try {
+      running_ = await gate();
+      if (running_) await evaluate(n % every === 0 ? null : isFastSymbol);
+    } catch {
+      /* next tick */
+    }
+    n++;
+    timer = setTimeout(tick, fastMs);
+  };
   timer = setTimeout(tick, 2000);
 }
 

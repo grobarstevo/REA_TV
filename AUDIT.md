@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **260 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **266 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -60,7 +60,9 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 12. **Phone and laptop through Tailscale**: the app answers your own devices at your private Tailscale address (and nothing else), installs from Chrome as an app with its own icon, and shows a plain "Can't reach your PC" page when the PC is off. The phone screens come next ([PHONE.md](PHONE.md)).
 13. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
 14. **Bar close countdown** under the last price on the price scale, like TradingView (minute and hour charts; hidden when the market's closed). Settings can hide it.
-15. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+15. **Alerts to your phone, always**: one Telegram or Discord link in Settings gets every alert.
+16. **Always-on cloud copy, ready to set up** ([CLOUD.md](CLOUD.md)): the PC and the Google Cloud copy keep each other up to date, its alerts take over only while the PC is off, and the phone's can't-reach page opens it. Tested with two real copies: changes cross both ways, alerts hand over and back, and nothing gets in without their shared key.
+17. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 
 ## Still to do, most important first
 
@@ -86,7 +88,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 9. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
 10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
 11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.
-12. Paste your first Pine indicator.
+12. Set up the always-on Google Cloud copy ([CLOUD.md](CLOUD.md)) and add your Telegram link in Settings > Alerts to my phone.
+13. Paste your first Pine indicator.
 
 ## Safe by design
 

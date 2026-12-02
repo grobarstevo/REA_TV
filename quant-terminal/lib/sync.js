@@ -2,6 +2,7 @@
 // alerts) in a cloud folder you already have (OneDrive, Dropbox or Google Drive), so opening Quant
 // Terminal on another computer picks up where you left off.
 //
+// - The workspace includes the "send every alert to my phone" link (data/notify.json).
 // - Save (the button) writes the workspace to <folder>/quant-terminal-workspace.json now. Changes are
 //   also written there by themselves a few seconds after you make them.
 // - On opening, a copy in the folder that's newer than this computer's own replaces it.
@@ -101,6 +102,7 @@ export function save({ auto = false } = {}) {
     computer: os.hostname(),
     state,
     alerts: store.read("alerts", []),
+    notify: store.read("notify", {}),
   };
   fs.mkdirSync(c.folder, { recursive: true });
   const tmp = path.join(c.folder, `${FILE}.tmp`);
@@ -135,5 +137,6 @@ export function pickUp() {
   if (!(Number(remote.savedAt) > Number(local.savedAt || 0))) return null;
   store.write("state", remote.state);
   if (Array.isArray(remote.alerts)) store.write("alerts", remote.alerts);
+  if (remote.notify && typeof remote.notify === "object") store.write("notify", remote.notify);
   return { computer: remote.computer || "another computer", savedAt: remote.savedAt };
 }
