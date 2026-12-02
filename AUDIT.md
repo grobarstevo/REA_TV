@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **266 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **289 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -14,7 +14,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 | Area | Before today | Now | What would make it a 10 |
 |---|---|---|---|
-| Charts and indicators | 7 | **9** | Your own Pine indicators added |
+| Charts and indicators | 7 | **9** | Smart Money Concepts rewritten too |
 | Live CME data (NinjaTrader) | 0 | **8** | Compiled and checked against NinjaTrader tomorrow |
 | Futures rolls | 4 | **9** | Checked against NinjaTrader's roll dates tomorrow |
 | Order book (Book tab) | 0 | **7** | Click a price to place a paper order |
@@ -22,9 +22,9 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 | Strategy tester on futures | 4 | **8** | A fixed number of contracts per trade |
 | Alerts | 6 | **9** | Checked live tomorrow with your indicators |
 | No marketing | 2 | **10** | Done |
-| Your Pine indicators | 0 | **0** | Waiting for the code |
+| Your Pine indicators | 0 | **8** | Smart Money Concepts, then a side-by-side check with TradingView |
 
-**Overall: about 8.5 out of 10 today.** It gets to 9 or 10 once the add-on compiles on your PC and your 6 to 8 indicators are in.
+**Overall: about 9 out of 10 today.** It gets to 10 once the add-on compiles on your PC and Smart Money Concepts is in.
 
 ## Done today
 
@@ -63,12 +63,13 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 15. **Alerts to your phone, always**: one Discord (or Telegram) link in Settings gets every alert, as messages from "Quant Terminal".
 16. **Always-on cloud copy, ready to set up** ([CLOUD.md](CLOUD.md)): the PC and the Google Cloud copy keep each other up to date, its alerts take over only while the PC is off, and the phone switches to it by itself when the PC can't be reached (with a "Delayed · cloud copy" tag on the charts) and back when the PC is on again. Tested in a phone-sized browser: off, over, and back. Tested with two real copies: changes cross both ways, alerts hand over and back, and nothing gets in without their shared key.
 17. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+18. **Your TradingView indicators, with your settings as the defaults** ([pine/README.md](pine/README.md)): PO3, UT Bot 2/1 and 2/300, ORB, Pivots, Clock + Bar Countdown, MSB-OB, Support and Resistance with Breaks, and SATS. Each one follows its Pine script bar by bar, and its alerts are there to set (UT BOT Buy/Sell, MSB, Support/Resistance Broken, SATS Buy/Sell by grade, TP1-TP3, SL...). Your NQ chart opens with all of them. Indicator settings now have headings, like TradingView's.
 
 ## Still to do, most important first
 
 1. **Compile the NinjaTrader add-on and check it** (tomorrow, checklist below). It was written without NinjaTrader to test against, so expect a small fix or two.
 2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
-3. **Rewrite your 6 to 8 Pine indicators**, starting with UT Bot so your UT BOT Buy/Sell alerts can be set up again on NQ1! 3m and 5m. Paste the code in the chat (see [pine/README.md](pine/README.md)).
+3. **Smart Money Concepts (LuxAlgo)**, the last indicator on your NQ chart, then any of the other scripts in your Drive folder you want.
 4. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
 5. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
 6. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
@@ -98,7 +99,7 @@ First, a two-minute test with my account: ask the API for NQ's live price. If it
 11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.
 12. Set up the always-on Google Cloud copy ([CLOUD.md](CLOUD.md)) and add your Discord link in Settings > Alerts to my phone.
 13. Test live data through my NinjaTrader account's API (see "Next idea" above).
-14. Paste your first Pine indicator.
+14. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes and ORB lines should match. Note any that don't.
 
 ## Safe by design
 

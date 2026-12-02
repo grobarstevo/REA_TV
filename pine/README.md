@@ -52,10 +52,12 @@ My scripts and settings screenshots are in my Google Drive folder **Indicators >
 | Clock + Bar Countdown + % Change | Clock + Bar Countdown.txt (the file had the script twice) | **Done**, built in: one panel, Chicago clock with daylight saving by itself, bar countdown, day % change |
 | MSB-OB 9 0.33 tiny | MSB.txt | **Done**: `quant-terminal/custom/msb-ob.js`, step by step from the script (quirks included): zigzag, MSB lines and labels, OB/BB/MB boxes; my settings are the defaults; "MSB" alert signals |
 | Support and Resistance Levels with Breaks 8 5 30 | Support and Resistance.txt | **Done**: `quant-terminal/custom/sr-breaks.js`, levels drawn from their pivot bar, B / Bull Wick / Bear Wick, "Support Broken" and "Resistance Broken" alert signals; 8 / 5 / 30 by default |
-| SATS (Self Aware Trend System) Auto 13 2 close… | Self Aware Trend System.txt (113 KB) | Next. Big script: BUY/SELL scores and the TP1-TP3 / ENTRY levels |
-| Smart Money | Smart Money.txt (51 KB) | Next |
+| SATS (Self Aware Trend System) Auto 13 2 close… | Self Aware Trend System.txt (113 KB) | **Done**: `quant-terminal/custom/sats.js`, step by step from the script (v1.17.3): the adaptive SuperTrend and its quality index, ▲ BUY / ▼ SELL labels with the score, and the latest trade's ENTRY, SL and TP1-TP3 lines with "TP1 HIT" and the result ("TP3 \| +2.00R"). My settings are the defaults: Auto preset (Scalping on 5 minutes), Auto-Calibration on, SuperTrend line hidden, no dashboard, trader card or watermark. All its alerts: Buy/Sell (also by A+/A/B grade), TP1-TP3, SL, timeout, flip exit, character flip |
+| Smart Money Concepts (LuxAlgo) | Smart Money.txt (51 KB) | Next |
 
-My NQ chart opens with the done ones already on it (NQ1! 5m: PO3, UT Bot 2/1 and 2/300, MSB-OB, Support and Resistance with Breaks, ORB, Pivots, clock panel).
+My NQ chart opens with the done ones already on it (NQ1! 5m: PO3, UT Bot 2/1 and 2/300, MSB-OB, Support and Resistance with Breaks, SATS, ORB, Pivots, clock panel).
+
+SATS learns from its own trades (Auto-Calibration) and grades signals against the last 100, so, as its author warns, how much history is loaded can change what it shows. Quant loads 3,000 bars; TradingView may load more. Signals near the start of the chart are the likeliest to differ.
 
 Rewritten scripts can draw what Pine's `box.new`, `line.new` and `label.new` draw (the `shapes` an indicator returns), and use Pine's `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince` and `ta.valuewhen`.
 

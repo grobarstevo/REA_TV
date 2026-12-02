@@ -74,7 +74,15 @@ export const newUid = () =>
 // the point it starts from, so hiding a gap means making the point before it transparent and
 // parking the gap's points (invisibly) at the next real value.
 const CLEAR = "rgba(0,0,0,0)";
-function lineData(vals, breaks, timeAt, n) {
+// A #rrggbb colour at an opacity from 0 to 1.
+function fade(color, a) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(color || ""));
+  if (!m) return color;
+  const v = parseInt(m[1], 16);
+  return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+}
+// `alpha` (optional, 0 to 1 per bar) fades the line bar by bar, like Pine's color.new(c, transp) on a plot.
+function lineData(vals, breaks, timeAt, n, alpha, color) {
   const out = [];
   const next = new Array(vals.length);
   let nv = NaN;
@@ -89,7 +97,8 @@ function lineData(vals, breaks, timeAt, n) {
     }
     started = true;
     const gapAhead = i + 1 < vals.length && (!Number.isFinite(vals[i + 1]) || breaks?.[i + 1]);
-    out.push(gapAhead ? { time, value: v, color: CLEAR } : { time, value: v });
+    const a = alpha?.[i];
+    out.push(gapAhead ? { time, value: v, color: CLEAR } : Number.isFinite(a) && a < 1 ? { time, value: v, color: fade(color, a) } : { time, value: v });
   }
   return out;
 }
@@ -577,7 +586,7 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
-    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars));
+    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol });
   }
 
   computeIndicatorIn(ind, bars) {
@@ -676,6 +685,13 @@ export class ChartPane {
         const sh = new IndicatorShapes(this, res.shapes);
         this.main.attachPrimitive(sh);
         this.vpPrims.push(sh);
+        // room for drawings past the latest bar (SATS's TP/SL tags sit 12 bars ahead, MSB boxes 10)
+        const last = bars[n - 1].time, ahead = (t) => Math.ceil((t - last) / this.step);
+        let room = 0;
+        for (const b of res.shapes.boxes || []) room = Math.max(room, ahead(b.to) + 2);
+        for (const l of res.shapes.lines || []) room = Math.max(room, ahead(Math.max(l.from, l.to)) + 2);
+        for (const l of res.shapes.labels || []) room = Math.max(room, ahead(l.time) + (l.position === "right" ? 20 : 2));
+        needRight = Math.max(needRight, Math.min(room, 40));
       }
       if (res.po3) {
         const po3 = new PowerOfThree(this, res.po3);
@@ -713,7 +729,7 @@ export class ChartPane {
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
           : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
         const vals = res[out.key];
-        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n));
+        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.lineAlpha?.[out.key], color));
         list.push(s);
       }
       if (parentPane === undefined)
@@ -746,8 +762,10 @@ export class ChartPane {
   indicatorParamsLabel(ind) {
     const def = BY_ID[ind.id];
     if (!def) return "";
+    // like TradingView's legend: no source and no on/off switches
+    const onOff = (x) => x.type === "select" && x.options.length === 2 && x.options.includes("Yes") && x.options.includes("No");
     const nums = (def.inputs || [])
-      .filter((x) => x.type !== "source")
+      .filter((x) => x.type !== "source" && !onOff(x))
       .map((x) => {
         const v = ind.params?.[x.key] ?? x.default;
         if (x.type !== "time") return v;

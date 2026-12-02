@@ -1,8 +1,8 @@
 // My TradingView indicators, rewritten: UT Bot (custom/ut-bot.js) against a line-by-line copy of the
-// Pine script, and the Clock + Bar Countdown + % Change panel.
+// Pine script, the Clock + Bar Countdown + % Change panel, MSB-OB, Support & Resistance and SATS.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compute, registerIndicator, indicatorProblems, INDICATORS, atr, withSession } from "../public/lib/indicators.js";
+import { compute, registerIndicator, indicatorProblems, INDICATORS, atr, withSession, ta } from "../public/lib/indicators.js";
 
 const ut = (await import("../custom/ut-bot.js")).default;
 registerIndicator({ ...ut, id: "custom:ut-bot" });
@@ -143,4 +143,145 @@ test("Support & Resistance draws each level from its pivot bar, with my settings
   const pivotBar = bars.find((b) => b.high === confirmed);
   assert.ok(seg.from <= pivotBar.time + 300 * 2, "starting back at its pivot bar");
   assert.ok(r.markers.every((m) => ["B", "Bull Wick", "Bear Wick"].includes(m.text)));
+});
+
+// ---------- SATS (Self-Aware Trend System) ----------
+const sats = (await import("../custom/sats.js")).default;
+registerIndicator({ ...sats, id: "custom:sats" });
+
+// NQ-like 5-minute bars on the 0.25 tick, with volume.
+function nqBars(count = 2500, step = 300, seed = 7) {
+  let s = seed,
+    price = 21000;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const q = (v) => Math.round(v * 4) / 4;
+  return Array.from({ length: count }, (_, i) => {
+    const o = price,
+      c = q(o + 6 * Math.sin(i / 90) + (rnd() - 0.5) * 30);
+    price = c;
+    return { time: 1_790_000_000 + i * step, open: o, high: q(Math.max(o, c) + rnd() * 12), low: q(Math.min(o, c) - rnd() * 12), close: c, volume: Math.round(500 + rnd() * 1500) };
+  });
+}
+const nq = nqBars();
+const total = (a) => a.reduce((s, x) => s + x, 0);
+const SIGNALS = ["buy", "sell", "tp1", "tp2", "tp3", "sl", "timeout", "flipExit", "charFlip", "buyA", "sellA", "buyTqiB", "sellTqiB"];
+
+test("SATS follows the format, with my settings as defaults (Auto-Calibration on, no SuperTrend line)", () => {
+  assert.deepEqual(indicatorProblems(sats), []);
+  const d = Object.fromEntries(sats.inputs.map((i) => [i.key, i.default]));
+  assert.equal(d.preset, "Auto");
+  assert.equal(d.autoCalib, "Yes");
+  assert.equal(d.showBands, "No");
+  assert.deepEqual([d.atrLen, d.baseMult, d.source, d.erLength, d.qualityStrength, d.tpMode, d.tp1R, d.tp2R, d.tp3R], [13, 2, "close", 20, 0.4, "Fixed", 1, 2, 3]);
+  assert.ok(sats.outputs.filter((o) => !o.hidden).every((o) => o.key.startsWith("st")), "only the SuperTrend line is drawable; alert signals are hidden");
+  const r = compute("custom:sats", nq, {});
+  assert.ok(r.stUp.every((v) => Number.isNaN(v)) && r.stDown.every((v) => Number.isNaN(v)), "line hidden, like my Style tab");
+});
+
+test("SATS reads the chart: timeframe, tick (0.25 on NQ) and the CME contract's tick", () => {
+  const info = ta.chartInfo(nq);
+  assert.equal(info.tfSeconds, 300);
+  assert.equal(info.tick, 0.25);
+  assert.equal(info.lastClosed, true);
+  assert.equal(withSession(null, () => ta.chartInfo(nq), { symbol: "CME:GC1!" }).tick, 0.1, "a known CME contract's tick wins");
+});
+
+test("SATS preset Auto: Scalping up to 5 minutes, Default up to 4 hours, Swing above", () => {
+  const same = (a, b) => SIGNALS.every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])) && JSON.stringify(a.trend) === JSON.stringify(b.trend);
+  assert.ok(same(compute("custom:sats", nq, {}), compute("custom:sats", nq, { preset: "Scalping" })));
+  const m15 = nqBars(2500, 900);
+  assert.ok(same(compute("custom:sats", m15, {}), compute("custom:sats", m15, { preset: "Default" })));
+  const d1 = nqBars(600, 86400);
+  assert.ok(same(compute("custom:sats", d1, {}), compute("custom:sats", d1, { preset: "Swing" })));
+  assert.ok(!same(compute("custom:sats", nq, {}), compute("custom:sats", nq, { preset: "Swing" })), "presets do change the result");
+});
+
+test("SATS signals BUY and SELL with a score, and every trade ends once: SL, TP3, flip or timeout", () => {
+  const r = compute("custom:sats", nq, {});
+  const buys = total(r.buy),
+    sells = total(r.sell);
+  assert.ok(buys > 5 && sells > 5, "it trades both ways on these prices");
+  assert.ok(Math.abs(buys - sells) <= 1, "signals alternate with the trend");
+  const closes = total(r.sl) + total(r.tp3) + total(r.flipExit) + total(r.timeout);
+  assert.ok(closes === buys + sells || closes === buys + sells - 1, "one exit per trade (the last may still be open)");
+  assert.ok(total(r.tp1) >= total(r.tp2) && total(r.tp2) >= total(r.tp3), "TP2 only after TP1, TP3 only after TP2");
+  assert.ok(r.score.every((v) => !Number.isFinite(v) || (v >= 0 && v <= 100)));
+  const labels = r.shapes.labels.filter((l) => /BUY|SELL/.test(l.text));
+  assert.equal(labels.length, buys + sells);
+  for (const l of labels) {
+    const i = nq.findIndex((b) => b.time === l.time);
+    assert.equal(l.text, `${r.buy[i] ? "▲ BUY" : "▼ SELL"}  ${Math.round(r.score[i])}`);
+    assert.equal(l.price, r.buy[i] ? nq[i].low : nq[i].high);
+  }
+  // grades: "A or better" is a subset of "B or better"
+  r.buyA.forEach((v, i) => assert.ok(!v || r.buyB[i]));
+});
+
+test("SATS draws the latest trade: ENTRY at the signal close, SL beyond it, TP1-TP3 at 1R, 2R, 3R on the tick", () => {
+  const r = compute("custom:sats", nq, {});
+  const byText = (re) => r.shapes.labels.find((l) => l.position === "right" && re.test(l.text));
+  const lines = r.shapes.lines;
+  assert.equal(lines.length, 5);
+  const signalTime = lines[0].from;
+  const i = nq.findIndex((b) => b.time === signalTime);
+  assert.ok(r.buy[i] || r.sell[i], "the lines start on the signal bar");
+  const side = r.buy[i] ? 1 : -1;
+  const [entry, sl, tp1, tp2, tp3] = lines.map((l) => l.p1);
+  assert.equal(entry, nq[i].close);
+  assert.ok(side * (entry - sl) > 0, "the stop is on the losing side");
+  const risk = side * (entry - sl);
+  const down = (v) => Math.floor(v / 0.25 + 1e-6) * 0.25;
+  assert.deepEqual([tp1, tp2, tp3].map((t) => side * (t - entry)), [down(risk), down(risk * 2), down(risk * 3)]);
+  for (const v of [entry, sl, tp1, tp2, tp3]) assert.equal(v % 0.25, 0, "on the tick");
+  assert.ok(lines.every((l) => l.to === nq[Math.min(i + 10, nq.length - 1)].time || l.to > signalTime), "lines run ahead of the bar");
+  assert.ok(byText(/^(ENTRY|SL|TP3|FLIP|TIMEOUT|BE) /) || byText(/\| [+-]?\d/), "the ENTRY tag, or the result once closed");
+});
+
+test("SATS never looks ahead: a shorter history gives the same signals on the bars it has", () => {
+  const full = compute("custom:sats", nq, {});
+  for (const cut of [900, 1600]) {
+    const part = compute("custom:sats", nq.slice(0, cut), {});
+    for (const k of [...SIGNALS, "trend", "score"]) assert.deepEqual(part[k], full[k].slice(0, cut), `${k} up to bar ${cut}`);
+  }
+});
+
+test("SATS waits for the bar to close: no signal on a bar still forming", () => {
+  const full = compute("custom:sats", nq, {});
+  const k = full.buy.findIndex((v, i) => v && i > 600);
+  assert.ok(k > 0);
+  const closed = nq.slice(0, k + 1);
+  assert.equal(compute("custom:sats", closed, {}).buy[k], 1);
+  // the same bars, but the last one started a minute ago
+  const shift = Math.floor(Date.now() / 1000) - 60 - closed[k].time;
+  const live = closed.map((b) => ({ ...b, time: b.time + shift }));
+  const r = compute("custom:sats", live, {});
+  assert.equal(r.buy[k], 0);
+  assert.equal(r.trend[k], 1, "the trend line itself still turns on the live bar, as in TradingView");
+});
+
+test("SATS flips on a close beyond the previous bar's band (character flip off)", () => {
+  const r = compute("custom:sats", nq, { showBands: "Yes", charFlip: "No" });
+  let checked = 0;
+  for (let i = 400; i < nq.length; i++) {
+    if (r.trend[i - 1] === -1 && Number.isFinite(r.stDown[i - 1])) {
+      assert.equal(r.trend[i] === 1, nq[i].close > r.stDown[i - 1], `bar ${i}`);
+      checked++;
+    }
+    if (r.trend[i - 1] === 1 && Number.isFinite(r.stUp[i - 1])) assert.equal(r.trend[i] === -1, nq[i].close < r.stUp[i - 1], `bar ${i}`);
+  }
+  assert.ok(checked > 100);
+  assert.ok(r.lineAlpha.stUp.every((a) => a >= 0.3 && a <= 1), "the line fades with low trend quality, at most to 70% transparent");
+});
+
+test("SATS auto-calibration only steps in after a full window of 30 closed trades", () => {
+  const on = compute("custom:sats", nq, {}),
+    off = compute("custom:sats", nq, { autoCalib: "No" });
+  const exits = on.sl.map((v, i) => v + on.tp3[i] + on.flipExit[i] + on.timeout[i]);
+  let count = 0,
+    epochEnd = nq.length;
+  for (let i = 0; i < nq.length; i++) if ((count += exits[i]) >= 30) {
+    epochEnd = i;
+    break;
+  }
+  for (const k of ["trend", ...SIGNALS]) assert.deepEqual(on[k].slice(0, epochEnd + 1), off[k].slice(0, epochEnd + 1), k);
 });

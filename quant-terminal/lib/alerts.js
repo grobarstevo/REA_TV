@@ -337,6 +337,7 @@ async function evaluateOnce(only) {
             }
             return make(c);
           }),
+          { symbol: id },
         );
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         await check(a, symbol, bar, test, i);

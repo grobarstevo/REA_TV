@@ -1,7 +1,9 @@
 // Drawings an indicator returns as `shapes` (Pine's box.new, line.new and label.new):
 //   boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize }]   from/to are bar times
 //   lines:  [{ from, p1, to, p2, color, width, style: "solid" | "dashed" | "dotted" }]
-//   labels: [{ time, price, text, color, background, position: "above" | "below" | "center", size }]
+//   labels: [{ time, price, text, color, background, position: "above" | "below" | "center" | "right", size }]
+//   A label with a background is drawn like Pine's: a box with a small pointer at (time, price), below
+//   it (label.style_label_up), above it (style_label_down) or to its right (style_label_left).
 // Times past the latest bar (Pine's bar_index + 10) are drawn that many bars into the future.
 const SIZES = { tiny: 9, small: 10, normal: 12, large: 14, huge: 18 };
 
@@ -91,6 +93,10 @@ export class IndicatorShapes {
       if (x == null || y == null) continue;
       const fs = SIZES[t.size] || 10;
       ctx.font = `600 ${fs}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+      if (t.background && ["above", "below", "right"].includes(t.position)) {
+        this.drawTag(ctx, t, x, y, fs);
+        continue;
+      }
       ctx.textAlign = "center";
       const ty = t.position === "below" ? y + fs + 2 : t.position === "center" ? y + fs / 3 : y - 4;
       if (t.background) {
@@ -101,5 +107,40 @@ export class IndicatorShapes {
       ctx.fillStyle = t.color || "#d1d4dc";
       ctx.fillText(t.text, x, ty);
     }
+  }
+
+  // A label box with a pointer at (x, y): under it, over it, or to its right.
+  drawTag(ctx, t, x, y, fs) {
+    const w = ctx.measureText(t.text).width + 12,
+      h = fs + 8,
+      p = 5; // pointer length
+    ctx.fillStyle = t.background;
+    ctx.beginPath();
+    if (t.position === "right") {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + p, y - h / 2);
+      ctx.lineTo(x + p + w, y - h / 2);
+      ctx.lineTo(x + p + w, y + h / 2);
+      ctx.lineTo(x + p, y + h / 2);
+    } else {
+      const s = t.position === "below" ? 1 : -1,
+        edge = y + s * p,
+        far = edge + s * h;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + p, edge);
+      ctx.lineTo(x + w / 2, edge);
+      ctx.lineTo(x + w / 2, far);
+      ctx.lineTo(x - w / 2, far);
+      ctx.lineTo(x - w / 2, edge);
+      ctx.lineTo(x - p, edge);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = t.color || "#ffffff";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = t.position === "right" ? "left" : "center";
+    const ty = t.position === "right" ? y : y + (t.position === "below" ? 1 : -1) * (p + h / 2);
+    ctx.fillText(t.text, t.position === "right" ? x + p + 6 : x, ty + 0.5);
+    ctx.textBaseline = "alphabetic";
   }
 }

@@ -38,6 +38,7 @@ Each input is a setting in the indicator's settings box. Its value reaches `calc
 | `label` | No | What the settings box shows. Defaults to the key |
 | `min`, `max` | No | Numbers, for `int` and `float` |
 | `options` | For `select` | The list of choices, as text |
+| `group` | No | A heading to show it under in the settings box ([Grouping settings](#grouping-settings)) |
 
 | Type | Default must be |
 |---|---|
@@ -130,10 +131,23 @@ Return `shapes` to draw them on the price chart:
 shapes: {
   boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize }],   // from/to: bar times
   lines:  [{ from, p1, to, p2, color, width, style }],                             // style: solid, dashed, dotted
-  labels: [{ time, price, text, color, background, position, size }],              // position: above, below, center
+  labels: [{ time, price, text, color, background, position, size }],              // position: above, below, center, right
 }
 ```
 
-Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`). Sizes are `tiny`, `small`, `normal`, `large` and `huge`.
+Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`), and the chart leaves room for them on the right. Sizes are `tiny`, `small`, `normal`, `large` and `huge`. A label with a `background` is drawn like Pine's: a box with a small pointer at its point, under it (`below`, like `label.style_label_up`), over it (`above`, `style_label_down`) or to its right (`right`, `style_label_left`).
 
-An output with `hidden: true` is worked out and offered to alerts and the strategy tester, but not drawn: use it for alert signals on an overlay. `ta` also has Pine's `pivothigh`, `pivotlow`, `fixnan`, `barssince` and `valuewhen`.
+An output with `hidden: true` is worked out and offered to alerts and the strategy tester, but not drawn: use it for alert signals on an overlay. Return `lineAlpha: { <output key>: [0..1 per bar] }` to fade a line bar by bar, like Pine's `color.new(c, transp)` on a plot.
+
+## More Pine building blocks
+
+| In Pine | In `ta` |
+|---|---|
+| `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince`, `ta.valuewhen` | The same names |
+| `ta.highestbars`, `ta.lowestbars` | `highestbars(src, n)`, `lowestbars(src, n)`: 0 or a negative offset; on a tie the latest bar wins |
+| `ta.cum` | `cum(src)` |
+| `timeframe.in_seconds()`, `syminfo.mintick`, `barstate.isconfirmed` | `chartInfo(bars)` returns `{ tfSeconds, tick, lastClosed }`: the bar length, the price step (a CME contract's own tick, otherwise read from the prices) and whether the latest bar has finished |
+
+## Grouping settings
+
+Give inputs a `group` (text) to show them under headings in the settings box, like Pine's `group =`. A `select` with the options `Yes` and `No` is an on/off switch: like TradingView, the legend leaves those out.

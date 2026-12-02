@@ -4,6 +4,7 @@
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
 import { SESSIONS, nyOffsetSeconds } from "./sessions.js";
+import { contractOf } from "./contracts.js";
 
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
@@ -230,6 +231,9 @@ export function lowest(src, n) {
 }
 
 // Offset (0 or negative) of the highest/lowest value within the last n bars, like ta.highestbars.
+// On a tie the latest bar wins.
+export const highestbars = (src, n) => extremeBars(src, n, (a, b) => a > b);
+export const lowestbars = (src, n) => extremeBars(src, n, (a, b) => a < b);
 function extremeBars(src, n, cmp) {
   const out = new Array(src.length).fill(N);
   for (let i = n - 1; i < src.length; i++) {
@@ -385,15 +389,53 @@ function swma(src) {
 // The trading session indicators run under (public/lib/sessions.js): null is the plain UTC day.
 // withSession() sets it around a calculation, so VWAP, pivots and previous-day levels on a CME
 // chart start the day at 6pm New York. Calculations are synchronous, so this can't leak.
+// The optional third argument tells a rewritten script which symbol it runs on ({ symbol }), for
+// its tick size (chartInfo below).
 let sessionClock = null;
-export function withSession(session, fn) {
-  const before = sessionClock;
+let chartCtx = null;
+export function withSession(session, fn, info) {
+  const before = sessionClock,
+    ctxBefore = chartCtx;
   sessionClock = (session && SESSIONS[session]) || null;
+  if (info !== undefined) chartCtx = info;
   try {
     return fn();
   } finally {
     sessionClock = before;
+    chartCtx = ctxBefore;
   }
+}
+
+// What a rewritten Pine script knows about its chart:
+// - tfSeconds: the bar length, like timeframe.in_seconds() (the most common gap between bars);
+// - tick: the price step, like syminfo.mintick (the CME contract's tick, else read from the prices);
+// - lastClosed: whether the latest bar has finished, like barstate.isconfirmed on the last bar.
+const TICKS = [1, 0.5, 0.25, 0.1, 0.05, 0.025, 1 / 64, 0.01, 0.005, 0.0025, 1 / 256, 0.001, 0.0005, 0.00025, 0.0001, 0.00005, 0.00001, 0.000005, 0.000001, 1e-7, 1e-8];
+function inferTick(bars) {
+  const prices = [];
+  for (let i = Math.max(0, bars.length - 300); i < bars.length; i++) {
+    const b = bars[i];
+    prices.push(b.open, b.high, b.low, b.close);
+  }
+  const fits = (t) => prices.every((x) => !Number.isFinite(x) || Math.abs(x / t - Math.round(x / t)) < 1e-6);
+  return TICKS.find(fits) || 1e-8;
+}
+export function chartInfo(bars, now = Date.now() / 1000) {
+  const n = bars.length,
+    counts = new Map();
+  for (let i = Math.max(1, n - 300); i < n; i++) {
+    const d = bars[i].time - bars[i - 1].time;
+    if (d > 0) counts.set(d, (counts.get(d) || 0) + 1);
+  }
+  let tfSeconds = 0,
+    best = 0;
+  for (const [d, c] of counts)
+    if (c > best || (c === best && d < tfSeconds)) {
+      best = c;
+      tfSeconds = d;
+    }
+  const tick = contractOf(chartCtx?.symbol)?.tick || inferTick(bars);
+  return { tfSeconds, tick, lastClosed: !n || now >= bars[n - 1].time + tfSeconds, symbol: chartCtx?.symbol || "" };
 }
 
 // Period key used by VWAP resets and pivot points. Times are UTC seconds. Pass a session to use it
@@ -3297,6 +3339,10 @@ export const ta = {
   fixnan,
   barssince,
   valuewhen,
+  highestbars,
+  lowestbars,
+  cum,
+  chartInfo,
   compute,
   source,
   macd: (s, fast = 12, slow = 26, signal = 9) =>

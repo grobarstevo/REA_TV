@@ -67,13 +67,14 @@ class App {
           tf: "5m",
           type: "candles",
           indicators: [
-            // My NQ chart from TradingView: PO3, UT Bot 2/1 (my alerts) and 2/300, the NY ORB,
-            // Pivots Traditional Auto, and the clock panel. More join as my scripts are rewritten.
+            // My NQ chart from TradingView: PO3, UT Bot 2/1 (my alerts) and 2/300, MSB-OB, Support and
+            // Resistance with Breaks, SATS, the NY ORB, Pivots Traditional Auto, and the clock panel.
             { uid: newUid(), id: "po3", params: {} },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
             { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" } },
             { uid: newUid(), id: "custom:msb-ob", params: {} },
             { uid: newUid(), id: "custom:sr-breaks", params: {} },
+            { uid: newUid(), id: "custom:sats", params: {} },
             { uid: newUid(), id: "orbny", params: {} },
             { uid: newUid(), id: "pivots", params: { period: "auto" } },
             { uid: newUid(), id: "clockbar", params: {} },
@@ -738,33 +739,45 @@ class App {
 
   openIndicatorSettings(pane, ind) {
     const def = BY_ID[ind.id];
+    // inputs can be grouped under headings, like Pine's `group =`
     const fields = (def.inputs || [])
-      .map((i) => {
-        const v = ind.params?.[i.key] ?? i.default;
-        if (i.type === "source") {
-          // Indicators on indicators: any output of another indicator on this chart can be the source.
-          const others = pane.cfg.indicators
-            .filter((x) => x.uid !== ind.uid && !String(x.params?.source || "").includes(ind.uid) && BY_ID[x.id]?.outputs.length)
-            .flatMap((x) => BY_ID[x.id].outputs.map((o) => [`ind:${x.uid}:${o.key}`, `${(/\(([^)]+)\)$/.exec(BY_ID[x.id].name)?.[1].split(" / ")[0] || BY_ID[x.id].name)} ${pane.indicatorParamsLabel(x)}: ${o.label}`]));
-          const price = ["close", "open", "high", "low", "hl2", "hlc3", "ohlc4", "hlcc4"].map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("");
-          const inds = others.map(([val, label]) => `<option value="${esc(val)}" ${val === v ? "selected" : ""}>${esc(label)}</option>`).join("");
-          return `<label class="field">${esc(i.label)}<select data-k="${i.key}"><optgroup label="Price">${price}</optgroup>${inds ? `<optgroup label="Another indicator">${inds}</optgroup>` : ""}</select></label>`;
-        }
-        if (i.type === "select")
-          return `<label class="field">${esc(i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("")}</select></label>`;
-        if (i.type === "time") {
-          const local = v ? new Date((v - new Date(v * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 16) : "";
-          return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${i.key}">Pick on chart</button></label>`;
-        }
-        return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${v}"></label>`;
+      .map((i, k, all) => {
+        const head = i.group && i.group !== all[k - 1]?.group ? `<h4 class="form-sep">${esc(i.group)}</h4>` : "";
+        return head + this.inputField(pane, ind, i);
       })
       .join("");
+    // hidden outputs are alert signals, not drawn, so they get no colour
     const colors = def.outputs
+      .filter((o) => !o.hidden)
       .map(
         (o) =>
           `<label class="field">${esc(o.label)}<input data-c="${o.key}" type="color" value="${(ind.colors?.[o.key] || o.color).slice(0, 7)}"></label>`,
       )
       .join("");
+    this.indicatorSettingsCard(pane, ind, def, fields, colors);
+  }
+
+  inputField(pane, ind, i) {
+    const v = ind.params?.[i.key] ?? i.default;
+    if (i.type === "source") {
+      // Indicators on indicators: any output of another indicator on this chart can be the source.
+      const others = pane.cfg.indicators
+        .filter((x) => x.uid !== ind.uid && !String(x.params?.source || "").includes(ind.uid) && BY_ID[x.id]?.outputs.length)
+        .flatMap((x) => BY_ID[x.id].outputs.map((o) => [`ind:${x.uid}:${o.key}`, `${(/\(([^)]+)\)$/.exec(BY_ID[x.id].name)?.[1].split(" / ")[0] || BY_ID[x.id].name)} ${pane.indicatorParamsLabel(x)}: ${o.label}`]));
+      const price = ["close", "open", "high", "low", "hl2", "hlc3", "ohlc4", "hlcc4"].map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("");
+      const inds = others.map(([val, label]) => `<option value="${esc(val)}" ${val === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+      return `<label class="field">${esc(i.label)}<select data-k="${i.key}"><optgroup label="Price">${price}</optgroup>${inds ? `<optgroup label="Another indicator">${inds}</optgroup>` : ""}</select></label>`;
+    }
+    if (i.type === "select")
+      return `<label class="field">${esc(i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("")}</select></label>`;
+    if (i.type === "time") {
+      const local = v ? new Date((v - new Date(v * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 16) : "";
+      return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${i.key}">Pick on chart</button></label>`;
+    }
+    return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${v}"></label>`;
+  }
+
+  indicatorSettingsCard(pane, ind, def, fields, colors) {
     const card = this.modal(
       def.name,
       `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
