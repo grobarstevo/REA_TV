@@ -26,6 +26,41 @@ export function nyOffsetSeconds(t) {
   return t >= o.start && t < o.end ? -4 * 3600 : -5 * 3600;
 }
 
+// A time zone's offset from UTC in seconds right now: "" is this computer's own time zone.
+// The chart's time axis uses it, so a trader anywhere can read NQ in New York or Chicago time.
+const zoneMemo = new Map();
+export function zoneOffsetSeconds(zone, at = Date.now()) {
+  if (zone === "UTC") return 0;
+  if (!zone) return -new Date(at).getTimezoneOffset() * 60;
+  const key = `${zone}|${Math.floor(at / 60000)}`;
+  if (zoneMemo.has(key)) return zoneMemo.get(key);
+  let off = 0;
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit",
+      }).formatToParts(new Date(at)).map((x) => [x.type, x.value]),
+    );
+    const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+    off = Math.round((asUtc - Math.floor(at / 1000) * 1000) / 60000) * 60;
+  } catch {
+    off = -new Date(at).getTimezoneOffset() * 60;
+  }
+  if (zoneMemo.size > 50) zoneMemo.clear();
+  zoneMemo.set(key, off);
+  return off;
+}
+
+// The time zones offered for the chart's time axis.
+export const CHART_ZONES = [
+  ["", "My local time"],
+  ["America/New_York", "New York (Eastern)"],
+  ["America/Chicago", "Chicago (CME, Central)"],
+  ["Europe/London", "London"],
+  ["UTC", "UTC"],
+];
+
 // Each session as a clock: it moves a time so that the session's start lands on midnight UTC.
 export const SESSIONS = {
   // 6pm New York + 6 hours = midnight, so the evening session takes the next day's date.

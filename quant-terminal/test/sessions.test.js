@@ -74,3 +74,14 @@ test("the session is only set inside withSession, and conditions read it when th
   assert.equal(cme(at), false, "on the CME session VWAP just reset to this bar's own price");
   assert.equal(plain(at), true, "on the UTC day VWAP still averages in the earlier, lower bars");
 });
+
+test("the chart's time axis can show New York, Chicago, London or UTC time, daylight saving included", async () => {
+  const { zoneOffsetSeconds } = await import("../public/lib/sessions.js");
+  const winter = Date.parse("2026-12-02T15:00:00Z"), summer = Date.parse("2026-07-01T15:00:00Z");
+  assert.equal(zoneOffsetSeconds("UTC", winter), 0);
+  assert.equal(zoneOffsetSeconds("America/New_York", winter), -5 * 3600);
+  assert.equal(zoneOffsetSeconds("America/New_York", summer), -4 * 3600);
+  assert.equal(zoneOffsetSeconds("America/Chicago", winter), -6 * 3600);
+  assert.equal(zoneOffsetSeconds("Europe/London", summer), 3600);
+  assert.equal(zoneOffsetSeconds("", winter), -new Date(winter).getTimezoneOffset() * 60);
+});

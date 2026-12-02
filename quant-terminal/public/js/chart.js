@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf } from "../lib/sessions.js";
+import { sessionOf, zoneOffsetSeconds } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -320,9 +320,9 @@ export class ChartPane {
 
   // ---------- time helpers (drawings, legend, markers all go through these) ----------
   get shift() {
-    return isIntraday(this.cfg.tf) && !this.app.settings.utc
-      ? -new Date().getTimezoneOffset() * 60
-      : 0;
+    if (!isIntraday(this.cfg.tf)) return 0;
+    const s = this.app.settings;
+    return zoneOffsetSeconds(s.tz ?? (s.utc ? "UTC" : ""));
   }
   get step() {
     return this.times.length > 1
