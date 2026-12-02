@@ -67,8 +67,14 @@ class App {
           tf: "5m",
           type: "candles",
           indicators: [
-            { uid: newUid(), id: "ema", params: { length: 21 } },
-            { uid: newUid(), id: "rsi", params: {} },
+            // My NQ chart from TradingView: PO3, UT Bot 2/1 (my alerts) and 2/300, the NY ORB,
+            // Pivots Traditional Auto, and the clock panel. More join as my scripts are rewritten.
+            { uid: newUid(), id: "po3", params: {} },
+            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
+            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300 } },
+            { uid: newUid(), id: "orbny", params: {} },
+            { uid: newUid(), id: "pivots", params: { period: "auto" } },
+            { uid: newUid(), id: "clockbar", params: {} },
           ],
         },
       ],

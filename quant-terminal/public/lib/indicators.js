@@ -835,6 +835,18 @@ export const INDICATORS = [
     }),
   },
   {
+    // Clock + Bar Countdown + % Change: one panel in the chart's bottom-right corner with the time in
+    // Chicago (daylight saving handled by itself), the time left in the bar, and the change since the
+    // trading day opened (5pm Chicago on futures), green when up and red when down.
+    id: "clockbar",
+    name: "Clock + Bar Countdown + % Change",
+    group: "Trend",
+    overlay: true,
+    inputs: [{ key: "zone", label: "Clock", type: "select", options: ["Chicago", "New York", "My PC"], default: "Chicago" }],
+    outputs: [],
+    calc: (bars, p) => ({ clockPanel: { zone: p.zone, dayOpen: bars.length ? htfCandles(bars, "1D", 1)[0].open : null } }),
+  },
+  {
     // The NY stock exchange's opening range: always 9:30 to 9:45 New York time, whatever the chart's
     // time zone or the symbol. Its high and low carry on, labelled on the price scale, until the next one.
     id: "orbny",

@@ -1103,3 +1103,8 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 /* On the always-on cloud copy: a small tag in each chart's corner */
 .cloud-tag { display: none; position: absolute; bottom: 36px; right: 80px; z-index: 4; padding: 2px 8px; border-radius: 10px; background: rgba(247, 166, 0, 0.16); color: #f7a600; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: help; }
 body.is-standby .cloud-tag { display: block; }
+
+/* Clock + Bar Countdown + % Change panel, bottom right of the chart (above the cloud-copy tag) */
+.clock-panel { display: none; position: absolute; bottom: 34px; right: 80px; z-index: 4; padding: 4px 10px; border-radius: 4px; background: rgba(8, 153, 129, 0.85); color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
+.clock-panel.down { background: rgba(242, 54, 69, 0.85); }
+body.is-standby .cloud-tag { bottom: 64px; }

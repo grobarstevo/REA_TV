@@ -146,13 +146,17 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     this.countdownEl = el.querySelector(".bar-countdown");
+    this.clockEl = el.querySelector(".clock-panel");
     this.msgEl = el.querySelector(".pane-msg");
     this.createChart();
-    this.countdownTimer = setInterval(() => this.updateCountdown(), 500);
+    this.countdownTimer = setInterval(() => {
+      this.updateCountdown();
+      this.updateClock();
+    }, 500);
     el.addEventListener("mousedown", () => app.setActive(this), true);
   }
 
@@ -642,6 +646,7 @@ export class ChartPane {
     let paneIdx = 0;
     const paneOf = {};
     let needRight = 8; // bars of room right of the latest bar (more while PO3 candles are drawn there)
+    let clockPanel = null; // the Clock + Bar Countdown indicator's panel, when it's on
     const markers = [];
     const barColorAt = new Map();
     for (const ind of ordered) {
@@ -664,6 +669,7 @@ export class ChartPane {
         this.main.attachPrimitive(rp);
         this.vpPrims.push(rp);
       }
+      if (res.clockPanel) clockPanel = res.clockPanel;
       if (res.po3) {
         const po3 = new PowerOfThree(this, res.po3);
         this.main.attachPrimitive(po3);
@@ -677,7 +683,8 @@ export class ChartPane {
         this.main.attachPrimitive(sp);
         this.vpPrims.push(sp);
       }
-      const outs = def.outputs.filter((o) => Array.isArray(res[o.key]));
+      // hidden outputs (alert signals like UT BOT Buy) are for alerts and the tester, not drawn
+      const outs = def.outputs.filter((o) => Array.isArray(res[o.key]) && !o.hidden);
       if (!outs.length) continue;
       const src = String(ind.params?.source || "");
       const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
@@ -707,6 +714,8 @@ export class ChartPane {
           list[0].createPriceLine({ price: lv, color: css("--muted"), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
       this.indSeries.set(ind.uid, list);
     }
+    this.clockPanel = clockPanel;
+    this.updateClock();
     // Room right of the latest bar for PO3's candles; changed only when it changes, so the view stays put.
     if (this.rightRoom !== needRight) {
       this.rightRoom = needRight;
@@ -803,6 +812,7 @@ export class ChartPane {
         : res.pending
           ? '<span class="muted">loading…</span>'
           : def.outputs
+            .filter((o) => !o.hidden)
             .map((o) => {
               const v = res[o.key]?.[i];
               return Number.isFinite(v)
@@ -1274,6 +1284,40 @@ export class ChartPane {
     ctx.fillStyle = css("--text");
     ctx.fillText(`${ticker(this.cfg.symbol)} · ${this.cfg.tf}`, 12, 22);
     return canvas;
+  }
+
+  // ---------- Clock + Bar Countdown + % Change (the indicator's panel, bottom right) ----------
+  // The time in Chicago (or the zone picked), the time left in the bar, and the change since the
+  // trading day opened (5pm Chicago on futures), green when up and red when down.
+  updateClock() {
+    const el = this.clockEl,
+      c = this.clockPanel;
+    if (!c || !this.shown.length) {
+      if (el.style.display !== "none") el.style.display = "none";
+      return;
+    }
+    const zone = { Chicago: "America/Chicago", "New York": "America/New_York", "My PC": undefined }[c.zone] ?? "America/Chicago";
+    const clock = new Date().toLocaleTimeString("en-GB", { hour12: false, timeZone: zone });
+    let left = "";
+    try {
+      const step = parseTf(this.cfg.tf).seconds;
+      const s = Math.ceil(this.bars.at(-1).time + step - Date.now() / 1000);
+      if (step < 86400 && s > 0 && s <= step && !this.replay) {
+        const two = (n) => String(n).padStart(2, "0");
+        left = s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
+      }
+    } catch {
+      /* no countdown */
+    }
+    const last = this.shown.at(-1);
+    const pct = c.dayOpen ? (((last.close ?? last.value) - c.dayOpen) / c.dayOpen) * 100 : null;
+    const parts = [`🕒 ${clock}`];
+    if (left) parts.push(`⏳ ${left}`);
+    if (pct != null && Number.isFinite(pct)) parts.push(`${pct >= 0 ? "📈" : "📉"} ${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`);
+    const text = parts.join("  |  ");
+    el.style.display = "block";
+    el.classList.toggle("down", pct != null && pct < 0);
+    if (el.textContent !== text) el.textContent = text;
   }
 
   // ---------- bar close countdown ----------
