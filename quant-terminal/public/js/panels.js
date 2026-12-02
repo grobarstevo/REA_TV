@@ -628,6 +628,21 @@ export function initPanels(app) {
       intrabar: "worst",
     },
   };
+  // Futures costs as the tester's percentages, at today's price: one tick of slippage and the paper
+  // account's fee per contract, each side. null when the active chart isn't a future.
+  function futuresCosts() {
+    const sym = app.active?.cfg.symbol;
+    const c = contractOf(sym);
+    const px = app.active?.bars.at(-1)?.close;
+    if (!c || !(px > 0)) return null;
+    const fee = futFee(livePaper());
+    const pct = (v) => Number(v.toPrecision(3));
+    return {
+      feePct: pct((fee / (px * c.pointValue)) * 100),
+      slippagePct: pct((c.tick / px) * 100),
+      note: `Futures costs for ${ticker(sym)}: 1 tick (${c.tick}) of slippage and $${fmtNum(fee, 2)} a contract, each side. Change them in Money.`,
+    };
+  }
   // Imported strategies are text from anywhere: settings come back as plain numbers or a known option.
   const cleanSetting = (k, v) =>
     k === "intrabar" ? (["worst", "ohlc", "magnifier"].includes(v) ? v : "worst") : Number(v) || 0;
@@ -681,7 +696,7 @@ export function initPanels(app) {
       ${group("entryLong", "Buy (enter long) when")}${group("exitLong", "Sell (exit long) when")}${group("entryShort", "Enter short when")}${group("exitShort", "Exit short when")}
       <h4>Exits</h4><div class="row-flex"><label class="field">Exit when<select class="in" data-s="exitMatch"><option value="all"${tState.settings.exitMatch === "any" ? "" : " selected"}>all exit conditions are true</option><option value="any"${tState.settings.exitMatch === "any" ? " selected" : ""}>any one exit condition is true</option></select></label>${num("maxBarsInTrade", "Exit after this many bars (0 = off)", 1)}</div>
       <h4>Risk</h4><div class="row-flex">${num("stopLossPct", "Stop loss %")}${num("takeProfitPct", "Take profit %")}${num("trailingStopPct", "Trailing stop %")}</div>
-      <h4>Money</h4><div class="row-flex">${num("initialCapital", "Starting capital")}${num("positionPct", "Position size %")}${num("feePct", "Fee % per side")}${num("slippagePct", "Slippage % per side")}${num("spreadPct", "Spread % (bid to ask)")}<button class="btn small" id="tSpread" title="Read the live bid and ask (crypto)">Live spread</button></div>
+      <h4>Money</h4><div class="row-flex">${num("initialCapital", "Starting capital")}${num("positionPct", "Position size %")}${num("feePct", "Fee % per side")}${num("slippagePct", "Slippage % per side")}${num("spreadPct", "Spread % (bid to ask)")}<button class="btn small" id="tSpread" title="Read the live bid and ask (crypto, or futures with NinjaTrader)">Live spread</button>${contractOf(app.active?.cfg.symbol) ? `<button class="btn small" id="tFutCosts" title="One tick of slippage and your paper account's fee per contract, each side">Futures costs</button>` : ""}</div>
       <h4>Fills inside a bar</h4><div class="row-flex"><label class="field">Stops and targets<select class="in" data-s="intrabar">${[
         ["worst", "Stop first when a bar touches both (cautious)"],
         ["ohlc", "TradingView's path: open, nearer extreme, far extreme, close"],
@@ -758,6 +773,17 @@ export function initPanels(app) {
         app.toast(err.message, "err");
       }
     };
+    const futBtn = $("#tFutCosts");
+    if (futBtn)
+      futBtn.onclick = () => {
+        const c = futuresCosts();
+        if (!c) return app.toast("Futures costs need a futures chart with prices.", "err");
+        bottom.querySelector('[data-s="feePct"]').value = c.feePct;
+        bottom.querySelector('[data-s="slippagePct"]').value = c.slippagePct;
+        bottom.querySelector('[data-s="spreadPct"]').value = 0;
+        Object.assign(tState.settings, { feePct: c.feePct, slippagePct: c.slippagePct, spreadPct: 0 });
+        app.toast(c.note);
+      };
     $("#tSpread").onclick = async () => {
       const sym = app.active?.cfg.symbol;
       try {
@@ -814,6 +840,18 @@ export function initPanels(app) {
     const p = app.active;
     if (!p?.bars.length)
       return app.toast("The active chart has no data yet.", "err");
+    // The default costs (0.1% fee, 0.05% slippage) suit crypto; on NQ they'd be about 30 points a
+    // side. A futures chart still on those defaults gets futures-sized costs instead, and says so.
+    const feeIn = bottom.querySelector('[data-s="feePct"]'),
+      slipIn = bottom.querySelector('[data-s="slippagePct"]');
+    if (contractOf(p.cfg.symbol) && feeIn && slipIn && Number(feeIn.value) === 0.1 && Number(slipIn.value) === 0.05) {
+      const c = futuresCosts();
+      if (c) {
+        feeIn.value = c.feePct;
+        slipIn.value = c.slippagePct;
+        app.toast(c.note);
+      }
+    }
     let strat;
     try {
       strat = readTester();
@@ -868,18 +906,32 @@ export function initPanels(app) {
     const stat = (k, v, cls = "") =>
       `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v ?? "—"}</div></div>`;
     const pc = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v}%`);
+    // Futures: the same trades in points and in dollars for one contract, the way futures traders
+    // count them. Commission is the paper account's fee per contract, on the way in and out.
+    const fut = contractOf(r.symbol);
+    const ptsOf = (t) => (t.exitPrice - t.entryPrice) * (t.side === "long" ? 1 : -1);
+    const signed = (v, d = 2) => `${v >= 0 ? "+" : ""}${fmtNum(v, d)}`;
+    const usd = (v) => `${v < 0 ? "-" : ""}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+    let futRow = "";
+    if (fut && r.trades.length) {
+      const pts = r.trades.reduce((a, t) => a + ptsOf(t), 0);
+      const gross = pts * fut.pointValue;
+      const fees = r.trades.length * 2 * futFee(livePaper());
+      futRow = `<div class="stats">${stat("Net points", signed(pts), pts >= 0 ? "up" : "down")}${stat("Per contract", usd(gross), gross >= 0 ? "up" : "down")}${stat(`After fees ($${fmtNum(2 * futFee(livePaper()), 2)} a round turn)`, usd(gross - fees), gross - fees >= 0 ? "up" : "down")}${stat("Avg trade", `${signed(pts / r.trades.length)} pts`)}${stat("Best", `${signed(Math.max(...r.trades.map(ptsOf)))} pts`)}${stat("Worst", `${signed(Math.min(...r.trades.map(ptsOf)))} pts`)}</div>`;
+    }
     out.innerHTML = `<div class="row-flex"><b>${esc(ticker(r.symbol))} ${esc(r.tf)}</b><span class="hint-text">${r.bars.length} bars · ${new Date(r.bars[0].time * 1000).toLocaleDateString()} to ${new Date(r.bars.at(-1).time * 1000).toLocaleDateString()} · ${esc(s.feesAndSlippage)} · ${esc(s.fills)}</span><span class="spacer"></span><button class="btn small" id="tCsv">Export trades (CSV)</button><button class="btn small" id="tClear">Clear chart marks</button></div>
       <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
+      ${futRow}
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>
       <div id="tPtq"></div>
-      <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th><th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${r.trades
+      <table class="t"><thead><tr><th>Side</th><th>Entry</th><th>Exit</th><th>Entry price</th><th>Exit price</th><th>P&amp;L %</th>${fut ? "<th>Points</th>" : ""}<th>Bars</th><th class="l">Exit reason</th></tr></thead><tbody>${r.trades
         .slice()
         .reverse()
         .slice(0, 300)
         .map(
           (t) =>
-            `<tr data-t="${t.entryTime}"><td>${t.side}</td><td>${new Date(t.entryTime * 1000).toLocaleString()}</td><td>${new Date(t.exitTime * 1000).toLocaleString()}</td><td>${fmtPrice(t.entryPrice)}</td><td>${fmtPrice(t.exitPrice)}</td><td class="${t.pnl >= 0 ? "up" : "down"}">${t.pnlPct.toFixed(2)}%</td><td>${t.bars}</td><td class="l">${esc(t.exitReason)}</td></tr>`,
+            `<tr data-t="${t.entryTime}"><td>${t.side}</td><td>${new Date(t.entryTime * 1000).toLocaleString()}</td><td>${new Date(t.exitTime * 1000).toLocaleString()}</td><td>${fmtPrice(t.entryPrice)}</td><td>${fmtPrice(t.exitPrice)}</td><td class="${t.pnl >= 0 ? "up" : "down"}">${t.pnlPct.toFixed(2)}%</td>${fut ? `<td class="${ptsOf(t) >= 0 ? "up" : "down"}">${signed(ptsOf(t))}</td>` : ""}<td>${t.bars}</td><td class="l">${esc(t.exitReason)}</td></tr>`,
         )
         .join("")}</tbody></table>`;
     $("#tCsv").onclick = () =>
