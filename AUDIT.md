@@ -79,7 +79,9 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 My NinjaTrader brokerage account already has approved API access and CME data. Quant Terminal could sign in through NinjaTrader's official API (the same way LockoutSync does, with my API key, never my password in chat) and stream live prices, the order book and chart bars from NinjaTrader's servers. It would work on the PC and on the cloud copy, so the phone gets live data with the PC off. The bridge stays as a backup.
 
-First, a two-minute test with my account: ask the API for NQ's live price. If it answers, build it. If it says market data isn't allowed for API apps, ask NinjaTrader to switch that on. Docs: https://docs.ninjatrader.com/market-data/getting-started
+First, a two-minute test with my account: ask the API for NQ's live price. If it answers, build it. If it says market data isn't allowed for API apps, ask NinjaTrader to switch that on.
+
+**Careful:** NinjaTrader allows one market-data connection and two logins at a time by default, and a new one disconnects the oldest. So the cloud copy only uses my account while the PC is off; with the PC on, the bridge carries the data. Notes for building it: [docs/ninjatrader-api-notes.md](docs/ninjatrader-api-notes.md).
 
 ## Tomorrow's checklist
 
