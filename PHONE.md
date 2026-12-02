@@ -79,7 +79,7 @@ From my TradingView screenshots in [docs/phone-reference](docs/phone-reference):
 - Each alert shows its name ("UT BOT Buy"), then symbol and timeframe, Active in green, the condition icon, and the time it last fired ("NQ1!, 3m • Active • ∿ • 01 Dec 23:32:54").
 - A big "Create alert" button at the bottom, plus edit and filter at the top.
 
-**Worth bringing to the PC version too:** the countdown to the bar's close under the last price, and indicator level labels on the price scale.
+**Brought to the PC version already:** the countdown to the bar's close under the last price. Still to add: indicator level labels on the price scale.
 
 ### Later, if wanted
 

@@ -145,11 +145,13 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="pane-msg hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
+    this.countdownEl = el.querySelector(".bar-countdown");
     this.msgEl = el.querySelector(".pane-msg");
     this.createChart();
+    this.countdownTimer = setInterval(() => this.updateCountdown(), 500);
     el.addEventListener("mousedown", () => app.setActive(this), true);
   }
 
@@ -1259,9 +1261,51 @@ export class ChartPane {
     return canvas;
   }
 
+  // ---------- bar close countdown ----------
+  // Under the last price on the price scale, like TradingView: the time left in the forming bar,
+  // in the same colour as the price label. Minute, second and hour charts only. Hidden in replay,
+  // when the market's closed (the last bar has already ended), and when the price is off screen.
+  updateCountdown() {
+    const el = this.countdownEl;
+    const hide = () => {
+      if (el.style.display !== "none") el.style.display = "none";
+    };
+    if (this.app.settings.countdown === false || this.replay || !this.bars.length || !this.main || !this.shown.length) return hide();
+    let step;
+    try {
+      step = parseTf(this.cfg.tf).seconds;
+    } catch {
+      return hide();
+    }
+    if (step >= 86400) return hide();
+    const last = this.bars.at(-1);
+    const left = Math.ceil(last.time + step - Date.now() / 1000);
+    if (!(left > 0 && left <= step)) return hide();
+    const shownLast = this.shown.at(-1);
+    const price = shownLast.close ?? shownLast.value;
+    const y = Number.isFinite(price) ? this.main.priceToCoordinate(price) : null;
+    const h = this.chartEl.clientHeight;
+    if (y == null || y < 10 || y > h - 40) return hide();
+    const width = this.chart.priceScale("right").width();
+    if (!width) return hide();
+    const hh = Math.floor(left / 3600),
+      mm = Math.floor((left % 3600) / 60),
+      ss = left % 60;
+    const two = (n) => String(n).padStart(2, "0");
+    const text = hh ? `${hh}:${two(mm)}:${two(ss)}` : `${two(mm)}:${two(ss)}`;
+    const L = this.lookNow || this.look();
+    const up = (shownLast.close ?? shownLast.value) >= (shownLast.open ?? this.shown.at(-2)?.close ?? shownLast.value);
+    el.style.display = "block";
+    el.style.top = `${Math.round(y + 8)}px`; // flush under the price label (about 18 px tall)
+    el.style.width = `${width - 2}px`;
+    el.style.background = up ? L.up : L.down;
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   destroy() {
     this.stopLive();
     clearInterval(this.replayTimer);
+    clearInterval(this.countdownTimer);
     this.chart.remove();
   }
 }

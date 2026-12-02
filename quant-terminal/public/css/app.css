@@ -1096,3 +1096,6 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .view-add:hover { background: var(--hover); color: var(--text); }
 .view-save { height: 24px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; flex: none; }
 .view-save:hover { filter: brightness(1.1); }
+
+/* Bar close countdown under the last price on the price scale, like TradingView */
+.bar-countdown { position: absolute; right: 0; z-index: 3; display: none; pointer-events: none; color: #fff; font-size: 11px; line-height: 16px; height: 16px; padding-left: 7px; font-variant-numeric: tabular-nums; box-sizing: border-box; border-radius: 0 0 2px 2px; }
