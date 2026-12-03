@@ -163,3 +163,51 @@ test("signing out ends that device's session", async () => {
   assert.equal((await get("/api/me", "alex")).status, 401);
   assert.equal((await get("/api/me", "me")).status, 200, "your own session stays");
 });
+
+test("anyone can change their own password: their other devices sign in again, this one stays", async () => {
+  jar.alex = cookieFrom(await send("POST", "/api/login", { name: "Alex", password: "alex-pass-1" }));
+  jar.alexPhone = cookieFrom(await send("POST", "/api/login", { name: "Alex", password: "alex-pass-1" }));
+  const wrong = await send("POST", "/api/me/password", { current: "not-it-at-all", password: "alex-pass-2" }, "alex");
+  assert.equal(wrong.status, 401);
+  assert.match((await wrong.json()).error, /isn't your current password/);
+  assert.equal((await get("/api/me", "alex")).status, 200, "a wrong guess doesn't sign them out");
+  assert.equal((await send("POST", "/api/me/password", { current: "alex-pass-1", password: "short" }, "alex")).status, 400);
+  assert.equal((await send("POST", "/api/me/password", { current: "alex-pass-1", password: "alex-pass-2" }, "alex")).status, 200);
+  assert.equal((await get("/api/me", "alex")).status, 200, "this device stays signed in");
+  assert.equal((await get("/api/me", "alexPhone")).status, 401, "their other devices sign in again");
+  assert.equal((await send("POST", "/api/login", { name: "Alex", password: "alex-pass-1" })).status, 401, "the old one stops working");
+  assert.equal((await send("POST", "/api/login", { name: "Alex", password: "alex-pass-2" })).status, 200);
+  assert.equal((await send("POST", "/api/me/password", { current: "x", password: "yyyyyyyyyy" })).status, 401, "not without signing in");
+});
+
+test("you change yours the same way, and five wrong guesses lock it like signing in", async () => {
+  for (let i = 0; i < 4; i++) assert.equal((await send("POST", "/api/me/password", { current: "wrong-guess", password: "owner-pass-2" }, "me")).status, 401);
+  assert.equal((await send("POST", "/api/me/password", { current: "wrong-guess", password: "owner-pass-2" }, "me")).status, 401);
+  assert.equal((await send("POST", "/api/me/password", { current: "owner-pass-1", password: "owner-pass-2" }, "me")).status, 429, "locked for 15 minutes");
+});
+
+test("a forgotten password is set again at the PC (scripts/password.js), without the old one", async () => {
+  const { key } = JSON.parse(fs.readFileSync(path.join(DATA, "local-key.json"), "utf8"));
+  const local = { ...H, "x-qt-local": key };
+  // what the script does while the app runs: through the app, with this PC's key
+  const list = await (await fetch(`${base}/api/people`, { headers: local })).json();
+  assert.equal((await fetch(`${base}/api/people/owner`, { method: "PUT", headers: local, body: JSON.stringify({ name: list.owner.name, password: "owner-pass-3" }) })).status, 200);
+  assert.equal((await send("POST", "/api/login", { name: "Me", password: "owner-pass-3" })).status, 200, "and the lock from the wrong guesses is lifted");
+  // and with the app off, straight to the data folder
+  assert.equal(people.setPasswordAtPC("alex", "alex-pass-9").name, "Alex");
+  assert.equal((await get("/api/me", "alex")).status, 401, "signed out everywhere");
+  assert.equal((await send("POST", "/api/login", { name: "Alex", password: "alex-pass-9" })).status, 200);
+  assert.throws(() => people.setPasswordAtPC("nobody", "whatever-123"), /No one called nobody/);
+  assert.throws(() => people.setPasswordAtPC("", "short"), /at least 8/);
+});
+
+test("the password script won't run where it can't hide what you type", async () => {
+  const { execFileSync } = await import("node:child_process");
+  let out = "";
+  try {
+    execFileSync(process.execPath, [path.join(import.meta.dirname, "..", "scripts", "password.js")], { env: { ...process.env, QT_DATA_DIR: DATA }, stdio: ["pipe", "pipe", "pipe"], input: "" });
+  } catch (e) {
+    out = String(e.stdout);
+  }
+  assert.match(out, /Run this yourself in a terminal window/);
+});

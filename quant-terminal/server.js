@@ -326,6 +326,11 @@ async function route(req, res, url, p, q, user) {
       res.setHeader("Set-Cookie", people.cookieHeader(r.token, { secure: viaHttps(req) }));
       return send(res, 200, { name: r.user.name, owner: !r.user.guest });
     }
+    // Anyone changing their own password (Settings > You): the current one, then the new one.
+    if (p === "/api/me/password" && req.method === "POST") {
+      if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });
+      return send(res, 200, people.changeOwnPassword(user.guest ? user.id : "owner", await readBody(req), people.cookieOf(req)));
+    }
     if (p === "/api/logout" && req.method === "POST") {
       people.signOut(people.cookieOf(req));
       res.setHeader("Set-Cookie", people.cookieHeader("", { secure: viaHttps(req) }));

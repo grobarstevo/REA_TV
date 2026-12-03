@@ -21,6 +21,7 @@
   button:disabled { opacity: 0.6; cursor: default; }
   .err { min-height: 22px; margin: 10px 0 0; color: #f7525f; font-size: 14px; }
   .hint { margin-top: 18px; font-size: 13px; color: #787b86; }
+  code { color: #b2b5be; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -35,7 +36,7 @@
     <button id="go" type="submit">Sign in</button>
     <p id="err" class="err" role="alert"></p>
   </form>
-  <p class="hint">You stay signed in on this device. Forgot your password? Ask the person who runs this Quant Terminal to set a new one.</p>
+  <p class="hint">You stay signed in on this device. Forgot your password? Ask the person who runs this Quant Terminal to set a new one. Running it yourself? At the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>.</p>
 </main>
 <script src="/js/login.js"></script>
 </body>

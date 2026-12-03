@@ -1238,7 +1238,7 @@ class App {
     ]);
     const me = this.me || {};
     const account = me.signInNeeded
-      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sSignOut" type="button">Sign out</button></p>`
+      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sMyPw" type="button">Change my password</button> <button class="btn small" id="sSignOut" type="button">Sign out</button></p>`
       : "";
     const peopleBit = owner
       ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
@@ -1280,6 +1280,7 @@ class App {
       { foot: '<button class="btn" data-reset>My default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
+    card.querySelector("#sMyPw")?.addEventListener("click", () => this.changeMyPassword());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
     card.querySelector("#sBeep").onclick = () => {
       this.beepedAt = 0;
@@ -1336,6 +1337,38 @@ class App {
       this.persist();
       this.paintCandleBtn();
       { const together = allTogether(this.panes.length); this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true, together }); }); }
+    };
+  }
+
+  // Your own password: the one you use now, then the new one twice. Your other devices sign in
+  // again with the new one; this one stays signed in.
+  changeMyPassword() {
+    const card = this.modal(
+      "Change my password",
+      `<div class="form-grid">
+        <input type="text" autocomplete="username" value="${esc(this.me?.name || "")}" hidden>
+        <label class="field" style="grid-column:1/-1">Your password now<input id="mpNow" type="password" autocomplete="current-password"></label>
+        <label class="field">New password (8 or more characters)<input id="mpNew" type="password" autocomplete="new-password"></label>
+        <label class="field">The new one again<input id="mpAgain" type="password" autocomplete="new-password"></label>
+      </div><p class="hint-text" id="mpMsg">Your other phones and computers will ask for the new one. Forgot the one you use now? ${this.me?.owner ? "At the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>." : "Ask the person who runs this Quant Terminal to set a new one."}</p>`,
+      { foot: '<button class="btn" data-close-x>Cancel</button><button class="btn primary" data-ok>Change it</button>' },
+    );
+    card.querySelector("[data-close-x]").onclick = () => this.closeModal();
+    card.querySelector("#mpNow").focus();
+    card.querySelector("[data-ok]").onclick = async () => {
+      const msg = card.querySelector("#mpMsg"),
+        now = card.querySelector("#mpNow").value,
+        pw = card.querySelector("#mpNew").value;
+      msg.classList.add("err-text");
+      if (pw.length < 8) return (msg.textContent = "The new password needs 8 or more characters.");
+      if (pw !== card.querySelector("#mpAgain").value) return (msg.textContent = "The two new ones don't match.");
+      try {
+        await api.post("/api/me/password", { current: now, password: pw });
+        this.closeModal();
+        this.toast("Your password is changed. Use the new one on your other devices.");
+      } catch (e) {
+        msg.textContent = e.message || "That didn't work. Try again.";
+      }
     };
   }
 

@@ -79,6 +79,7 @@ export function setOwner({ name, password }) {
   if (p.people.some((x) => sameName(x.name, n))) throw bad(`${n} is already one of your people.`);
   p.owner = { name: n, ...makeSecret(password) };
   writePeople(p);
+  tries.delete(n.toLowerCase()); // a new password works at once, even after wrong guesses
   return { name: n };
 }
 
@@ -101,8 +102,58 @@ export function resetPassword(id, password) {
   checkPassword(password);
   Object.assign(person, makeSecret(password));
   writePeople(p);
+  tries.delete(String(person.name).toLowerCase()); // the new one works at once
   dropSessions((s) => s.user === id); // signed out everywhere
   return { id, name: person.name };
+}
+
+// Anyone changing their own password: the one they use now, then the new one. Their other devices
+// are signed out (this one stays signed in). Wrong guesses count towards the same 15-minute lock
+// as signing in.
+export function changeOwnPassword(userId, { current, password }, keepToken = null) {
+  const p = readPeople();
+  const rec = userId === "owner" ? p.owner : p.people.find((x) => x.id === userId);
+  if (!rec) throw bad("Sign in first.", 401);
+  const key = String(rec.name).toLowerCase();
+  const t = tries.get(key);
+  if (t && t.until > Date.now()) throw bad("Too many wrong passwords. Wait 15 minutes, then try again.", 429);
+  if (!matches(rec, String(current || ""))) {
+    const expired = t && t.until && t.until <= Date.now();
+    const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
+    if (next.n >= LOCK_AFTER) next.until = Date.now() + LOCK_MS;
+    tries.set(key, next);
+    throw bad("That isn't your current password.", 401);
+  }
+  checkPassword(password);
+  tries.delete(key);
+  Object.assign(rec, makeSecret(password));
+  writePeople(p);
+  const keep = keepToken ? digest(keepToken) : null;
+  dropSessions((v, k) => v.user === userId && k !== keep);
+  return { ok: true, name: rec.name };
+}
+
+// At the PC only (scripts/password.js): a new password for you, or for someone by name, without
+// the old one. Everyone it's for is signed out everywhere.
+export function setPasswordAtPC(name, password) {
+  const p = readPeople();
+  checkPassword(password);
+  let rec = null,
+    id = null;
+  if (!name || (p.owner && sameName(p.owner.name, name))) {
+    if (!p.owner) throw bad("You haven't set a sign-in yet: Settings > People and sign-in.");
+    rec = p.owner;
+    id = "owner";
+  } else {
+    rec = p.people.find((x) => sameName(x.name, name));
+    if (!rec) throw bad(`No one called ${name}. The names are: ${[p.owner?.name, ...p.people.map((x) => x.name)].filter(Boolean).join(", ")}.`, 404);
+    id = rec.id;
+  }
+  Object.assign(rec, makeSecret(password));
+  writePeople(p);
+  tries.delete(String(rec.name).toLowerCase());
+  dropSessions((v) => v.user === id);
+  return { name: rec.name };
 }
 
 // Their sign-in stops at once. Their saved charts stay in data/people/<id>/ unless you delete them.
@@ -218,7 +269,7 @@ function writeSessions(s) {
 }
 function dropSessions(test) {
   const s = readSessions();
-  for (const [k, v] of Object.entries(s)) if (test(v)) delete s[k];
+  for (const [k, v] of Object.entries(s)) if (test(v, k)) delete s[k];
   writeSessions(s);
 }
 // When each session was last used, written down now and then rather than on every request.

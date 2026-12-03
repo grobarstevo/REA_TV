@@ -1303,3 +1303,4 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 /* an indicator's table in the bottom-left corner moves up above the clock */
 .pane.has-clock .ind-panels.bottom.left { bottom: 60px; }
 @media (max-width: 700px) { .live-clock { font-size: 12px; left: 6px; } }
+.hint-text.err-text { color: var(--down); }

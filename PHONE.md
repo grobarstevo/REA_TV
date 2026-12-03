@@ -49,6 +49,12 @@ Settings > **People and sign-in**: set my own name and password, then add the pe
 
 Once anyone is added, my own phone and laptop sign in once too, with my name and password.
 
+Passwords later:
+
+- **They want their own password**: Settings > You > **Change my password**. Their other devices sign in again with it.
+- **They forgot it**: Settings > People and sign-in > **New password** next to their name, and tell them the new one. They can change it to their own after.
+- **I forgot mine**: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
+
 ### Updating from the phone
 
 Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.
