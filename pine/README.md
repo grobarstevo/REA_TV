@@ -61,4 +61,25 @@ SATS learns from its own trades (Auto-Calibration) and grades signals against th
 
 Rewritten scripts can draw what Pine's `box.new`, `line.new` and `label.new` draw (the `shapes` an indicator returns), and use Pine's `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince` and `ta.valuewhen`.
 
-Other scripts in the folder, to rewrite when I want them: ADX & DI, Chandelier Exit, Dynamic S & R levels, Liquidity Zones, Key Levels Spaceman, Linear Regression Candles, MACD, Custom Watermark, Ripster EMA Clouds, Rolling POC, Simple Moving Averages, STC, Stochastic, Supertrend. (MACD, Stochastic, Supertrend, ADX/DI and moving averages are also built in already.)
+## The other scripts in the folder
+
+All rewritten too, each with my settings as the defaults. They're in the Indicators list under Custom, ready to add to any chart (they aren't on my NQ chart).
+
+| Script | In Quant Terminal | Notes |
+|---|---|---|
+| ADX & DI | **Done**: `custom/adx-di.js`, "ADX and DI" | The script's own smoothing (it starts from zero, not from an average), so it matches TradingView from the first bar. 14, threshold 20 |
+| Chandelier Exit | **Done**: `custom/chandelier-exit.js` | 22 / 3 on closes, Buy/Sell labels, the stop line, state highlight, alerts on closed bars |
+| Supertrend | **Done**: `custom/supertrend-kivanc.js`, "Supertrend - KivancOzbilgic" | 10 / hl2 / 3, up and down lines with fills, Buy/Sell and direction-change alerts |
+| Simple Moving Averages | **Done**: `custom/smas.js` | All ten (20 to 600), blue or orange (green or red for the long five) by the close above or below |
+| Linear Regression Candles | **Done**: `custom/linreg-candles.js`, "LinReg Candles" | Candles from the 11-bar regression of each price, and the white signal line |
+| MACD | **Done**: `custom/cm-macd.js`, "CM_Ult_MacD_MTF" | The 4-colour histogram, lime/red MACD line, yellow signal, dots at crosses. Its own timeframe box isn't needed: the app's "Timeframe" setting on any indicator does the same |
+| STC | **Done**: `custom/stc.js`, "[SHK] Schaff Trend Cycle (STC)" | 12 / 26 / 50 / 0.5, the 25 and 75 lines, turn alerts |
+| Stochastic | **Done**: `custom/sott.js`, "Stochastic Optimized Trend Tracker" | %K 500 smoothed 200, OTT 2 / 0.5, cross alerts. Its Buy/Sell labels (off in my settings) are left out; the alerts cover them |
+| Ripster EMA Clouds | **Done**: `custom/ripster-ema-clouds.js` | Clouds 1 to 3 of hl2 EMAs, coloured by which EMA is on top |
+| Rolling POC | **Done**: `custom/rolling-poc.js`, "AlgoAlpha - Rolling POC" | The smoothed 40-bar point of control with its glow and shading, and the latest profile drawn right of the last bar |
+| Key Levels Spaceman | **Done**: `custom/key-levels.js`, "Key Levels SpacemanBTC IDWM" | Daily, Monday, weekly, monthly, quarterly and yearly opens and previous highs, lows and middles, merged names at one price. CME days and weeks start at 6pm New York. The monthly, quarterly and yearly levels come from the symbol's daily bars, so they work on a 5-minute chart; a level the data doesn't reach back to is left out rather than drawn wrong. The colour pickers and session times aren't settings (the script's colours and times are used) |
+| Dynamic S & R levels | **Done**: `custom/dynamic-sr.js`, "Dynamic S/R Levels - MTF" | 15m, 30m, 1H and 4H pivots kept by touches, ATR-sized reactions and spacing, redrawn every bar like the script (the newest 500 lines and labels). A timeframe below the chart's isn't shown, so use it on charts under 15 minutes for all four |
+| Liquidity Zones | **Done**: `custom/liquidity-zones.js`, "Edo Liquidity Zones" | Volume-filtered pivot zones one ATR(200) deep, Active / Tested / Taken, and the panel with counts and the nearest zones. Zones start once the chart has 500 bars (the volume filter needs them). Hidden nearest-resistance and support outputs for alerts |
+| Custom Watermark | **Done**: `custom/watermark.js`, "Micha.Stocks Custom Watermark" | Symbol and timeframe, above or below the daily 150 MA, and (off, like mine) the daily ATR %. The company name, market cap, sector and earnings rows are left out: there's no source for them here, and TradingView has none on futures either |
+
+To make room for these, the app's drawings gained lines that extend to the chart's edge, labels over several lines, thicker box borders, and a way for an indicator to read the symbol's daily bars (`ta.dailyBars()`). A table in the top-left corner (like the watermark) now sits just under the chart's legend instead of over it.

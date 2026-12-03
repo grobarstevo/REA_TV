@@ -438,6 +438,13 @@ export function chartInfo(bars, now = Date.now() / 1000) {
   return { tfSeconds, tick, lastClosed: !n || now >= bars[n - 1].time + tfSeconds, symbol: chartCtx?.symbol || "" };
 }
 
+// The symbol's daily bars, for an indicator with dailyBars: true in its definition (like
+// request.security(..., "D") reaching further back than the chart). null when the chart hasn't
+// loaded them (yet), on a daily or longer chart, and in alerts run by the server.
+export function dailyBars() {
+  return chartCtx?.daily || null;
+}
+
 // Period key used by VWAP resets and pivot points. Times are UTC seconds. Pass a session to use it
 // instead of the one set by withSession().
 export function periodKey(t, period, session) {
@@ -3325,6 +3332,7 @@ export function registerIndicator(def) {
 
 // Helpers exposed to custom indicator scripts as `ta`.
 export const ta = {
+  dailyBars,
   sma,
   ema,
   rma,

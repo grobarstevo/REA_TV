@@ -2,7 +2,8 @@
 // script's rules on NQ-like bars.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compute, registerIndicator, indicatorProblems, ta } from "../public/lib/indicators.js";
+import { compute, registerIndicator, indicatorProblems, ta, withSession, periodKey } from "../public/lib/indicators.js";
+import { nyOffsetSeconds } from "../public/lib/sessions.js";
 
 const load = async (file) => {
   const def = (await import(`../custom/${file}.js`)).default;
@@ -224,4 +225,245 @@ test("Rolling POC: the busiest row of a 40-bar profile, smoothed, with its profi
   const price = compute("custom:rolling-poc", nq, { ptype: "Price Profile" });
   assert.notDeepEqual(price.poc.slice(100), r.poc.slice(100));
   assert.ok(total(r.cross) > 0 && r.fills.length === 1 && r.fills[0].colorsA.length === n);
+});
+
+// CME-like 5-minute NQ bars on the 0.25 tick: Sunday 6pm to Friday 5pm New York, with the daily
+// 5pm-6pm break, from `from` until `to` (UTC seconds).
+function cmeBars(from, to, seed = 5) {
+  let s = seed,
+    price = 21000;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const q = (v) => Math.round(v * 4) / 4;
+  const out = [];
+  for (let t = from; t < to; t += 300) {
+    const ny = t + nyOffsetSeconds(t);
+    const h = (((ny % 86400) + 86400) % 86400) / 3600,
+      dow = new Date(ny * 1000).getUTCDay();
+    if ((h >= 17 && h < 18) || dow === 6 || (dow === 5 && h >= 17) || (dow === 0 && h < 18)) continue;
+    const o = price,
+      c = q(o + 4 * Math.sin(out.length / 400) + (rnd() - 0.5) * 24);
+    price = c;
+    out.push({ time: t, open: o, high: q(Math.max(o, c) + rnd() * 8), low: q(Math.min(o, c) - rnd() * 8), close: c, volume: Math.round(400 + rnd() * 2000) });
+  }
+  return out;
+}
+const cme = (id, bars, params, ctx = {}) => withSession("cme", () => compute(id, bars, params), { symbol: "CME:NQ1!", ...ctx });
+// Bars grouped into CME periods: [{ key, open, high, low, time }], oldest first.
+function periods(bars, period) {
+  const out = [];
+  for (const b of bars) {
+    const k = period === "quarter" ? periodKey(b.time, "month", "cme").replace(/-(\d+)$/, (_, m) => `-q${Math.floor(m / 3)}`) : periodKey(b.time, period, "cme");
+    const g = out[out.length - 1];
+    if (g && g.key === k) {
+      g.high = Math.max(g.high, b.high);
+      g.low = Math.min(g.low, b.low);
+      g.close = b.close;
+    } else out.push({ key: k, time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
+  }
+  return out;
+}
+
+test("Key Levels: opens and previous highs and lows on CME sessions, daily bars further back, merged names", async () => {
+  const def = await load("key-levels");
+  assert.deepEqual(indicatorProblems(def), []);
+  const d = defaults(def);
+  assert.deepEqual(
+    [d.displayStyle, d.merge, d.distance, d.dailyOpen, d.dailyRange, d.mondayRange, d.weeklyRange, d.monthlyMid, d.quarterlyRange, d.quarterlyMid, d.yearlyRange, d.intraOpen, d.london],
+    ["Standard", "Yes", 30, "Yes", "No", "Yes", "Yes", "Yes", "No", "Yes", "No", "No", "No"],
+  );
+  // from mid-December to a Monday morning in March (the week's first session)
+  const all = cmeBars(Date.UTC(2025, 11, 15) / 1000, Date.UTC(2026, 2, 16, 15) / 1000);
+  const chart = all.slice(-3000);
+  const daily = periods(all, "day").map((x) => ({ time: x.time, open: x.open, high: x.high, low: x.low, close: x.close }));
+  const by = (r) => Object.fromEntries(r.shapes.labels.map((l) => [l.text, l]));
+  const priceOf = (r, name) => r.shapes.labels.find((l) => l.text.split(" / ").includes(name))?.price;
+
+  // the chart alone, starting part-way through March's first session: no monthly, quarterly or
+  // yearly levels, since it doesn't reach their start
+  const own = cme("custom:key-levels", all.slice(-2900), {});
+  assert.equal(periodKey(all.at(-2900).time, "day", "cme"), periodKey(all.at(-2901).time, "day", "cme"));
+  const names = own.shapes.labels.flatMap((l) => l.text.split(" / "));
+  assert.ok(names.includes("Daily Open") && names.includes("Weekly Open") && names.includes("Prev Week High"));
+  assert.ok(!names.some((x) => /Month|Quarter|Year/.test(x)), names.join(", "));
+
+  // with the daily bars every default level is there, at the full history's prices
+  const r = cme("custom:key-levels", chart, {}, { daily });
+  const [month, prevMonth] = periods(all, "month").reverse();
+  const [week, prevWeek] = periods(all, "week").reverse();
+  const year = periods(all, "year").at(-1),
+    quarter = periods(all, "quarter").at(-1),
+    day = periods(all, "day").at(-1);
+  assert.equal(priceOf(r, "Monthly Open"), month.open);
+  assert.equal(priceOf(r, "Prev Month High"), prevMonth.high);
+  assert.equal(priceOf(r, "Prev Month Low"), prevMonth.low);
+  assert.equal(priceOf(r, "Prev Month Mid"), (prevMonth.high + prevMonth.low) / 2);
+  assert.equal(priceOf(r, "Quarterly Open"), quarter.open);
+  assert.equal(priceOf(r, "Yearly Open"), year.open);
+  assert.equal(priceOf(r, "Current Year Mid"), (year.high + year.low) / 2);
+  assert.equal(priceOf(r, "Prev Week High"), prevWeek.high);
+  assert.equal(priceOf(r, "Prev Week Mid"), (prevWeek.high + prevWeek.low) / 2);
+  assert.equal(priceOf(r, "Monday High"), day.high, "on the week's first session, Monday's range is today's");
+  assert.equal(priceOf(r, "Prev Quarter Mid"), undefined, "the history starts part-way through last quarter");
+  assert.equal(week.time, day.time, "this is the week's first session");
+  assert.equal(week.open, day.open);
+  // the weekly and daily opens are one price: one name, in the weekly colour, as the script merges them
+  const merged = by(r)["Weekly Open / Daily Open"];
+  assert.ok(merged, Object.keys(by(r)).join(" | "));
+  assert.equal(merged.color, "#fffcbc");
+  const apart = cme("custom:key-levels", chart, { merge: "No" }, { daily });
+  assert.ok(by(apart)["Weekly Open"] && by(apart)["Daily Open"]);
+  assert.equal(apart.shapes.lines.length, r.shapes.lines.length, "merging joins names, not lines");
+  // lines from where the level formed to 30 bars past the last bar, names at their right end
+  const last = chart.at(-1).time;
+  assert.ok(r.shapes.lines.every((l) => l.to === last + 30 * 300 && l.p1 === l.p2 && l.width === 1 && l.style === "solid"));
+  assert.equal(r.shapes.lines.find((l) => l.p1 === month.open).from, month.time);
+  assert.ok(r.shapes.labels.every((l) => l.time === last + 30 * 300 && l.position === "center" && l.size === "normal"));
+  // shorthand names, and the sessions and 4-hour levels when they're on
+  const more = cme("custom:key-levels", chart, { globalShort: "Yes", intraOpen: "Yes", intraRange: "Yes", london: "Yes", newYork: "Yes", asia: "Yes" }, { daily });
+  const short = more.shapes.labels.flatMap((l) => l.text.split(" / "));
+  for (const x of ["DO", "WO", "MO", "PMH", "YO", "4H-O", "P-4H-H", "Lon-H", "NY-O", "AS-L", "MDAY-M"]) assert.ok(short.includes(x), x);
+  const h4 = periods(all, "4h");
+  assert.equal(priceOf(more, "4H-O"), h4.at(-1).open);
+  assert.equal(priceOf(more, "P-4H-H"), h4.at(-2).high);
+  // the hidden daily open, for alerts
+  assert.ok(r.dayOpen.at(-1) === day.open && Number.isNaN(r.dayOpen[0]));
+});
+
+test("Dynamic S/R: higher-timeframe pivots without look-ahead, kept by touches, strength and spacing", async () => {
+  const def = await load("dynamic-sr");
+  assert.deepEqual(indicatorProblems(def), []);
+  const d = defaults(def);
+  assert.deepEqual([d.pivotLeft, d.pivotRight, d.minTouches, d.touchPct, d.strong, d.spacingPct, d.maxPerTF, d.lineWidth, d.extend, d.labelEvery], [10, 10, 4, 0.2, "Yes", 0.5, 4, 2, "Right", 30]);
+  const n = nq.length,
+    e = n - 1,
+    T = nq.map((b) => b.time);
+  // the 15-minute candles' pivot highs, written out once more: each counts from the 5-minute bar its candle closes on
+  const candles = [];
+  nq.forEach((b, i) => {
+    const k = Math.floor(b.time / 900);
+    const c = candles.at(-1);
+    if (c && c.k === k) {
+      c.h = Math.max(c.h, b.high);
+      c.end = i;
+    } else candles.push({ k, h: b.high, end: i });
+  });
+  const ph = ta.pivothigh(candles.map((c) => c.h), 10, 10);
+  const seen = (i) => {
+    let k = -1;
+    while (k + 1 < candles.length && candles[k + 1].end <= i) k++;
+    return k < 0 ? NaN : ph[k];
+  };
+  const levels = [];
+  for (let i = 0; i < 500; i++) {
+    const v = seen(e - i);
+    if (Number.isFinite(v) && !levels.includes(v)) levels.push(v);
+  }
+  const raw = compute("custom:dynamic-sr", nq, { raw: "Yes", maxPerTF: 20 });
+  const now = (r, color) => r.shapes.lines.filter((l) => l.to === T[e] && l.color === color).map((l) => l.p1);
+  const RED80 = "rgba(255,82,82,0.8)";
+  assert.deepEqual(now(raw, RED80), levels.reverse().slice(0, 20), "every 15m pivot high of the last 500 bars, oldest first");
+  // with the filters: at least 4 touches within 0.20%, 2 of them strong, levels 0.5% apart
+  const r = compute("custom:dynamic-sr", nq, {});
+  const atr = ta.atr(nq, 14);
+  const lastLines = r.shapes.lines.filter((l) => l.to === T[e]);
+  assert.ok(lastLines.length > 0, "some levels pass on these bars");
+  for (const l of lastLines) {
+    let t = 0,
+      s = 0;
+    for (let i = 0; i < 500; i++) {
+      const j = e - i,
+        thr = l.p1 * 0.002;
+      if (Math.abs(nq[j].high - l.p1) <= thr || Math.abs(nq[j].low - l.p1) <= thr) {
+        t++;
+        if (i >= 2 && Math.abs(nq[j + 2].close - nq[j].close) > atr[j] * 0.5) s++;
+      }
+    }
+    assert.ok(t >= 4 && s >= 2, `${l.p1}: ${t} touches, ${s} strong`);
+    for (const o of lastLines) if (o !== l && o.color === l.color) assert.ok(Math.abs(o.p1 - l.p1) / Math.max(o.p1, l.p1) >= 0.005);
+    assert.ok(l.extend === "right" && l.width === 2 && l.from === T[e - 500]);
+  }
+  for (const color of new Set(lastLines.map((l) => l.color))) assert.ok(lastLines.filter((l) => l.color === color).length <= 4);
+  // what TradingView keeps: the newest 500 lines and 500 labels, labels on every 30th bar
+  assert.ok(r.shapes.lines.length <= 500 && r.shapes.labels.length <= 500);
+  assert.ok(r.shapes.labels.every((l) => T.indexOf(l.time) % 30 === 0 && /^(15m|30m|1H|4H) [RS]$/.test(l.text)));
+  // on a 1-hour chart the 15m and 30m levels are left out
+  const hourly = compute("custom:dynamic-sr", nqBars(2500, 3600), {});
+  assert.ok(hourly.shapes.labels.every((l) => /^(1H|4H)/.test(l.text)));
+});
+
+test("Liquidity Zones: volume-filtered pivot zones one ATR deep, Active, Tested or Taken, with the panel", async () => {
+  const def = await load("liquidity-zones");
+  assert.deepEqual(indicatorProblems(def), []);
+  const d = defaults(def);
+  assert.deepEqual([d.pivotLen, d.maxZones, d.volFilter, d.opacity, d.panelPos], [10, 10, "Mid", 70, "Top Right"]);
+  const n = nq.length,
+    T = nq.map((b) => b.time);
+  const atr = ta.atr(nq, 200);
+  for (const filter of ["Mid", "Off"]) {
+    const r = compute("custom:liquidity-zones", nq, { volFilter: filter });
+    const { boxes, labels } = r.shapes;
+    assert.ok(boxes.length > 0 && boxes.length <= 10, `${filter}: ${boxes.length} zones`);
+    const states = labels.filter((l) => l.position === "center");
+    boxes.forEach((b, z) => {
+      const pivotBar = T.indexOf(b.from),
+        made = pivotBar + 8;
+      assert.equal(b.to, T[made], "8 bars wide");
+      const isHigh = b.bottom === nq[pivotBar].high;
+      assert.ok(isHigh || b.top === nq[pivotBar].low, "the zone sits on the pivot");
+      assert.ok(Math.abs(b.top - b.bottom - atr[made]) < 1e-9, "one ATR(200) deep, from when it formed");
+      // its state, worked out again from the bars since
+      let state = "Active";
+      for (let i = made; i < n; i++) {
+        if (isHigh ? nq[i].close > b.top : nq[i].close < b.bottom) {
+          state = "Taken";
+          break;
+        }
+        if (nq[i].high > b.bottom && nq[i].low < b.top) state = "Tested";
+      }
+      assert.equal(states[z].text.split("\n")[0], state);
+      assert.ok(states[z].text.endsWith(`$${(isHigh ? b.bottom : b.top).toFixed(2)}`));
+    });
+    // the panel's counts and nearest zones, and the hidden outputs alerts use
+    const rows = r.panel.rows;
+    assert.equal(rows[0][0].text, "EDO LIQUIDITY ZONES");
+    const count = (w) => states.filter((l) => l.text.startsWith(w)).length;
+    assert.deepEqual([rows[1][1].text, rows[2][1].text, rows[3][1].text], [count("Active"), count("Tested"), count("Taken")].map(String));
+    // the nearest resistance: the lowest bottom of the high zones not yet taken
+    const highs = boxes.filter((b, z) => !states[z].text.startsWith("Taken") && b.bottom === nq[T.indexOf(b.from)].high);
+    const nearest = Math.min(...highs.map((b) => b.bottom));
+    if (highs.length) {
+      assert.equal(r.nearestRes.at(-1), nearest);
+      assert.equal(rows[5][0].text, `$${nearest.toFixed(2)}`);
+    } else assert.equal(rows[5][0].text, "—");
+  }
+  // with the Mid filter no zone can form before the 500-bar volume deviation exists
+  const mid = compute("custom:liquidity-zones", nq, {});
+  assert.ok(mid.shapes.boxes.every((b) => T.indexOf(b.from) + 8 >= 506));
+});
+
+test("Watermark: symbol and timeframe, the daily 150 MA position and the daily ATR from daily bars", async () => {
+  const def = await load("watermark");
+  assert.deepEqual(indicatorProblems(def), []);
+  const all = cmeBars(Date.UTC(2025, 5, 2) / 1000, Date.UTC(2026, 2, 16, 15) / 1000, 9);
+  const chart = all.slice(-3000);
+  const days = periods(all, "day");
+  const daily = days.map((x) => ({ time: x.time, open: x.open, high: x.high, low: x.low, close: x.close }));
+  const text = (r) => r.panel.rows.map((row) => row[0].text);
+  // before the daily bars arrive, the 150-day average isn't known: no row rather than a wrong one
+  assert.deepEqual(text(cme("custom:watermark", chart, {})), ["NQ1!, 5m"]);
+  const r = cme("custom:watermark", chart, { showATR: "Yes" }, { daily });
+  const closes = days.map((x) => x.close);
+  const ma = closes.slice(-150).reduce((a, b) => a + b, 0) / 150;
+  assert.ok(Math.abs(r.dailyMA.at(-1) - ma) < 1e-6);
+  const atr = ta.atr(days, 14).at(-1);
+  const pct = (atr / closes.at(-1)) * 100;
+  assert.deepEqual(text(r), [
+    "NQ1!, 5m",
+    `ATR (Daily): ${+atr.toFixed(2)} (${+pct.toFixed(2)}%) ${pct >= 6 ? "🔴" : pct >= 3 ? "🟡" : "🟢"}`,
+    chart.at(-1).close > ma ? "Above Daily 150 MA 🟢" : "Below Daily 150 MA 🔴",
+  ]);
+  assert.deepEqual([r.panel.position, r.panel.plain, r.panel.rows[0][0].size, r.panel.rows[0][0].color], ["top_left", true, "huge", "rgba(164,167,180,0.7)"]);
+  // the script's timeframe names
+  const tfOf = (step) => text(withSession(null, () => compute("custom:watermark", nqBars(300, step), { showMA: "No" }), { symbol: "CME:NQ1!" }))[0];
+  assert.deepEqual([300, 900, 3600, 5400, 14400, 86400].map(tfOf), ["NQ1!, 5m", "NQ1!, 15m", "NQ1!, 1H", "NQ1!, 1H", "NQ1!, 4H", "NQ1!, 1D"]);
 });

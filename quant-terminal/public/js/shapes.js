@@ -1,8 +1,10 @@
 // Drawings an indicator returns as `shapes` (Pine's box.new, line.new and label.new):
-//   boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize, extend: "right" }]   from/to
+//   boxes:  [{ from, to, top, bottom, fill, border, borderWidth, text, textColor, textSize, extend: "right" }]   from/to
 //           are bar times; extend "right" runs the box to the chart's right edge (Pine's extend.right)
-//   lines:  [{ from, p1, to, p2, color, width, style: "solid" | "dashed" | "dotted" }]
+//   lines:  [{ from, p1, to, p2, color, width, style: "solid" | "dashed" | "dotted", extend: "right" | "left" | "both" }]
+//           extend runs the line on past its ends to the chart's edge (Pine's extend.right and so on)
 //   labels: [{ time, price, text, color, background, position: "above" | "below" | "center" | "right", size }]
+//           text can run over several lines ("Active\n$21,000")
 //   A label with a background is drawn like Pine's: a box with a small pointer at (time, price), below
 //   it (label.style_label_up), above it (style_label_down) or to its right (style_label_left).
 // Times past the latest bar (Pine's bar_index + 10) are drawn that many bars into the future.
@@ -56,8 +58,9 @@ export class IndicatorShapes {
       }
       if (b.border) {
         ctx.strokeStyle = b.border;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(w), Math.round(h));
+        ctx.lineWidth = b.borderWidth || 1;
+        const o = ctx.lineWidth % 2 ? 0.5 : 0;
+        ctx.strokeRect(Math.round(left) + o, Math.round(top) + o, Math.round(w), Math.round(h));
       }
       if (b.text) {
         const fs = SIZES[b.textSize] || 9;
@@ -70,14 +73,29 @@ export class IndicatorShapes {
     }
   }
 
-  drawLinesAndLabels(ctx) {
+  drawLinesAndLabels(ctx, size) {
     if (!this.series) return;
     for (const l of this.s.lines || []) {
-      const x1 = this.x(l.from),
+      let x1 = this.x(l.from),
         x2 = this.x(l.to),
         y1 = this.y(l.p1),
         y2 = this.y(l.p2);
       if ([x1, x2, y1, y2].some((v) => v == null)) continue;
+      if (l.extend && size && x1 !== x2) {
+        // run the line on to the chart's edges along its own slope, from its left or right end
+        if (x1 > x2) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+        const slope = (y2 - y1) / (x2 - x1);
+        if (l.extend === "right" || l.extend === "both") {
+          const xe = Math.max(x2, size.width);
+          y2 += slope * (xe - x2);
+          x2 = xe;
+        }
+        if (l.extend === "left" || l.extend === "both") {
+          const xs = Math.min(x1, 0);
+          y1 -= slope * (x1 - xs);
+          x1 = xs;
+        }
+      }
       ctx.strokeStyle = l.color || "#2962ff";
       ctx.lineWidth = l.width || 1;
       ctx.setLineDash(l.style === "dashed" ? [6, 4] : l.style === "dotted" ? [2, 3] : []);
@@ -105,14 +123,18 @@ export class IndicatorShapes {
         continue;
       }
       ctx.textAlign = "center";
-      const ty = t.position === "below" ? y + fs + 2 : t.position === "center" ? y + fs / 3 : y - 4;
+      // one or more lines of text, as a block over, under or centred on the point
+      const rows = String(t.text ?? "").split("\n"),
+        lh = fs + 2,
+        k = rows.length - 1;
+      const ty = t.position === "below" ? y + fs + 2 : t.position === "center" ? y + fs / 3 - (k * lh) / 2 : y - 4 - k * lh;
       if (t.background) {
-        const w = ctx.measureText(t.text).width + 8;
+        const w = Math.max(...rows.map((r) => ctx.measureText(r).width)) + 8;
         ctx.fillStyle = t.background;
-        ctx.fillRect(x - w / 2, ty - fs, w, fs + 4);
+        ctx.fillRect(x - w / 2, ty - fs, w, fs + 4 + k * lh);
       }
       ctx.fillStyle = t.color || "#d1d4dc";
-      ctx.fillText(t.text, x, ty);
+      rows.forEach((r, j) => ctx.fillText(r, x, ty + j * lh));
     }
   }
 

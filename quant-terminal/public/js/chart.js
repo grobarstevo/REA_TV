@@ -166,6 +166,8 @@ export class ChartPane {
       '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
+    // tables in the top-left corner (a watermark, say) sit just under the legend, whatever its height
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.placeTopLeftPanels()).observe(this.legendEl);
     this.countdownEl = el.querySelector(".bar-countdown");
     this.clockEl = el.querySelector(".clock-panel");
     this.msgEl = el.querySelector(".pane-msg");
@@ -604,7 +606,25 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
-    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol });
+    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol, daily: this.dailyBarsFor(ind, bars) });
+  }
+
+  // Daily bars for an indicator that asks for them (dailyBars: true in its definition, read with
+  // ta.dailyBars()), so levels like the monthly or yearly open work on an intraday chart that only
+  // holds a few days. Loaded once in the background; null until then, or on a daily or longer chart.
+  // In replay only days that had started by the replayed bar are passed.
+  dailyBarsFor(ind, bars) {
+    if (!BY_ID[ind.id]?.dailyBars || (ind.tf && ind.tf !== this.cfg.tf) || !bars.length) return null;
+    if (parseTf(this.cfg.tf).seconds >= 86400) return null;
+    const h = this.mtf?.["1D"];
+    if (!h) {
+      this.mtf ||= {};
+      this.loadMtf("1D");
+      return null;
+    }
+    if (!h.bars?.length) return null;
+    const last = bars.at(-1).time;
+    return this.replay ? h.bars.filter((x) => x.time <= last) : h.bars;
   }
 
   computeIndicatorIn(ind, bars) {
@@ -710,8 +730,16 @@ export class ChartPane {
         let room = 0;
         for (const b of res.shapes.boxes || []) room = Math.max(room, ahead(b.to) + 2);
         for (const l of res.shapes.lines || []) room = Math.max(room, ahead(Math.max(l.from, l.to)) + 2);
-        for (const l of res.shapes.labels || []) room = Math.max(room, ahead(l.time) + (l.position === "right" ? 20 : 2));
-        needRight = Math.max(needRight, Math.min(room, 40));
+        // a label centred on its point (Key Levels' names at the line ends) needs half its text's width too
+        const spacing = this.chart.timeScale().options().barSpacing || 6;
+        const half = (l) => Math.ceil((Math.max(...String(l.text ?? "").split("\n").map((r) => r.length)) * 3.6) / spacing);
+        let textRoom = 0;
+        for (const l of res.shapes.labels || []) {
+          const r = ahead(l.time) + (l.position === "right" ? 20 : l.position === "center" && !l.background ? half(l) + 1 : 2);
+          if (l.position === "center" && !l.background && ahead(l.time) > 0) textRoom = Math.max(textRoom, r);
+          else room = Math.max(room, r);
+        }
+        needRight = Math.max(needRight, Math.min(room, 40), Math.min(textRoom, 80));
       }
       if (res.po3) {
         const po3 = new PowerOfThree(this, res.po3);
@@ -1358,6 +1386,11 @@ export class ChartPane {
   // ---------- tables indicators show in a corner (Pine's table.new) ----------
   // panel: { position: "top_right" | "top_left" | "bottom_right" | "bottom_left" | "middle_right"...,
   //          rows: [[{ text, color, background, span, align, size }]] }
+  placeTopLeftPanels() {
+    const box = this.panelEls?.top_left;
+    if (box) box.style.top = `${Math.max(36, this.legendEl.offsetTop + this.legendEl.offsetHeight + 6)}px`;
+  }
+
   showPanels(panels) {
     this.panelEls ||= {};
     for (const el of Object.values(this.panelEls)) el.innerHTML = "";
@@ -1374,8 +1407,11 @@ export class ChartPane {
       const rows = p.rows
         .map((r) => `<tr>${r.map((c) => `<td${c.span > 1 ? ` colspan="${c.span}"` : ""} style="${c.color ? `color:${esc(c.color)};` : ""}${c.background ? `background:${esc(c.background)};` : ""}${c.align ? `text-align:${esc(c.align)};` : ""}${sizes[c.size] ? `font-size:${sizes[c.size]}px;` : ""}">${esc(String(c.text ?? "")).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`)
         .join("");
-      box.insertAdjacentHTML("beforeend", `<table class="ind-panel${p.plain ? " plain" : ""}">${rows}</table>`);
+      // offsetY: empty space above it, as a % of the chart's height (a watermark's "vertical offset")
+      const gap = p.offsetY > 0 ? ` style="margin-top:${Math.round((this.el.clientHeight * Math.min(p.offsetY, 100)) / 100)}px"` : "";
+      box.insertAdjacentHTML("beforeend", `<table class="ind-panel${p.plain ? " plain" : ""}"${gap}>${rows}</table>`);
     }
+    this.placeTopLeftPanels();
   }
 
   // ---------- Clock + Bar Countdown + % Change (the indicator's panel, bottom right) ----------

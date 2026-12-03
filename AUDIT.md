@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **296 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **310 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -64,17 +64,17 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 16. **Always-on cloud copy, ready to set up** ([CLOUD.md](CLOUD.md)): the PC and the Google Cloud copy keep each other up to date, its alerts take over only while the PC is off, and the phone switches to it by itself when the PC can't be reached (with a "Delayed · cloud copy" tag on the charts) and back when the PC is on again. Tested in a phone-sized browser: off, over, and back. Tested with two real copies: changes cross both ways, alerts hand over and back, and nothing gets in without their shared key.
 17. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 18. **Your TradingView indicators, with your settings as the defaults** ([pine/README.md](pine/README.md)): PO3, UT Bot 2/1 and 2/300, ORB, Pivots, Clock + Bar Countdown, MSB-OB, Support and Resistance with Breaks, SATS and Smart Money Concepts. Each one follows its Pine script bar by bar, and its alerts are there to set (UT BOT Buy/Sell, MSB, Support/Resistance Broken, SATS Buy/Sell by grade, TP1-TP3, SL, Smart Money BOS/CHoCH, order block breakouts, equal highs/lows, FVGs...). Your NQ chart opens with all of them. Indicator settings now have headings, like TradingView's.
+19. **Every other script in your Drive folder, rewritten too** (14 more, in the Indicators list under Custom): ADX & DI, Chandelier Exit, Supertrend, Simple Moving Averages, Linear Regression Candles, CM MACD, STC, Stochastic OTT, Ripster EMA Clouds, Rolling POC, Key Levels Spaceman, Dynamic S/R MTF, Edo Liquidity Zones and the Custom Watermark, each with your settings as the defaults. What couldn't come across is listed in [pine/README.md](pine/README.md) (the watermark's company and earnings rows, mainly).
 
 ## Still to do, most important first
 
 1. **Compile the NinjaTrader add-on and check it** (tomorrow, checklist below). It was written without NinjaTrader to test against, so expect a small fix or two.
 2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
-3. **The other scripts in your Drive folder**, any you want (ADX & DI, Chandelier Exit, Dynamic S & R, Liquidity Zones, Key Levels, Linear Regression Candles, Ripster EMA Clouds, Rolling POC, STC...). Every indicator on your NQ chart is done.
-4. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
-5. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
-6. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
-7. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
-8. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
+3. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
+4. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
+5. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
+6. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
+7. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
 
 ## Next idea: live data straight from my NinjaTrader account (no PC needed)
 

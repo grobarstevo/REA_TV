@@ -77,7 +77,7 @@ Return an object with one plain array per output, each exactly as long as `bars`
 | `lineColors` | Colours a line bar by bar, like a Pine `plot()` whose colour changes: `{ <output key>: [one colour per bar, or null for its own] }`. The stretch into a bar takes that bar's colour, as on TradingView |
 | `fills` | Shading between two lines, like Pine's `fill()`: `[{ a, b, color }]`, where `a` and `b` are output keys (hidden outputs work) or one value per bar, and `colors` (one per bar) can replace `color`. `colorsA` and `colorsB` (one per bar each) fade it from line a's colour to line b's, like Pine's gradient `fill()`. No value on either side, no fill there |
 | `candles` | Candles of the indicator's own, like Pine's `plotcandle()`: `{ open, high, low, close, colors }`, one value (and colour) per bar |
-| `panel` | A small table in a corner of the chart, like Pine's `table.new()`: `{ position: "top_right", rows: [[{ text, color, background, span, align, size }]] }`. Positions are `top`, `middle` or `bottom`, then `_left`, `_center` or `_right` |
+| `panel` | A small table in a corner of the chart, like Pine's `table.new()`: `{ position: "top_right", rows: [[{ text, color, background, span, align, size }]] }`. Positions are `top`, `middle` or `bottom`, then `_left`, `_center` or `_right`. `plain: true` drops the table's background and borders (for a watermark), and `offsetY` leaves that % of the chart's height empty above it. A top-left table sits just under the chart's legend |
 | `colors` | For a histogram: one hex colour per bar, to colour each column |
 | `barColors` | Colours the chart's candles, like Pine's `barcolor()`: one hex colour per bar, or `null` to keep a bar's normal colour. The built-in RSI Candle Colours indicator is an example |
 
@@ -136,13 +136,13 @@ Return `shapes` to draw them on the price chart:
 
 ```js
 shapes: {
-  boxes:  [{ from, to, top, bottom, fill, border, text, textColor, textSize, extend }], // from/to: bar times
-  lines:  [{ from, p1, to, p2, color, width, style }],                             // style: solid, dashed, dotted
+  boxes:  [{ from, to, top, bottom, fill, border, borderWidth, text, textColor, textSize, extend }], // from/to: bar times
+  lines:  [{ from, p1, to, p2, color, width, style, extend }],                     // style: solid, dashed, dotted
   labels: [{ time, price, text, color, background, position, size }],              // position: above, below, center, right
 }
 ```
 
-Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`), and the chart leaves room for them on the right. Sizes are `tiny`, `small`, `normal`, `large` and `huge`. A label with a `background` is drawn like Pine's: a box with a small pointer at its point, under it (`below`, like `label.style_label_up`), over it (`above`, `style_label_down`) or to its right (`right`, `style_label_left`). Without a background only the text is drawn, in the same place. A box with `extend: "right"` runs to the chart's right edge, like Pine's `extend.right`.
+Times later than the latest bar are drawn that many bars into the future (Pine's `bar_index + 10`), and the chart leaves room for them on the right. Sizes are `tiny`, `small`, `normal`, `large` and `huge`. A label with a `background` is drawn like Pine's: a box with a small pointer at its point, under it (`below`, like `label.style_label_up`), over it (`above`, `style_label_down`) or to its right (`right`, `style_label_left`). Without a background only the text is drawn, in the same place. Label text can run over several lines (`"Active\n$21,000"`). A box with `extend: "right"` runs to the chart's right edge, like Pine's `extend.right`; a line takes `extend: "right"`, `"left"` or `"both"` and runs on along its own slope.
 
 An output with `hidden: true` is worked out and offered to alerts and the strategy tester, but not drawn: use it for alert signals on an overlay. Return `lineAlpha: { <output key>: [0..1 per bar] }` to fade a line bar by bar, like Pine's `color.new(c, transp)` on a plot.
 
@@ -153,8 +153,9 @@ An output with `hidden: true` is worked out and offered to alerts and the strate
 | `ta.pivothigh`, `ta.pivotlow`, `fixnan`, `ta.barssince`, `ta.valuewhen` | The same names |
 | `ta.highestbars`, `ta.lowestbars` | `highestbars(src, n)`, `lowestbars(src, n)`: 0 or a negative offset; on a tie the latest bar wins |
 | `ta.cum` | `cum(src)` |
-| `request.security(..., "D")` for the previous day's, week's or month's high and low | `periodKey(time, "day" \| "week" \| "month")`: bars with the same key are in the same period, on the chart's trading session (a CME day starts at 5pm Chicago) |
-| `timeframe.in_seconds()`, `syminfo.mintick`, `barstate.isconfirmed` | `chartInfo(bars)` returns `{ tfSeconds, tick, lastClosed }`: the bar length, the price step (a CME contract's own tick, otherwise read from the prices) and whether the latest bar has finished |
+| `request.security(..., "D")` for the previous day's, week's or month's high and low | `periodKey(time, "day" \| "week" \| "month" \| "year" \| "4h")`: bars with the same key are in the same period, on the chart's trading session (a CME day starts at 5pm Chicago, and its 4-hour blocks with it) |
+| `request.security(..., "D")` reaching further back than the chart (a monthly or yearly open on a 5-minute chart) | Put `dailyBars: true` in the indicator, then `dailyBars()` gives the symbol's daily bars, oldest first, today's included. The chart loads them in the background and runs the indicator again when they arrive, so it's `null` at first, on a daily or longer chart, and in alerts the server runs: work from the chart's bars then |
+| `timeframe.in_seconds()`, `syminfo.mintick`, `barstate.isconfirmed`, `syminfo.ticker` | `chartInfo(bars)` returns `{ tfSeconds, tick, lastClosed, symbol }`: the bar length, the price step (a CME contract's own tick, otherwise read from the prices), whether the latest bar has finished, and the chart's symbol (`CME:NQ1!`) |
 
 ## Grouping settings
 
