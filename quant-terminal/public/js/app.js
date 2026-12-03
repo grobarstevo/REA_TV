@@ -241,12 +241,8 @@ class App {
       this.state.watchlists = { ...this.state.watchlists, Main: [...TV_WATCHLIST, ...main.filter((x) => !TV_WATCHLIST.includes(x))] };
       this.settings.tvList1 = true;
     }
-    // Every chart in the NQ and GC views shows all their indicators (Dec 2026): the 3m chart had
-    // fewer than the 5m and 15m ones.
-    if (!this.settings.sameInds1) {
-      for (const name of ["NQ", "GC"]) if (this.state.views?.[name]?.panes?.length > 1) sameIndicators(this.state.views[name].panes);
-      this.settings.sameInds1 = true;
-    }
+    // (An update never changes which indicators your charts have: each chart keeps what you put on
+    // it. Indicators > Copy to every chart does that when you want it.)
     this.state.settings = this.settings;
     document.documentElement.dataset.theme = this.settings.theme;
     await this.loadCustomIndicators();
