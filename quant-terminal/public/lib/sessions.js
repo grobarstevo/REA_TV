@@ -52,6 +52,32 @@ export function zoneOffsetSeconds(zone, at = Date.now()) {
   return off;
 }
 
+// A bar's time on the chart's time axis: its UTC time read on the zone's clock for that bar's own
+// date ("" is this computer's zone), so bars from before a clock change show the hour they had
+// then, as on TradingView. Using today's offset for every bar put October's 6pm bars at 5pm.
+// When the clocks go back an hour repeats; the two hours around the change share one hour on the
+// axis, so the chart's times always increase. Only 24-hour markets (crypto) trade then: CME,
+// forex and stocks are shut on that Sunday night.
+const offsetAt = (zone, t) => (zone === "UTC" ? 0 : zone ? offsetIn(zone, t) : -new Date(t * 1000).getTimezoneOffset() * 60);
+export function wallTime(t, zone) {
+  if (zone === "UTC") return t;
+  const early = offsetAt(zone, t - 7200),
+    late = offsetAt(zone, t + 7200);
+  if (early > late) {
+    // the moment the clocks went back, to the second
+    let lo = t - 7200,
+      hi = t + 7200;
+    while (hi - lo > 1) {
+      const m = Math.floor((lo + hi) / 2);
+      if (offsetAt(zone, m) === early) lo = m;
+      else hi = m;
+    }
+    const h = early - late;
+    if (t >= hi - h && t < hi + h) return hi - h + early + (t - (hi - h)) / 2;
+  }
+  return t + offsetAt(zone, t);
+}
+
 // The time zones offered for the chart's time axis.
 export const CHART_ZONES = [
   ["", "My local time"],

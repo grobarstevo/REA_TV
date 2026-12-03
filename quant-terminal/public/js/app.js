@@ -112,31 +112,11 @@ const localView = {
     }
   },
 };
-// My watchlist, in my order (from my TradingView list, 2 Dec 2026).
+// My watchlist: the CME futures from my TradingView list (2 Dec 2026), in its order. Only markets
+// my NinjaTrader Level 2 data streams live (3 Dec 2026): no stocks, crypto, forex or spot gold.
+// Any other symbol can still be charted by typing it, on delayed data.
 const DEFAULT_WATCHLISTS = {
-  Main: [
-    "CME:NQ1!",
-    "CME:ES1!",
-    "CME:GC1!",
-    "FX:XAUUSD",
-    "US:TSLA",
-    "US:NVDA",
-    "US:AAPL",
-    "US:AMZN",
-    "US:META",
-    "US:PLTR",
-    "US:MSFT",
-    "US:GOOGL",
-    "BINANCE:BTCUSD",
-    "CME:CL1!",
-    "CME:SI1!",
-    "CME:YM1!",
-    "CME:ZB1!",
-    "YAHOO:^FTSE",
-    "FX:USDJPY",
-    "FX:EURUSD",
-    "FX:USDCAD",
-  ],
+  Main: ["CME:NQ1!", "CME:ES1!", "CME:GC1!", "CME:CL1!", "CME:SI1!", "CME:YM1!"],
 };
 
 class App {

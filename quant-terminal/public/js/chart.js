@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf, zoneOffsetSeconds, anchorOf, barEnd } from "../lib/sessions.js";
+import { sessionOf, wallTime, anchorOf, barEnd } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -354,49 +354,46 @@ export class ChartPane {
   }
 
   // ---------- time helpers (drawings, legend, markers all go through these) ----------
-  get shift() {
-    if (!isIntraday(this.cfg.tf)) return 0;
+  // Intraday bars sit on the time axis at the chosen zone's clock time on their own date
+  // (wallTime), so bars from before a clock change keep their hour. Daily and longer bars are
+  // dates, so they stay as they are. Positions go through the bars' real (UTC) times.
+  get zone() {
+    if (!isIntraday(this.cfg.tf)) return "UTC";
     const s = this.app.settings;
-    return zoneOffsetSeconds(s.tz ?? (s.utc ? "UTC" : ""));
+    return s.tz ?? (s.utc ? "UTC" : "");
   }
   get step() {
-    return this.times.length > 1
-      ? this.times.at(-1) - this.times.at(-2)
-      : parseTf(this.cfg.tf).seconds;
+    const B = this.shown;
+    return B.length > 1 ? B.at(-1).time - B.at(-2).time : parseTf(this.cfg.tf).seconds;
   }
   toChart(t) {
-    return t + this.shift;
+    return wallTime(t, this.zone);
   }
 
   logicalOf(utc) {
-    const T = this.times,
-      t = utc + this.shift,
-      n = T.length;
+    const B = this.shown,
+      n = B.length;
     if (!n) return null;
-    if (t <= T[0]) return (t - T[0]) / this.step;
-    if (t >= T[n - 1]) return n - 1 + (t - T[n - 1]) / this.step;
+    if (utc <= B[0].time) return (utc - B[0].time) / this.step;
+    if (utc >= B[n - 1].time) return n - 1 + (utc - B[n - 1].time) / this.step;
     let lo = 0,
       hi = n - 1;
     while (hi - lo > 1) {
       const m = (lo + hi) >> 1;
-      if (T[m] <= t) lo = m;
+      if (B[m].time <= utc) lo = m;
       else hi = m;
     }
-    return lo + (t - T[lo]) / (T[hi] - T[lo]);
+    return lo + (utc - B[lo].time) / (B[hi].time - B[lo].time);
   }
 
   timeOfLogical(l) {
-    const T = this.times,
-      n = T.length;
+    const B = this.shown,
+      n = B.length;
     if (!n) return null;
-    let t;
-    if (l <= 0) t = T[0] + l * this.step;
-    else if (l >= n - 1) t = T[n - 1] + (l - (n - 1)) * this.step;
-    else {
-      const i = Math.floor(l);
-      t = T[i] + (l - i) * (T[i + 1] - T[i]);
-    }
-    return t - this.shift;
+    if (l <= 0) return B[0].time + l * this.step;
+    if (l >= n - 1) return B[n - 1].time + (l - (n - 1)) * this.step;
+    const i = Math.floor(l);
+    return B[i].time + (l - i) * (B[i + 1].time - B[i].time);
   }
 
   timeToX(utc) {
@@ -688,7 +685,7 @@ export class ChartPane {
     this.indResults = {};
     this.mtf ||= {};
     const bars = this.shown, n = bars.length;
-    const timeAt = (i) => (i < n ? this.times[i] : this.times[n - 1] + (i - n + 1) * this.step);
+    const timeAt = (i) => (i < n ? this.times[i] : this.toChart(bars[n - 1].time + (i - n + 1) * this.step));
     // indicators built on another indicator's output go after their source
     const byUid = new Map(this.cfg.indicators.map((x) => [x.uid, x]));
     const depth = (x, seen = new Set()) => {

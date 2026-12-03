@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **325 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **327 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -83,16 +83,15 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Year charts are new.** Each candle runs January to December.
     - **Second charts on futures** come from NinjaTrader, so they need BRIDGE ON. Without it the chart says so instead of showing nothing.
     - **Fixed on the delayed data**: weekly charts showed monthly candles; November was missing from monthly charts; daily candles in summer time (March to early November) were dated a day early; and after 6pm New York, the day that had just finished was missing.
+24. **Older bars show the right hour on the time axis.** Each intraday bar now shows the clock time it had on its own date. Before, every bar used today's offset, so bars from before the 1 November clock change showed an hour off: in Chicago time, October's 5pm session opens showed as 4pm. Next March's change would have done the same to everything before it.
+25. **The watchlist holds only what your NinjaTrader data streams live**: NQ, ES, GC, CL, SI and YM futures, in your TradingView order. Stocks, crypto, forex, spot gold (XAUUSD) and ZB (30-year Treasury bond futures) are off it. Anything else can still be charted by typing its name, on delayed data.
 
 ## Still to do, most important first
 
+Quant is for charting only: no order placing is planned (3 Dec 2026).
+
 1. **Compile the NinjaTrader add-on and check it** (tomorrow, checklist below). It was written without NinjaTrader to test against, so expect a small fix or two.
 2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
-3. **XAUUSD shows gold futures, not spot**, about $25 apart. The chart says so. A free OANDA practice account's token in `data/feeds.json` gives true spot gold.
-4. **Click-to-trade in the Book tab**: click a price to place a paper limit order there.
-5. **Paper account margin and a daily loss limit**, so practice feels like a funded account.
-6. **Older intraday bars can show one hour off on the time axis.** The axis uses today's offset from UTC for every bar, so bars from before the last daylight-saving change (1 November) show an hour off. Today's and recent bars are right.
-7. **ZB shows decimals** (105.4375) where TradingView shows 32nds (105'14).
 
 ## Next idea: live data straight from my NinjaTrader account (no PC needed)
 
@@ -108,10 +107,10 @@ First, a two-minute test with my account: ask the API for NQ's live price. If it
 2. Compile the add-on in NinjaTrader. Paste any red errors to Claude.
 3. `node scripts/ninjatrader.js check` says **READY**, and the top-right button turns green: **BRIDGE ON**.
 4. Open `NQ1!` on 1 minute. The last price matches NinjaTrader's chart, and the note under the chart names the same contract as NinjaTrader.
-5. Add VWAP on NQ 5 minutes. It matches NinjaTrader's VWAP.
-6. Open NQ on the daily chart. It goes back years.
-7. Open the **Book** tab. It matches NinjaTrader's SuperDOM.
-8. Paper trade 1 MNQ contract and close it. The dollar result should be the points times $2, minus fees.
+5. Click ES, GC, CL, SI and YM in the watchlist. Each should be live from NinjaTrader too. If one says delayed, your data package doesn't cover its exchange (GC and SI are COMEX, CL is NYMEX, YM is CBOT); tell Claude and it comes off the list.
+6. Add VWAP on NQ 5 minutes. It matches NinjaTrader's VWAP.
+7. Open NQ on the daily chart. It goes back years.
+8. Open the **Book** tab. It matches NinjaTrader's SuperDOM.
 9. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
 10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
 11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.

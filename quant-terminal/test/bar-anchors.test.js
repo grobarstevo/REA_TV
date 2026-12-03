@@ -74,3 +74,37 @@ test("another exchange's own clock, like 8am London, with British summer time", 
     assert.deepEqual(resample(bars, "4h", ftse).map((b) => london(b.time)), ["08:00", "12:00", "16:00"]);
   }
 });
+
+// The time axis: each intraday bar at the zone's clock time on its own date. Using today's offset
+// for every bar put bars from before the 1 November clock change an hour out.
+import { wallTime } from "../public/lib/sessions.js";
+const clock = (chartT) => new Date(chartT * 1000).toISOString().slice(11, 16); // the axis reads chart times as UTC
+
+test("the time axis shows each bar's own hour, before and after a clock change", () => {
+  const oct = Date.UTC(2026, 9, 15, 22) / 1000; // 6pm New York, summer time
+  const dec = Date.UTC(2026, 11, 15, 23) / 1000; // 6pm New York, winter time
+  assert.equal(clock(wallTime(oct, "America/New_York")), "18:00");
+  assert.equal(clock(wallTime(dec, "America/New_York")), "18:00");
+  assert.equal(clock(wallTime(oct, "America/Chicago")), "17:00");
+  assert.equal(clock(wallTime(dec, "America/Chicago")), "17:00");
+  assert.equal(clock(wallTime(Date.UTC(2026, 6, 1, 7) / 1000, "Europe/London")), "08:00");
+  assert.equal(clock(wallTime(Date.UTC(2026, 11, 1, 8) / 1000, "Europe/London")), "08:00");
+  assert.equal(wallTime(oct, "UTC"), oct);
+  assert.equal(wallTime(oct, ""), oct - new Date(oct * 1000).getTimezoneOffset() * 60); // this computer's zone
+});
+
+test("24-hour markets: chart times always increase through both clock changes", () => {
+  for (const [from, label] of [[Date.UTC(2026, 9, 31, 22), "fall back, 1 Nov"], [Date.UTC(2026, 2, 7, 22), "spring forward, 8 Mar"]]) {
+    for (const zone of ["America/New_York", "America/Chicago", ""]) {
+      let last = -Infinity;
+      for (let t = from / 1000; t < from / 1000 + 20 * 3600; t += 60) {
+        const c = wallTime(t, zone);
+        assert.ok(c > last, `${label} ${zone || "local"}: ${new Date(t * 1000).toISOString()}`);
+        last = c;
+      }
+    }
+  }
+  // away from the change, each side reads its own clock: midnight summer time, 3am winter time
+  assert.equal(clock(wallTime(Date.UTC(2026, 10, 1, 4) / 1000, "America/New_York")), "00:00");
+  assert.equal(clock(wallTime(Date.UTC(2026, 10, 1, 8) / 1000, "America/New_York")), "03:00");
+});
