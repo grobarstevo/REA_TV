@@ -55,7 +55,17 @@ My scripts and settings screenshots are in my Google Drive folder **Indicators >
 | SATS (Self Aware Trend System) Auto 13 2 close… | Self Aware Trend System.txt (113 KB) | **Done**: `quant-terminal/custom/sats.js`, step by step from the script (v1.17.3): the adaptive SuperTrend and its quality index, ▲ BUY / ▼ SELL labels with the score, and the latest trade's ENTRY, SL and TP1-TP3 lines with "TP1 HIT" and the result ("TP3 \| +2.00R"). My settings are the defaults: Auto preset (Scalping on 5 minutes), Auto-Calibration on, SuperTrend line hidden, no dashboard, trader card or watermark. All its alerts: Buy/Sell (also by A+/A/B grade), TP1-TP3, SL, timeout, flip exit, character flip |
 | Smart Money Concepts (LuxAlgo) | Smart Money.txt (51 KB) | **Done**: `quant-terminal/custom/smc.js`, step by step from the script: internal (dashed, tiny) and swing (solid, small) BOS and CHoCH lines and labels, Strong/Weak High and Low, EQH/EQL, order blocks and fair value gaps. My settings are the defaults: Historical, Colored, Fair Value Gaps on and, like my Style tab, no boxes (order blocks and gaps still work out, for their alerts; "Draw boxes" shows them). All 16 of its alerts: internal and swing BOS/CHoCH, order block breakouts, Equal Highs/Lows, Bullish/Bearish FVG |
 
-My NQ chart opens with all of them on it (NQ1! 5m: PO3, UT Bot 2/1 and 2/300, MSB-OB, Support and Resistance with Breaks, SATS, Smart Money Concepts, ORB, Pivots, clock panel).
+My TradingView favourites are built in as three tabs, each chart with its indicators in the order on my TradingView charts:
+
+| Tab | Charts | Indicators, in order |
+|---|---|---|
+| **NQ** (opens first) | NQ1! 3m top left | UT Bot 2/1, UT Bot 2/300, ORB, Smart Money Concepts, Session Volume Profile (for SVP HD), MSB-OB |
+| | NQ1! 5m top right | UT Bot 2/1, UT Bot 2/300, SATS, MSB-OB, Smart Money Concepts, ORB, Pivots |
+| | NQ1! 15m across the bottom | PO3, UT Bot 2/1, UT Bot 2/300, ORB, MSB-OB, Pivots, Smart Money Concepts, SATS, clock panel |
+| **GC** | GC1! 3m, 5m and 15m | The same as NQ, chart for chart |
+| **Mobile** (a phone opens on it) | NQ1! 5m | PO3, UT Bot 2/1, UT Bot 2/300, MSB-OB, Support and Resistance with Breaks, ORB, SATS, Pivots, clock panel |
+
+The clock panel isn't in my TradingView screenshots; it's on the 15-minute chart and the Mobile chart, and can come off in a click. My GC 5-minute chart in TradingView had its ORB set to 9:30-9:44 Chicago; here every ORB is the NY open's first 15 minutes (8:30-8:44 Chicago), as I asked.
 
 SATS learns from its own trades (Auto-Calibration) and grades signals against the last 100, so, as its author warns, how much history is loaded can change what it shows. Quant loads 3,000 bars; TradingView may load more. Signals near the start of the chart are the likeliest to differ.
 

@@ -14,7 +14,76 @@ import { CHART_ZONES } from "../lib/sessions.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
-const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
+const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, "3b": 3, 4: 4, 6: 6, 8: 8, 16: 16 };
+// Each layout's grid (columns, rows), and the chart that spans two cells: [its place, "row" or "col"].
+const GRID = {
+  1: ["1fr", "1fr"],
+  "2v": ["1fr 1fr", "1fr"],
+  "2h": ["1fr", "1fr 1fr"],
+  3: ["2fr 1fr", "1fr 1fr"], // one big chart on the left, two on the right
+  "3b": ["1fr 1fr", "1fr 1fr"], // two on top, one wide chart below
+  4: ["1fr 1fr", "1fr 1fr"],
+  6: ["1fr 1fr 1fr", "1fr 1fr"],
+  8: ["1fr 1fr 1fr 1fr", "1fr 1fr"],
+  16: ["repeat(4, 1fr)", "repeat(4, 1fr)"],
+};
+const SPANS = { 3: [0, "row"], "3b": [2, "col"] };
+
+// My TradingView favourites (2 Dec 2026), each chart's indicators in the order on my charts.
+// NQ and GC: 3 minutes top left, 5 minutes top right, 15 minutes across the bottom.
+// Mobile: one NQ 5-minute chart, for the phone.
+function myViews() {
+  const chart = (symbol, tf, list) => ({
+    symbol,
+    tf,
+    type: "candles",
+    indicators: list.map(([id, params = {}]) => ({ uid: newUid(), id, params })),
+  });
+  const PO3 = ["po3"],
+    UT1 = ["custom:ut-bot", { keyValue: 2, atrPeriod: 1 }], // my UT BOT Buy/Sell alerts
+    UT300 = ["custom:ut-bot", { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" }],
+    ORB = ["orbny"],
+    SMC = ["custom:smc"],
+    SVP = ["svp"], // TradingView's Session Volume Profile HD
+    MSB = ["custom:msb-ob"],
+    SATS = ["custom:sats"],
+    PIVOTS = ["pivots", { period: "auto" }],
+    SR = ["custom:sr-breaks"],
+    CLOCK = ["clockbar"]; // my Clock + Bar Countdown + % Change panel
+  const three = (symbol) => ({
+    layout: "3b",
+    active: 2,
+    panes: [
+      chart(symbol, "3m", [UT1, UT300, ORB, SMC, SVP, MSB]),
+      chart(symbol, "5m", [UT1, UT300, SATS, MSB, SMC, ORB, PIVOTS]),
+      chart(symbol, "15m", [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS, CLOCK]),
+    ],
+  });
+  return {
+    NQ: three("CME:NQ1!"),
+    GC: three("CME:GC1!"),
+    Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS, CLOCK])] },
+  };
+}
+// Which tab this device shows: kept on the device, so the phone can stay on Mobile while the PC
+// stays on NQ (the tabs themselves are shared and synced).
+const VIEW_KEY = "qt-view";
+const localView = {
+  get() {
+    try {
+      return localStorage.getItem(VIEW_KEY) || "";
+    } catch {
+      return "";
+    }
+  },
+  set(name) {
+    try {
+      localStorage.setItem(VIEW_KEY, name);
+    } catch {
+      /* private window: the shared choice is used */
+    }
+  },
+};
 // My watchlist, in my order (from my TradingView list, 2 Dec 2026).
 const DEFAULT_WATCHLISTS = {
   Main: [
@@ -59,30 +128,13 @@ class App {
     } catch {
       /* first run */
     }
+    const views = myViews();
     this.state = {
-      layout: "1",
-      panes: [
-        {
-          symbol: "CME:NQ1!",
-          tf: "5m",
-          type: "candles",
-          indicators: [
-            // My NQ chart from TradingView: PO3, UT Bot 2/1 (my alerts) and 2/300, MSB-OB, Support and
-            // Resistance with Breaks, SATS, Smart Money Concepts, the NY ORB, Pivots Traditional Auto, and
-            // the clock panel.
-            { uid: newUid(), id: "po3", params: {} },
-            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } },
-            { uid: newUid(), id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" } },
-            { uid: newUid(), id: "custom:msb-ob", params: {} },
-            { uid: newUid(), id: "custom:sr-breaks", params: {} },
-            { uid: newUid(), id: "custom:sats", params: {} },
-            { uid: newUid(), id: "custom:smc", params: {} },
-            { uid: newUid(), id: "orbny", params: {} },
-            { uid: newUid(), id: "pivots", params: { period: "auto" } },
-            { uid: newUid(), id: "clockbar", params: {} },
-          ],
-        },
-      ],
+      layout: views.NQ.layout,
+      panes: views.NQ.panes,
+      active: views.NQ.active,
+      views,
+      activeView: "NQ",
       watchlists: DEFAULT_WATCHLISTS,
       activeWatchlist: "Main",
       drawings: {},
@@ -231,6 +283,11 @@ class App {
       s.views = { Main: { layout: s.layout, panes: structuredClone(s.panes), active: s.active || 0 } };
       s.activeView = "Main";
     }
+    // this device's own tab if it has one; a phone opens on "Mobile" the first time
+    const mine = localView.get();
+    const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+    if (s.views[mine]) s.activeView = mine;
+    else if (phone && s.views.Mobile) s.activeView = "Mobile";
     if (!s.views[s.activeView]) s.activeView = Object.keys(s.views)[0];
     const v = s.views[s.activeView];
     s.layout = v.layout || s.layout;
@@ -261,15 +318,19 @@ class App {
       if (tab) this.renameView(tab);
     };
   }
+  // Switching tabs changes nothing shared, so it isn't saved (another device would reload to it):
+  // only a change waiting to be saved goes out first.
   async switchView(name) {
     if (name === this.state.activeView || !this.state.views[name]) return;
+    if (this.saveTimer) await this.saveNow().catch(() => {});
     this.captureView();
     const v = this.state.views[name];
     this.state.activeView = name;
+    localView.set(name);
     while (this.panes.length) this.panes.pop().destroy();
     this.state.panes = structuredClone(v.panes || []);
     this.state.active = v.active || 0;
-    this.setLayout(v.layout || "1");
+    this.setLayout(v.layout || "1", false);
     this.renderViews();
   }
   addView() {
@@ -279,6 +340,7 @@ class App {
     this.captureView();
     this.state.views[name] = structuredClone(this.state.views[this.state.activeView]);
     this.state.activeView = name;
+    localView.set(name);
     this.persist();
     this.renderViews();
     this.toast(`New view "${name}": change its charts, and they stay with this tab.`);
@@ -288,7 +350,10 @@ class App {
     if (!next || next === name) return;
     if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
     this.state.views = Object.fromEntries(Object.entries(this.state.views).map(([k, v]) => [k === name ? next : k, v]));
-    if (this.state.activeView === name) this.state.activeView = next;
+    if (this.state.activeView === name) {
+      this.state.activeView = next;
+      localView.set(next);
+    }
     this.persist();
     this.renderViews();
   }
@@ -371,30 +436,11 @@ class App {
 
   // ---------- layout ----------
   setLayout(layout, save = true) {
-    const count = LAYOUTS[layout] || 1;
+    if (!LAYOUTS[layout]) layout = "1";
+    const count = LAYOUTS[layout];
     this.state.layout = String(layout);
     const grid = $("#grid");
     grid.dataset.count = count;
-    const cols = {
-      1: "1fr",
-      2: layout === "2h" ? "1fr" : "1fr 1fr",
-      3: "2fr 1fr",
-      4: "1fr 1fr",
-      6: "1fr 1fr 1fr",
-      8: "1fr 1fr 1fr 1fr",
-      16: "repeat(4, 1fr)",
-    }[count];
-    const rows = {
-      1: "1fr",
-      2: layout === "2h" ? "1fr 1fr" : "1fr",
-      3: "1fr 1fr",
-      4: "1fr 1fr",
-      6: "1fr 1fr",
-      8: "1fr 1fr",
-      16: "repeat(4, 1fr)",
-    }[count];
-    grid.style.gridTemplateColumns = cols;
-    grid.style.gridTemplateRows = rows;
     const cfgs = this.panes.length
       ? this.panes.map((p) => p.cfg)
       : this.state.panes;
@@ -412,18 +458,80 @@ class App {
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
+      this.addGrip(pane);
       pane.load();
     }
     [...grid.children].forEach((el) => {
       if (!this.panes.some((p) => p.el === el)) el.remove();
     });
-    if (count === 3) this.panes[0].el.style.gridRow = "span 2";
-    else if (this.panes[0]) this.panes[0].el.style.gridRow = "";
+    this.placePanes();
     this.setActive(
       this.panes[Math.min(this.state.active ?? 0, count - 1)] || this.panes[0],
     );
     $("#layoutSel").value = this.state.layout;
     if (save) this.persist();
+  }
+
+  // The charts into the layout's grid, in their order (the first one is top left).
+  placePanes() {
+    const grid = $("#grid");
+    const [cols, rows] = GRID[this.state.layout] || GRID[1];
+    grid.style.gridTemplateColumns = cols;
+    grid.style.gridTemplateRows = rows;
+    grid.append(...this.panes.map((p) => p.el)); // moving a chart keeps it as it is
+    const [at, dir] = SPANS[this.state.layout] || [];
+    this.panes.forEach((p, i) => {
+      p.el.style.gridRow = i === at && dir === "row" ? "span 2" : "";
+      p.el.style.gridColumn = i === at && dir === "col" ? "span 2" : "";
+    });
+  }
+
+  // A handle at the top of each chart: drag it onto another chart and the two swap places, so a
+  // 3-chart layout can be rearranged without changing the layout. Mouse and touch.
+  addGrip(pane) {
+    const grip = document.createElement("div");
+    grip.className = "pane-grip";
+    grip.title = "Drag onto another chart to swap their places";
+    grip.innerHTML = "<span></span><span></span><span></span><span></span><span></span><span></span>";
+    pane.el.appendChild(grip);
+    grip.addEventListener("pointerdown", (e) => {
+      if (this.panes.length < 2 || e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      pane.el.classList.add("dragging");
+      document.body.classList.add("pane-dragging");
+      let target = null;
+      const move = (ev) => {
+        const under = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".pane");
+        const t = this.panes.find((p) => p.el === under && p !== pane) || null;
+        if (t === target) return;
+        target?.el.classList.remove("drop-target");
+        target = t;
+        target?.el.classList.add("drop-target");
+      };
+      const end = (ev) => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", end);
+        grip.removeEventListener("pointercancel", end);
+        pane.el.classList.remove("dragging");
+        document.body.classList.remove("pane-dragging");
+        target?.el.classList.remove("drop-target");
+        if (target && ev.type === "pointerup") this.swapPanes(pane, target);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", end);
+      grip.addEventListener("pointercancel", end);
+    });
+  }
+
+  swapPanes(a, b) {
+    const i = this.panes.indexOf(a),
+      j = this.panes.indexOf(b);
+    if (i < 0 || j < 0 || i === j) return;
+    [this.panes[i], this.panes[j]] = [this.panes[j], this.panes[i]];
+    this.placePanes();
+    this.persist();
   }
 
   setActive(pane) {

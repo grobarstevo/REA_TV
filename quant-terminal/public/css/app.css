@@ -322,6 +322,45 @@ select.tb option {
   position: absolute;
   inset: 0;
 }
+/* the handle for dragging a chart onto another to swap them (only with 2 or more charts) */
+.pane-grip {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: none;
+  grid-template-columns: repeat(3, 4px);
+  gap: 3px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.pane-grip span { width: 4px; height: 4px; border-radius: 50%; background: var(--muted, #787b86); }
+.grid:not([data-count="1"]) .pane-grip { display: grid; }
+.pane:hover .pane-grip { opacity: 0.8; }
+.pane-grip:hover { opacity: 1; background: rgba(120, 123, 134, 0.25); }
+@media (hover: none) { .pane-grip { opacity: 0.6; } }
+body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
+.pane.dragging { opacity: 0.55; }
+.pane.drop-target::before {
+  content: "Swap here";
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(41, 98, 255, 0.18);
+  border: 2px dashed var(--accent);
+  pointer-events: none;
+}
 .legend {
   position: absolute;
   left: 8px;
