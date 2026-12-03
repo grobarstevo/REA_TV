@@ -7,8 +7,8 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 | Folder | What it is |
 |---|---|
 | `quant-terminal/` | The app. The official 1.0.0 release (first commit, unchanged), plus my additions in later commits |
-| `quant-terminal/scripts/ninjatrader-api.js` | The no-bridge test: does my NinjaTrader account's API give live CME prices, the order book and chart bars? |
-| `quant-terminal/ninjatrader/` | The backup: a NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
+| `quant-terminal/ninjatrader/` | The bridge: a NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
+| `quant-terminal/scripts/ninjatrader-api.js` | For later: tests live data through NinjaTrader's API, with no bridge (needs a Tradovate account with API access) |
 | `pine/` | My TradingView indicators: which are rewritten for the app, with my settings, and which are next. [Status](pine/README.md) |
 | `PHONE.md` | Using it from my phone and laptop through Tailscale, and the plan for the phone screens |
 | `CLOUD.md` | The always-on copy on Google Cloud's free server, for when my PC is off (delayed data) |
@@ -35,7 +35,7 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
 - **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
-See [AUDIT.md](AUDIT.md) for the full audit, scores and tomorrow's checklist.
+See [AUDIT.md](AUDIT.md) for the full audit, scores and the install day checklist.
 
 ## Installing on my Windows PC
 
@@ -48,12 +48,11 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 > 3. In `REA_TV/quant-terminal`, run `node scripts/check.js` and fix anything that fails.
 > 4. My watchlist and charts are already built in, so skip setup.js.
 > 5. Run `node scripts/launch.js` and give me the address. Charts start on delayed data.
-> 6. Live data without the bridge: tell me to open a second terminal window in `REA_TV/quant-terminal`, while I'm not trading, and run `node scripts/ninjatrader-api.js test` myself. I type my NinjaTrader login and API key there, not here. I'll paste you its result lines (they hold no passwords). Don't change the app's code for it: if it says LIVE DATA WORKS, the live feed gets built in my GitHub project next, and I'll come back to it.
+> 6. Live data through the NinjaTrader bridge: tell me to open NinjaTrader 8 and log in to my data connection, then run `node scripts/ninjatrader.js setup`. Tell me to open New > NinjaScript Editor in NinjaTrader and press F5 to compile. If I paste you red errors, fix them in the add-on: the same fix in `quant-terminal/ninjatrader/QuantTerminalBridge.cs` and in the copy setup made in NinjaTrader's AddOns folder, and I'll compile again. Then run `node scripts/ninjatrader.js check`: READY with an NQ price means it works, and the button at the top right of the charts turns green (BRIDGE ON). Tell me what you changed, if anything, so I can put it in my GitHub project.
 > 7. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
 > 8. Set up Tailscale with me (PHONE.md). It's already installed on my PC and phone: run `node scripts/remote.js setup` and give me the phone address.
 > 9. Only when I ask: the always-on Google Cloud copy (CLOUD.md), on my paid Google Cloud account, and my Discord link in Settings > Alerts to my phone.
-> 10. Backup, only if I ask: the NinjaTrader bridge (AUDIT.md, "If the API can't give live data").
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 334 tests, all passing on 3 Dec 2026. The no-bridge test (`scripts/ninjatrader-api.js`) is checked against a pretend NinjaTrader API; its first real run is step 6 above. The bridge add-on (`QuantTerminalBridge.cs`, the backup) can only be compiled inside NinjaTrader.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 334 tests, all passing on 3 Dec 2026. The bridge add-on (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real run is step 6 above; the app's side of it is checked against a stand-in with made-up prices. The no-bridge test for later (`scripts/ninjatrader-api.js`) is checked against a pretend NinjaTrader API.
