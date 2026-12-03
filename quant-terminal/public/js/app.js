@@ -1,26 +1,28 @@
 import { api, download, esc, ticker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
-import { TOOLS } from "./drawings.js";
+import { TOOLS, TOOL_BY_ID } from "./drawings.js";
 import {
   INDICATORS,
   BY_ID,
   registerIndicator,
   compute,
 } from "../lib/indicators.js";
-import { parseTf, normTf, toCsv, MAX_BARS } from "../lib/series.js";
+import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
+// The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
-// The timeframe menu (the arrow after the quick buttons), in order: NinjaTrader's seconds and
-// minutes, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes the
-// 1-hour chart.
+// The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
+// minutes, hours, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes
+// the 1-hour chart.
 const TF_MENU = [
   ["Second", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}s`), n, `${n} second${n > 1 ? "s" : ""}`])],
   ["Minute", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}m`), n, `${n} minute${n > 1 ? "s" : ""}`])],
+  ["Hour", [1, 2, 3, 4, 6, 8, 12].map((n) => [`${n}h`, n, `${n} hour${n > 1 ? "s" : ""}`])],
   ["Day", [["1D", 1, "1 day"]]],
   ["Week", [["1W", 1, "1 week"]]],
   ["Month", [["1M", 1, "1 month"]]],
@@ -149,7 +151,7 @@ class App {
     };
     this.settings = {
       theme: "dark",
-      volume: true,
+      volume: false, // volume bars under the candles: Settings > Volume on the price chart
       bars: 3000,
       utc: false,
       stayInDrawMode: false,
@@ -162,11 +164,14 @@ class App {
       look: { ...MY_LOOK }, // my TradingView candles
       ...this.state.settings,
     };
+    // Volume bars start hidden (Dec 2026), on copies that saved their settings before too. Show
+    // them again from Settings, or add the Volume indicator in its own pane.
+    if (!this.settings.volumeHidden1) Object.assign(this.settings, { volume: false, volumeHidden1: true });
     this.state.settings = this.settings;
     document.documentElement.dataset.theme = this.settings.theme;
     await this.loadCustomIndicators();
     this.buildToolbar();
-    this.buildDrawbar();
+    this.setTool("cursor");
     this.initViews();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
@@ -305,27 +310,48 @@ class App {
     s.active = v.active || 0;
     this.renderViews();
   }
+  // The Views list, at the top of the icons on the right: open one, add one, rename, delete, Save.
   renderViews() {
+    this.panels?.refreshPicker("views");
+    const b = $('#rightbar [data-side="views"]');
+    if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, or Save`;
+  }
+  viewSummary(v) {
+    const panes = v?.panes || [];
+    const syms = [...new Set(panes.map((p) => ticker(p.symbol || "")))].filter(Boolean);
+    return `${panes.length} chart${panes.length === 1 ? "" : "s"}${syms.length ? ` · ${syms.slice(0, 2).join(", ")}` : ""} ${panes.map((p) => p.tf).filter(Boolean).slice(0, 4).join(" ")}`;
+  }
+  renderViewsPanel(el) {
     const names = Object.keys(this.state.views);
-    $("#views").innerHTML =
-      names
-        .map(
-          (n) =>
-            `<button class="view-tab ${n === this.state.activeView ? "active" : ""}" data-view="${esc(n)}" title="${esc(n)}: double-click to rename">${esc(n)}${names.length > 1 ? `<span class="view-x" data-close="${esc(n)}" title="Delete this view">&times;</span>` : ""}</button>`,
-        )
-        .join("") +
-      `<button class="view-add" data-add title="Save these charts as a new view">+</button><span class="spacer"></span><button class="view-save" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>`;
-    $("#views").onclick = async (e) => {
-      const close = e.target.closest("[data-close]")?.dataset.close;
-      if (close) return this.deleteView(close);
-      const tab = e.target.closest("[data-view]")?.dataset.view;
-      if (tab) return this.switchView(tab);
-      if (e.target.closest("[data-add]")) return this.addView();
-      if (e.target.closest("[data-save]")) return this.saveAndSync();
-    };
-    $("#views").ondblclick = (e) => {
-      const tab = e.target.closest("[data-view]")?.dataset.view;
-      if (tab) this.renameView(tab);
+    const ico = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+    const box = document.createElement("div");
+    box.className = "vp";
+    box.innerHTML = `<div class="vp-list">${names
+      .map(
+        (n) => `<div class="vp-row ${n === this.state.activeView ? "on" : ""}">
+          <button class="vp-name" data-view="${esc(n)}" title="Open ${esc(n)}"><b>${esc(n)}</b><span>${esc(this.viewSummary(this.state.views[n]))}</span></button>
+          <button class="vp-act" data-rename="${esc(n)}" title="Rename ${esc(n)}">${ico('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/>')}</button>
+          ${names.length > 1 ? `<button class="vp-act" data-close="${esc(n)}" title="Delete ${esc(n)}">${ico('<path d="M6 6l12 12M18 6L6 18"/>')}</button>` : ""}
+        </div>`,
+      )
+      .join("")}</div>
+      <div class="pad vp-foot">
+        <button class="btn" data-add title="A new view starting from the charts you have now">+ New view</button>
+        <button class="btn primary" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>
+      </div>
+      <p class="hint-text pad">A view is a set of charts with their layout, timeframes and indicators. Changes to the open view stay with it.</p>`;
+    el.replaceChildren(box);
+    box.onclick = async (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      const d = t.dataset;
+      if (d.view) {
+        await this.switchView(d.view);
+        this.panels?.pickDone();
+      } else if (d.rename) this.renameView(d.rename);
+      else if (d.close) this.deleteView(d.close);
+      else if ("add" in d) this.addView();
+      else if ("save" in d) this.saveAndSync(t);
     };
   }
   // Switching tabs changes nothing shared, so it isn't saved (another device would reload to it):
@@ -380,13 +406,14 @@ class App {
       this.renderViews();
     }
   }
-  async saveAndSync() {
-    const btn = $("#views [data-save]");
+  async saveAndSync(btn) {
     try {
       await this.saveNow();
       const r = await api.post("/api/sync/save");
-      btn.textContent = "Saved ✓";
-      setTimeout(() => (btn.textContent = "Save"), 2000);
+      if (btn) {
+        btn.textContent = "Saved ✓";
+        setTimeout(() => (btn.textContent = "Save"), 2000);
+      }
       this.toast(
         r.folder
           ? `Saved, and synced to ${r.folder}. Open Quant Terminal on another computer with the same folder and it picks up from here.`
@@ -559,27 +586,14 @@ class App {
 
   // ---------- toolbar ----------
   buildToolbar() {
-    const tfBox = $("#tfButtons");
-    tfBox.innerHTML = TF_QUICK.map(
-      (t) => `<button data-tf="${t}">${t}</button>`,
-    ).join("");
-    tfBox.onclick = (e) => {
-      const tf = e.target.dataset.tf;
-      if (tf) this.setTf(tf);
+    // One timeframe button: a click opens every timeframe; on a phone, a swipe up or down on it
+    // steps through the common ones
+    $("#tfBtn").onclick = (e) => {
+      e.stopPropagation();
+      if (this.tfSwiped) return;
+      this.toggleTfMenu();
     };
-    $("#tfCustom").onkeydown = (e) => {
-      if (e.key !== "Enter") return;
-      // typed in plain words too: "15 min", "30 sec", "2 hours", "week", "year"
-      const v = normTf(e.target.value);
-      try {
-        parseTf(v);
-        this.setTf(v);
-        e.target.value = "";
-        e.target.blur();
-      } catch (err) {
-        this.toast(err.message, "err");
-      }
-    };
+    this.bindTfSwipe($("#tfBtn"));
     $("#chartType").innerHTML = CHART_TYPES.map(
       ([v, l]) => `<option value="${v}">${l}</option>`,
     ).join("");
@@ -587,10 +601,6 @@ class App {
       this.active.cfg.type = e.target.value;
       this.active.render(true);
       this.persist();
-    };
-    $("#tfMenuBtn").onclick = (e) => {
-      e.stopPropagation();
-      this.toggleTfMenu();
     };
     $("#candleBtn").onclick = (e) => {
       e.stopPropagation();
@@ -651,11 +661,7 @@ class App {
     $("#symbolLabel").textContent = ticker(p.cfg.symbol);
     $("#symbolBtn").title =
       `${p.cfg.symbol} — change symbol (or just start typing)`;
-    document
-      .querySelectorAll("#tfButtons button")
-      .forEach((b) => b.classList.toggle("active", b.dataset.tf === p.cfg.tf));
-    $("#tfCustom").placeholder = TF_QUICK.includes(p.cfg.tf) ? "7m" : p.cfg.tf;
-    $("#tfCustom").classList.toggle("on", !TF_QUICK.includes(p.cfg.tf));
+    $("#tfLabel").textContent = p.cfg.tf;
     $("#chartType").value = p.cfg.type;
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
     $("#replayBtn").classList.toggle("on", !!p.replay);
@@ -683,38 +689,48 @@ class App {
     this.persist();
   }
 
-  buildDrawbar() {
-    const bar = $("#drawbar");
-    bar.innerHTML =
-      TOOLS.map(
-        (t, i) =>
-          `${i === 1 ? "<hr>" : ""}<button data-tool="${t.id}" title="${t.label}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`,
-      ).join("") +
-      '<hr><button data-act="alert" title="Alert when price crosses the selected line"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/></svg></button>' +
-      '<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>' +
-      '<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
-    bar.onclick = (e) => {
+  // Drawing tools, from the pencil on the right: pick one and the panel goes back the way it was,
+  // so you draw on the whole chart. While a tool is on, the pencil shows it.
+  renderDrawPanel(el) {
+    const ico = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+    const box = document.createElement("div");
+    box.className = "dp";
+    box.innerHTML = `<div class="dp-list">${TOOLS.map((t) => `<button data-tool="${t.id}" class="${t.id === this.tool ? "active" : ""}">${ico(t.icon)}<span>${t.label}</span></button>`).join("")}</div>
+      <h4 class="dp-h">The drawing you clicked</h4>
+      <div class="dp-list">
+        <button data-act="alert">${ico('<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/>')}<span>Alert when price crosses it</span></button>
+        <button data-act="delete">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Delete it (Delete key)</span></button>
+        <button data-act="clear">${ico('<path d="M5 5l14 14M19 5L5 19"/>')}<span>Remove every drawing on ${esc(ticker(this.active?.cfg.symbol || ""))}</span></button>
+      </div>
+      <label class="dp-keep"><input type="checkbox" data-keep ${this.settings.stayInDrawMode ? "checked" : ""}> Keep the tool after each drawing</label>
+      <p class="hint-text pad">Esc goes back to the cursor. Hold Shift for 45° lines, Ctrl to snap to a candle's open, high, low or close.</p>`;
+    el.replaceChildren(box);
+    box.onclick = (e) => {
       const b = e.target.closest("button");
       if (!b) return;
-      if (b.dataset.tool)
-        this.setTool(this.tool === b.dataset.tool ? "cursor" : b.dataset.tool);
+      if (b.dataset.tool) this.setTool(b.dataset.tool);
       if (b.dataset.act === "alert") this.alertOnSelectedDrawing();
-      if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing())
-        this.toast("Click a drawing first to select it.");
-      if (
-        b.dataset.act === "clear" &&
-        confirm(`Remove every drawing on ${ticker(this.active.cfg.symbol)}?`)
-      )
-        this.active.clearDrawings();
+      if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing()) this.toast("Click a drawing on the chart first, then this.");
+      if (b.dataset.act === "clear" && confirm(`Remove every drawing on ${ticker(this.active.cfg.symbol)}?`)) this.active.clearDrawings();
+      this.panels?.pickDone();
     };
-    this.setTool("cursor");
+    box.querySelector("[data-keep]").onchange = (e) => {
+      this.settings.stayInDrawMode = e.target.checked;
+      this.persist();
+    };
   }
 
   setTool(tool) {
     this.tool = tool;
-    document
-      .querySelectorAll("#drawbar [data-tool]")
-      .forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+    document.querySelectorAll(".dp [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+    const pen = $('#rightbar [data-side="draw"]');
+    if (pen) {
+      this.penIcon ??= pen.innerHTML;
+      const t = tool !== "cursor" && TOOL_BY_ID[tool];
+      pen.classList.toggle("tool-on", !!t);
+      pen.innerHTML = t ? `<svg viewBox="0 0 24 24">${t.icon}</svg>` : this.penIcon;
+      pen.title = t ? `Drawing: ${t.label}. Esc goes back to the cursor` : "Drawing tools";
+    }
     for (const p of this.panes) p.setInteractive(tool === "cursor");
     document.body.style.cursor = tool === "cursor" ? "" : "crosshair";
   }
@@ -1145,21 +1161,99 @@ class App {
       ${TF_MENU.map(([name, items]) => `<div class="tp-row"><span class="tp-name">${name}</span><div class="tp-btns">${items
         .map(([tf, n, title]) => btn(tf, n, `${title} (${tf})`))
         .join("")}</div></div>`).join("")}
-      <p class="tp-note">Second charts on futures come from NinjaTrader (BRIDGE ON). Or type any timeframe in the box and press Enter: 7m, 2h, 4h, 3D, 2W.</p>`;
+      <div class="tp-any"><input class="in" data-any placeholder="Any: 7m, 90s, 3D, 15 min" title="Type any timeframe, then Enter: 30s, 7m, 2h, 3D, 2W, 1Y, or words: 15 min, week"><button type="button" class="btn small" data-go>Go</button></div>
+      <p class="tp-note">Second charts on futures come from NinjaTrader (BRIDGE ON). On a phone, swipe up or down on the timeframe button to step through 1m to 1M.</p>`;
+    const typed = () => {
+      // typed in plain words too: "15 min", "30 sec", "2 hours", "week", "year"
+      const v = normTf(pop.querySelector("[data-any]").value);
+      if (!v) return;
+      try {
+        parseTf(v);
+        this.closeTfMenu();
+        this.setTf(v);
+      } catch (err) {
+        this.toast(err.message, "err");
+      }
+    };
     pop.onclick = (e) => {
+      if (e.target.closest("[data-go]")) return typed();
       const tf = e.target.closest("[data-tf]")?.dataset.tf;
       if (!tf) return;
       this.closeTfMenu();
       this.setTf(tf);
     };
+    pop.querySelector("[data-any]").onkeydown = (e) => {
+      if (e.key === "Enter") typed();
+    };
     document.body.appendChild(pop);
-    this.tfPopOff = popUnder(pop, $("#tfMenuBtn"), () => this.closeTfMenu());
+    this.tfPopOff = popUnder(pop, $("#tfBtn"), () => this.closeTfMenu());
   }
 
   closeTfMenu() {
     document.querySelector(".tf-pop")?.remove();
     this.tfPopOff?.();
     this.tfPopOff = null;
+  }
+
+  // On a phone: swipe up or down on the timeframe button to step through 1m, 3m, 5m ... 1M. A
+  // small wheel under it shows where you'll land; the chart changes when you let go. Up goes to
+  // longer timeframes, down to shorter.
+  bindTfSwipe(btn) {
+    const STEP = 26; // finger travel per timeframe, in pixels
+    let y0 = null,
+      from = 0,
+      at = 0,
+      moved = false,
+      wheel = null;
+    btn.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 1 || !this.active) return;
+        y0 = e.touches[0].clientY;
+        moved = false;
+        from = at = tfWheelIndex(TF_QUICK, this.active.cfg.tf);
+      },
+      { passive: true },
+    );
+    btn.addEventListener(
+      "touchmove",
+      (e) => {
+        if (y0 == null) return;
+        const dy = e.touches[0].clientY - y0;
+        if (!moved && Math.abs(dy) < 8) return;
+        e.preventDefault(); // the page doesn't scroll while you pick
+        if (!moved) {
+          moved = true;
+          this.closeTfMenu();
+          wheel = document.createElement("div");
+          wheel.className = "tf-wheel";
+          wheel.innerHTML = `<div class="tw-track">${TF_QUICK.map((t) => `<div>${t}</div>`).join("")}</div>`;
+          document.body.appendChild(wheel);
+          const r = btn.getBoundingClientRect();
+          wheel.style.top = `${Math.round(r.bottom + 4)}px`;
+          wheel.style.left = `${Math.round(Math.max(4, r.left + r.width / 2 - wheel.offsetWidth / 2))}px`;
+        }
+        at = Math.max(0, Math.min(TF_QUICK.length - 1, from + Math.round(-dy / STEP)));
+        const track = wheel.firstElementChild;
+        track.style.transform = `translateY(${(2 - at) * 30}px)`;
+        [...track.children].forEach((d, i) => d.classList.toggle("on", i === at));
+        $("#tfLabel").textContent = TF_QUICK[at];
+      },
+      { passive: false },
+    );
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null;
+      wheel?.remove();
+      wheel = null;
+      if (!moved) return;
+      this.tfSwiped = true; // the tap that ends a swipe doesn't open the menu
+      setTimeout(() => (this.tfSwiped = false), 400);
+      if (TF_QUICK[at] !== this.active?.cfg.tf) this.setTf(TF_QUICK[at]);
+      else this.syncToolbar();
+    };
+    btn.addEventListener("touchend", end);
+    btn.addEventListener("touchcancel", end);
   }
 
   // ---------- layout menu: every layout from 1 to 8 charts, and what the charts share ----------

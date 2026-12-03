@@ -1,8 +1,10 @@
-// Drag handles for the bottom panel (height) and the side panel (width). Sizes are kept in localStorage.
+// Drag handles for the side panel's width (and a panel's height). Sizes are kept in localStorage.
 
 export const LIMITS = {
   bottom: { min: 120, keepChart: 160, fallback: 320 },
   side: { min: 220, keepChart: 360, fallback: 300 },
+  // the tester, screener, heatmap and the rest open the side panel wider: about half the window
+  tool: (width = globalThis.innerWidth || 1366) => ({ min: 340, keepChart: 360, fallback: Math.round(Math.min(900, Math.max(520, width * 0.48))) }),
 };
 
 // Clamp a dragged size so the panel stays usable and the chart keeps at least `keepChart` px.
@@ -19,11 +21,16 @@ function save(key, v) {
 }
 
 // axis "y": handle on the panel's top edge, dragging up makes it taller. axis "x": handle on the left edge.
-export function makeResizable(panel, container, { axis, key, limits, onResize }) {
+// `key` and `limits` can be functions, for a panel whose size depends on what it shows; reset()
+// puts back the size saved for what it shows now.
+export function makeResizable(panel, container, { axis, key: keyOf, limits: limitsOf, onResize }) {
+  const key = () => (typeof keyOf === "function" ? keyOf() : keyOf);
+  const limits = () => (typeof limitsOf === "function" ? limitsOf() : limitsOf);
   const prop = axis === "y" ? "height" : "width";
   const avail = () => (axis === "y" ? container.clientHeight : container.clientWidth);
-  const apply = (v) => { panel.style[prop] = `${clampSize(v, avail(), limits)}px`; };
-  apply(load(key, limits.fallback));
+  const apply = (v) => { panel.style[prop] = `${clampSize(v, avail(), limits())}px`; };
+  const reset = () => apply(load(key(), limits().fallback));
+  reset();
 
   const handle = document.createElement("div");
   handle.className = `resize-handle resize-${axis}`;
@@ -47,7 +54,7 @@ export function makeResizable(panel, container, { axis, key, limits, onResize })
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("pointercancel", up);
       document.body.classList.remove(`resizing-${axis}`);
-      save(key, parseFloat(panel.style[prop]));
+      save(key(), parseFloat(panel.style[prop]));
       onResize?.();
     };
     handle.addEventListener("pointermove", move);
@@ -55,9 +62,10 @@ export function makeResizable(panel, container, { axis, key, limits, onResize })
     handle.addEventListener("pointercancel", up);
   });
   handle.addEventListener("dblclick", () => {
-    apply(limits.fallback);
-    save(key, limits.fallback);
+    apply(limits().fallback);
+    save(key(), limits().fallback);
     onResize?.();
   });
-  window.addEventListener("resize", () => apply(parseFloat(panel.style[prop]) || limits.fallback));
+  window.addEventListener("resize", () => apply(parseFloat(panel.style[prop]) || limits().fallback));
+  return { reset };
 }

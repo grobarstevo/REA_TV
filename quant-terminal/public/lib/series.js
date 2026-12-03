@@ -405,3 +405,18 @@ export function pointFigure(bars, box = 0, reversal = 3) {
     boxes: Math.round((k.hi - k.lo) / B) + 1, box: B, dir: k.dir,
   }));
 }
+
+// Where a timeframe sits among the common ones the phone's timeframe wheel steps through: its own
+// place, or else the next longer one (2m sits at 3m), or the last.
+export function tfWheelIndex(list, tf) {
+  const i = list.indexOf(tf);
+  if (i >= 0) return i;
+  let sec;
+  try {
+    sec = parseTf(tf).seconds;
+  } catch {
+    return 0;
+  }
+  const k = list.findIndex((t) => parseTf(t).seconds >= sec);
+  return k < 0 ? list.length - 1 : k;
+}

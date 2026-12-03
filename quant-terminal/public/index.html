@@ -40,17 +40,9 @@
         <span id="symbolLabel">NQ1!</span>
       </button>
       <div class="sep"></div>
-      <div id="tfButtons" class="tf-group"></div>
-      <button id="tfMenuBtn" class="tb icon tf-menu-btn" title="Every timeframe: seconds, minutes, day, week, month, year">
-        <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+      <button id="tfBtn" class="tb tf-btn" title="Timeframe: click for every one. On a phone, swipe up or down on it to step through them">
+        <span id="tfLabel">15m</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
       </button>
-      <input
-        id="tfCustom"
-        class="tf-custom"
-        placeholder="7m"
-        title="Type any timeframe, then Enter: 30s, 7m, 2h, 3D, 2W, 1Y, or words: 15 min, week"
-        size="4"
-      />
       <div class="sep"></div>
       <select id="chartType" class="tb" title="Chart type"></select>
       <button id="candleBtn" class="tb icon" title="Candle colours: presets and your own, on every chart">
@@ -106,42 +98,34 @@
       <span id="status" class="status" title="Data status"></span>
     </header>
   <div class="main">
-      <nav class="drawbar" id="drawbar"></nav>
       <section class="center">
-        <div id="views" class="views"></div>
         <div id="grid" class="grid"></div>
-        <div id="bottom" class="bottom collapsed">
-          <div class="tabs" id="bottomTabs">
-            <button data-tab="tester" class="active">Strategy tester</button>
-            <button data-tab="screener">Screener</button>
-            <button data-tab="heatmap">Heatmap</button>
-            <button data-tab="seasonals">Seasonals</button>
-            <button data-tab="financials">Financials</button>
-            <button data-tab="editor">Indicator editor</button>
-            <div class="spacer"></div>
-            <button id="bottomToggle" class="icon" title="Show / hide panel">
-              <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
-            </button>
-          </div>
-          <div class="tab-body" id="bottomBody"></div>
-        </div>
       </section>
       <aside class="side">
-        <div class="tabs" id="sideTabs">
-          <button data-tab="watchlist" class="active">Watchlist</button>
-          <button data-tab="alerts">Alerts</button>
-          <button data-tab="calendar">Calendar</button>
-          <button data-tab="news">News</button>
-          <button data-tab="book" title="Order book (Level 2) from NinjaTrader">Book</button>
+        <div class="side-head">
+          <b id="sideTitle">Watchlist</b>
+          <button id="sideClose" class="icon" title="Close the panel (or click its icon on the right again)">
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
         </div>
         <div class="tab-body" id="sideBody"></div>
+        <div class="tab-body" id="bottomBody" hidden></div>
       </aside>
       <nav class="rightbar" id="rightbar" aria-label="Side panel: click an icon to open it, again to close it">
+        <button data-side="views" title="Views: your saved sets of charts (NQ, GC, Mobile). Switch, add one, or Save">
+          <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" /></svg>
+        </button>
         <button data-side="watchlist" title="Watchlist">
           <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6" /></svg>
         </button>
         <button data-side="alerts" title="Alerts">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7" /><path d="M12 9.5V13l2.5 2M5 4.5 3 6.5M19 4.5l2 2" /></svg>
+        </button>
+        <button data-side="draw" title="Drawing tools">
+          <svg viewBox="0 0 24 24"><path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z" /><path d="M13.5 7l3.5 3.5" /></svg>
+        </button>
+        <button data-side="book" title="Order book (Level 2)">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16M4 19h16" /><path d="M12 8v8" /><path d="M5 9h5M7 12h3M6 15h4M14 9h3M14 12h6M14 15h4" /></svg>
         </button>
         <button data-side="calendar" title="Calendar: earnings, dividends and economic events">
           <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></svg>
@@ -149,8 +133,24 @@
         <button data-side="news" title="News">
           <svg viewBox="0 0 24 24"><path d="M5 5h11v14H6.5A1.5 1.5 0 0 1 5 17.5z" /><path d="M16 9h3v8.5a1.5 1.5 0 0 1-3 0M8 9h5M8 12.5h5M8 16h3" /></svg>
         </button>
-        <button data-side="book" title="Order book (Level 2)">
-          <svg viewBox="0 0 24 24"><path d="M4 5h16M4 19h16" /><path d="M12 8v8" /><path d="M5 9h5M7 12h3M6 15h4M14 9h3M14 12h6M14 15h4" /></svg>
+        <hr />
+        <button data-side="tester" title="Strategy tester">
+          <svg viewBox="0 0 24 24"><path d="M4 19h16" /><path d="M5 15l4-4 3 3 6-7" /><path d="M15 7h3v3" /></svg>
+        </button>
+        <button data-side="screener" title="Screener">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg>
+        </button>
+        <button data-side="heatmap" title="Heatmap">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="9" rx="1" /><rect x="13" y="4" width="7" height="5" rx="1" /><rect x="13" y="11" width="7" height="9" rx="1" /><rect x="4" y="15" width="7" height="5" rx="1" /></svg>
+        </button>
+        <button data-side="seasonals" title="Seasonals">
+          <svg viewBox="0 0 24 24"><path d="M3 13c3-6 6-6 9 0s6 6 9 0" /><path d="M3 20h18" /></svg>
+        </button>
+        <button data-side="financials" title="Financials">
+          <svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20v-8M20 20v-5" /></svg>
+        </button>
+        <button data-side="editor" title="Indicator editor">
+          <svg viewBox="0 0 24 24"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4" /></svg>
         </button>
       </nav>
     </div>

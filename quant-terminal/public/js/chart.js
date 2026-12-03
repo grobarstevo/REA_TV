@@ -266,6 +266,40 @@ export class ChartPane {
     });
     this.chartEl.addEventListener("mousemove", (e) => (this.mods = e), true);
     this.chartEl.addEventListener("mousedown", (e) => this.startDrag(e), true);
+    // Ctrl+drag (Cmd on a Mac) moves the chart any way you like, price included, anywhere on it:
+    // over the indicator list, or with a drawing tool picked.
+    this.el.addEventListener(
+      "mousedown",
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || e.target.closest("button, input, select, .pane-grip")) return;
+        const r = this.chartEl.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientY < r.top || e.clientX > r.left + this.chart.timeScale().width() || e.clientY > r.top + this.chart.panes()[0].getHeight()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.freeMove(e);
+      },
+      true,
+    );
+    // The indicator list sits on the chart: scrolling over it zooms the chart, and dragging its
+    // names moves the chart, as anywhere else. Only its buttons are its own.
+    const canvasUnder = (e) => document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.tagName === "CANVAS" && this.chartEl.contains(x));
+    this.legendEl.addEventListener(
+      "wheel",
+      (e) => {
+        const under = canvasUnder(e);
+        if (!under) return;
+        e.preventDefault();
+        under.dispatchEvent(new WheelEvent("wheel", e));
+      },
+      { passive: false },
+    );
+    this.legendEl.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.target.closest("button, [data-act]")) return;
+      const under = canvasUnder(e);
+      if (!under) return;
+      e.preventDefault();
+      under.dispatchEvent(new MouseEvent("mousedown", e));
+    });
     this.drawings = new DrawingLayer(this);
     this.makeMainSeries();
   }
@@ -453,6 +487,7 @@ export class ChartPane {
         this.bars.length ? "" : "No data for this symbol and timeframe.",
       );
       await this.loadCompare();
+      if (!keepView) this.main?.priceScale().applyOptions({ autoScale: true }); // a new symbol or timeframe fits the candles again
       this.render(!keepView);
       this.startLive();
       this.app.onPaneLoaded(this);
@@ -1134,6 +1169,60 @@ export class ChartPane {
     window.addEventListener("mouseup", up);
   }
 
+  // Ctrl+drag: the chart follows the mouse, sideways through time and up and down in price. Moving
+  // the price lets go of the automatic fit; double-click the price scale (or change symbol or
+  // timeframe) to fit the candles again.
+  freeMove(e) {
+    const ts = this.chart.timeScale();
+    const ps = this.main.priceScale();
+    const r0 = ts.getVisibleLogicalRange();
+    const p0 = ps.getVisibleRange?.();
+    const w = ts.width(),
+      h = this.chart.panes()[0].getHeight();
+    if (!r0 || !w || !h) return;
+    const log = !!this.cfg.log && p0 && p0.from > 0;
+    const f = log ? Math.log : (v) => v,
+      g = log ? Math.exp : (v) => v;
+    const x0 = e.clientX,
+      y0 = e.clientY;
+    let moved = false,
+      priced = false;
+    document.body.classList.add("moving-chart");
+    const move = (ev) => {
+      const dx = ev.clientX - x0,
+        dy = ev.clientY - y0;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      this.userAt = performance.now(); // Time and Date range sync follow it
+      const bars = ((r0.to - r0.from) / w) * dx;
+      ts.setVisibleLogicalRange({ from: r0.from - bars, to: r0.to - bars });
+      if (p0 && Math.abs(dy) > 2) {
+        const shift = ((f(p0.to) - f(p0.from)) / h) * dy;
+        ps.setVisibleRange({ from: g(f(p0.from) + shift), to: g(f(p0.to) + shift) });
+        priced = true;
+      }
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      document.body.classList.remove("moving-chart");
+      if (!moved) return;
+      // the click that ends a drag doesn't place a drawing point
+      const eat = (ev) => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      window.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", eat, true), 50);
+      if (priced && !this.app.freeMoveTold) {
+        this.app.freeMoveTold = true;
+        this.app.toast("Double-click the price scale to fit the candles again.");
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+
   deleteSelectedDrawing() {
     const d = this.drawings;
     if (!d.selected) return false;
@@ -1152,8 +1241,12 @@ export class ChartPane {
     this.app.saveDrawings(this.cfg.symbol, []);
   }
 
+  // A drawing tool turns off dragging the chart (a drag draws), but the mouse wheel still zooms.
   setInteractive(on) {
-    this.chart.applyOptions({ handleScroll: on, handleScale: on });
+    this.chart.applyOptions({
+      handleScroll: on || { mouseWheel: true, pressedMouseMove: false, horzTouchDrag: false, vertTouchDrag: false },
+      handleScale: on || { mouseWheel: true, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: true },
+    });
     if (on && this.drawings.temp) {
       this.drawings.temp = null;
       this.drawings.update();

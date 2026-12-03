@@ -208,26 +208,33 @@ const defaultRule = () => ({
 export function initPanels(app) {
   const side = $("#sideBody"),
     bottom = $("#bottomBody"),
-    bottomEl = $("#bottom");
+    sideEl = $(".side"),
+    mainEl = $(".main");
   let sideTab = "watchlist",
     bottomTab = "tester";
   const P = {};
-  const redraw = () => { if (bottomTab === "heatmap" && !bottomEl.classList.contains("collapsed")) drawHeatmap(); };
-  makeResizable(bottomEl, bottomEl.parentElement, { axis: "y", key: "qt-bottom-height", limits: LIMITS.bottom, onResize: redraw });
-  makeResizable($(".side"), $(".main"), { axis: "x", key: "qt-side-width", limits: LIMITS.side });
-
-  // ---------- tabs ----------
-  $("#sideTabs").onclick = (e) => {
-    const t = e.target.dataset.tab;
-    if (t) showSide(t);
-  };
-  // The icons down the right edge, as on TradingView: one opens its panel, the same one again
-  // closes it and the charts take the full width. Remembered on this device; on a narrow screen
-  // the panel opens over the charts and starts closed.
-  const mainEl = $(".main");
+  // Everything opens in the panel on the right, from the icons down the right edge, so the charts
+  // keep the whole screen. The tools that used to sit under the charts open it wider.
+  const WIDE = { tester: "Strategy tester", screener: "Screener", heatmap: "Heatmap", seasonals: "Seasonals", financials: "Financials", editor: "Indicator editor" };
+  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
+  // Pickers: choosing a view or a drawing tool puts the panel back the way it was before.
+  const PICKERS = ["views", "draw"];
+  const isWide = (t) => t in WIDE;
   const SIDE_KEY = "qt-side";
   const narrow = () => matchMedia("(max-width: 900px)").matches;
   const sideOpen = () => !mainEl.classList.contains("side-closed");
+  const bottomOpen = () => sideOpen() && isWide(sideTab);
+  const redraw = () => { if (bottomTab === "heatmap" && bottomOpen()) drawHeatmap(); };
+  const sizer = makeResizable(sideEl, mainEl, {
+    axis: "x",
+    key: () => (isWide(sideTab) ? "qt-tool-width" : "qt-side-width"),
+    limits: () => (isWide(sideTab) ? LIMITS.tool() : LIMITS.side),
+    onResize: redraw,
+  });
+
+  // ---------- the icons down the right edge ----------
+  // One opens its panel, the same one again closes it (as on TradingView). Open or closed is
+  // remembered on this device; on a narrow screen the panel opens over the charts and starts closed.
   const paintRightbar = () =>
     document.querySelectorAll("#rightbar [data-side]").forEach((b) => {
       const on = sideOpen() && b.dataset.side === sideTab;
@@ -244,14 +251,30 @@ export function initPanels(app) {
         /* private window */
       }
   }
-  $("#rightbar").onclick = (e) => {
-    const t = e.target.closest("[data-side]")?.dataset.side;
-    if (!t) return;
-    if (sideOpen() && t === sideTab) return setSideOpen(false);
+  let before = null; // what was open before a picker
+  function pickDone() {
+    const b = before;
+    before = null;
+    if (!narrow() && b?.open && !PICKERS.includes(b.tab)) showSide(b.tab);
+    else setSideOpen(false);
+  }
+  P.pickDone = () => {
+    if (PICKERS.includes(sideTab) && sideOpen()) pickDone();
+  };
+  function openSide(t) {
+    if (PICKERS.includes(t) && !PICKERS.includes(sideTab)) before = { open: sideOpen(), tab: sideTab };
     mainEl.classList.remove("side-closed"); // visible before it draws, so the book starts
     showSide(t);
     setSideOpen(true);
+  }
+  P.openSide = openSide;
+  $("#rightbar").onclick = (e) => {
+    const t = e.target.closest("[data-side]")?.dataset.side;
+    if (!t) return;
+    if (sideOpen() && t === sideTab) return PICKERS.includes(t) ? pickDone() : setSideOpen(false);
+    openSide(t);
   };
+  $("#sideClose").onclick = () => (PICKERS.includes(sideTab) ? pickDone() : setSideOpen(false));
   {
     let saved = null;
     try {
@@ -261,49 +284,37 @@ export function initPanels(app) {
     }
     mainEl.classList.toggle("side-closed", narrow() || saved === "closed");
   }
-  $("#bottomTabs").onclick = (e) => {
-    const t = e.target.closest("[data-tab]")?.dataset.tab;
-    if (t) showBottom(t, true);
-  };
-  $("#bottomToggle").onclick = () => {
-    bottomEl.classList.toggle("collapsed");
-    if (!bottomEl.classList.contains("collapsed")) renderBottom();
-  };
 
   function showSide(t) {
     sideTab = t;
-    document
-      .querySelectorAll("#sideTabs button")
-      .forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    const wide = isWide(t);
+    side.hidden = wide;
+    bottom.hidden = !wide;
+    mainEl.classList.toggle("side-wide", wide);
+    $("#sideTitle").textContent = NAMES[t] || t;
+    sizer.reset();
     paintRightbar();
-    renderSide();
+    if (wide) {
+      bottomTab = t;
+      renderBottom();
+    } else renderSide();
   }
-  function showBottom(t, toggle = false) {
-    if (
-      toggle &&
-      t === bottomTab &&
-      !bottomEl.classList.contains("collapsed")
-    ) {
-      bottomEl.classList.add("collapsed");
-      return;
-    }
-    bottomTab = t;
-    bottomEl.classList.remove("collapsed");
-    document
-      .querySelectorAll("#bottomTabs [data-tab]")
-      .forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
-    renderBottom();
+  // the tools that used to be tabs under the charts, opened from elsewhere in the app
+  function showBottom(t) {
+    openSide(t);
   }
   const renderSide = () =>
     ({
+      views: () => app.renderViewsPanel(side),
       watchlist: renderWatchlist,
       alerts: renderAlerts,
+      draw: () => app.renderDrawPanel(side),
       calendar: renderCalendar,
       news: () => renderNews(side, app),
       book: () => renderOrderBook(side, app),
     })[sideTab]();
   const renderBottom = () => {
-    if (!bottomEl.classList.contains("collapsed"))
+    if (bottomOpen())
       ({
         tester: renderTester,
         screener: renderScreener,
@@ -313,6 +324,10 @@ export function initPanels(app) {
         paper: renderPaper,
         editor: renderEditor,
       })[bottomTab]();
+  };
+  // the views or drawing tools list, redrawn when what it shows changes
+  P.refreshPicker = (t) => {
+    if (sideTab === t && sideOpen()) renderSide();
   };
 
   // ======================= WATCHLIST =======================
@@ -592,7 +607,7 @@ export function initPanels(app) {
         app.toast("Alert created.");
         if ("Notification" in window && Notification.permission === "default")
           Notification.requestPermission();
-        showSide("alerts");
+        if (sideOpen()) showSide("alerts"); // a folded panel stays folded: the charts keep the room
       } catch (e) {
         app.toast(e.message, "err");
       }
@@ -1493,7 +1508,7 @@ export function initPanels(app) {
     checkOrders(sym, px);
     if (
       bottomTab === "paper" &&
-      !bottomEl.classList.contains("collapsed") &&
+      bottomOpen() &&
       app.state.paper?.positions[sym]
     )
       drawPaperNumbers();
@@ -1800,10 +1815,10 @@ export function initPanels(app) {
   P.onReplayBar = (pane, bar) => {
     if (pane !== app.active || !bar) return;
     checkReplayOrders(pane, bar);
-    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed") && Date.now() - paperRenderAt > 250) { paperRenderAt = Date.now(); renderPaper(); }
+    if (bottomTab === "paper" && bottomOpen() && Date.now() - paperRenderAt > 250) { paperRenderAt = Date.now(); renderPaper(); }
   };
   P.onReplayChange = () => {
-    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed")) renderPaper();
+    if (bottomTab === "paper" && bottomOpen()) renderPaper();
   };
 
   // ---------- hooks for the app ----------
@@ -1817,10 +1832,10 @@ export function initPanels(app) {
       lastSymbol = sym;
       if (sideTab === "news" && sideOpen()) renderNews(side, app);
       if (sideTab === "book" && sideOpen()) renderOrderBook(side, app);
-      if (!bottomEl.classList.contains("collapsed") && bottomTab === "seasonals") renderSeasonals(bottom, app);
-      if (!bottomEl.classList.contains("collapsed") && bottomTab === "financials") renderFinancials(bottom, app);
+      if (bottomOpen() && bottomTab === "seasonals") renderSeasonals(bottom, app);
+      if (bottomOpen() && bottomTab === "financials") renderFinancials(bottom, app);
     }
-    if (bottomTab === "paper" && !bottomEl.classList.contains("collapsed"))
+    if (bottomTab === "paper" && bottomOpen())
       renderPaper();
   };
   P.onAlertFired = () => {

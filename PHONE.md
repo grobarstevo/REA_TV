@@ -41,12 +41,12 @@ Every alert reaches the phone through Discord: Settings > **Alerts to my phone**
 
 ## The phone screens (next project, after the PC works)
 
-Today the phone shows the desktop screen squeezed down: the chart works, but the toolbar is cut off and the watchlist is hidden. The phone version will work like TradingView's app:
+Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the right edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
 
 | Bottom tab | What's on it |
 |---|---|
 | **Watchlist** | My list with symbol, name, price and change in green or red, like TradingView. Tap a symbol to open its chart |
-| **Chart** | One full-screen chart. Symbol and price at the top (tap to change symbol), timeframes in a row I can swipe, indicators, drawing tools in a pop-up, the BRIDGE dot, and a full-width chart when the phone is turned sideways |
+| **Chart** | One full-screen chart. Symbol and price at the top (tap to change symbol), the timeframe button I swipe up or down (already in), indicators, drawing tools in a pop-up, the BRIDGE dot, and a full-width chart when the phone is turned sideways |
 | **Alerts** | My alerts like TradingView's list (name, symbol and timeframe, Active, last fired), the Log, and Create alert |
 | **Book** | The order book for the chart's future |
 | **Menu** | My views, Save and sync, settings |

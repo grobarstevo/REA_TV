@@ -244,39 +244,6 @@ select.tb option {
   display: flex;
   height: calc(100% - 44px);
 }
-.drawbar {
-  width: 44px;
-  border-right: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: 6px;
-  gap: 2px;
-  flex: none;
-}
-.drawbar button {
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-.drawbar button:hover {
-  background: var(--hover);
-}
-.drawbar button.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-.drawbar hr {
-  width: 24px;
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: 4px 0;
-}
 .center {
   flex: 1;
   display: flex;
@@ -1138,18 +1105,6 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .legend .legend-toggle:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
 .legend .legend-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
 
-/* Views: saved sets of charts as tabs above the charts, with Save at the end */
-.views { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px; border-bottom: 1px solid var(--border); background: var(--bg); flex: none; overflow-x: auto; scrollbar-width: none; }
-.views::-webkit-scrollbar { display: none; }
-.view-tab { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.view-tab:hover { background: var(--hover); color: var(--text); }
-.view-tab.active { background: var(--hover); color: var(--text); font-weight: 600; }
-.view-x { opacity: 0.5; font-size: 14px; line-height: 1; }
-.view-x:hover { opacity: 1; color: var(--down); }
-.view-add { height: 24px; width: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
-.view-add:hover { background: var(--hover); color: var(--text); }
-.view-save { height: 24px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; flex: none; }
-.view-save:hover { filter: brightness(1.1); }
 
 /* Bar close countdown under the last price on the price scale, like TradingView */
 .bar-countdown { position: absolute; right: 0; z-index: 3; display: none; pointer-events: none; color: #fff; font-size: 11px; line-height: 16px; height: 16px; padding-left: 7px; font-variant-numeric: tabular-nums; box-sizing: border-box; border-radius: 0 0 2px 2px; }
@@ -1242,3 +1197,62 @@ body.is-standby .cloud-tag { bottom: 64px; }
 .layout-pop .lp-toggle input:checked + b { background: var(--text); }
 .layout-pop .lp-toggle input:checked + b::after { transform: translateX(16px); background: var(--bg); }
 .layout-pop .lp-toggle input:focus-visible + b { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* One right-hand panel for everything (Dec 2026): a title with a close button, the views list,
+   the drawing tools and the tools that used to sit under the charts, which open it wider. */
+.side { container-type: inline-size; }
+.side-head { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); flex: none; font-size: 13px; }
+.side-head button { width: 28px; height: 28px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.side-head button:hover { background: var(--hover); color: var(--text); }
+.side-head svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.rightbar { overflow-y: auto; scrollbar-width: none; padding-bottom: 6px; }
+.rightbar::-webkit-scrollbar { display: none; }
+.rightbar button { flex: none; }
+.rightbar hr { width: 24px; border: 0; border-top: 1px solid var(--border); margin: 4px 0; flex: none; }
+.rightbar button.tool-on { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+@container (max-width: 760px) {
+  .tester { grid-template-columns: 1fr; height: auto; }
+  .tester .left { border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
+  .tester .right { overflow: visible; }
+}
+@media (max-width: 900px) {
+  .main.side-wide:not(.side-closed) .side { width: calc(100vw - 37px) !important; }
+}
+
+/* Views list */
+.vp-row { display: flex; align-items: center; gap: 2px; padding: 2px 6px; border-bottom: 1px solid var(--border); }
+.vp-row.on { background: var(--accent-soft); }
+.vp-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.vp-name b { font-size: 13px; }
+.vp-row.on .vp-name b { color: var(--accent); }
+.vp-name span { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vp-act { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+.vp-name:hover, .vp-act:hover { background: var(--hover); color: var(--text); }
+.vp-act svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.vp-foot { display: flex; gap: 8px; }
+.vp-foot .btn { flex: 1; }
+
+/* Drawing tools list */
+.dp-list { display: flex; flex-direction: column; padding: 4px 6px; }
+.dp-list button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
+.dp-list button:hover { background: var(--hover); }
+.dp-list button.active { color: var(--accent); background: var(--accent-soft); }
+.dp-list svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dp-h { margin: 8px 14px 0; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.dp-keep { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+
+/* The timeframe button: a click opens every timeframe; on a phone, swipe up or down on it */
+.tf-btn { display: inline-flex; align-items: center; gap: 2px; min-width: 50px; justify-content: center; font-weight: 600; touch-action: none; }
+.tf-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.tf-pop .tp-any { display: flex; gap: 6px; margin-top: 8px; }
+.tf-pop .tp-any .in { flex: 1; min-width: 0; }
+.tf-wheel { position: fixed; z-index: 70; width: 84px; height: 150px; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); pointer-events: none; }
+.tf-wheel::before { content: ""; position: absolute; left: 6px; right: 6px; top: 60px; height: 30px; border-radius: 6px; background: var(--accent-soft); }
+.tf-wheel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(var(--panel), transparent 35%, transparent 65%, var(--panel)); }
+.tw-track { position: relative; transition: transform 0.08s; }
+.tw-track div { height: 30px; line-height: 30px; text-align: center; color: var(--muted); font-size: 14px; }
+.tw-track div.on { color: var(--accent); font-weight: 700; }
+
+/* Indicator names cover only their own text, so the chart under them still drags and zooms */
+.legend .row { width: fit-content; max-width: 100%; }
+body.moving-chart, body.moving-chart * { cursor: move !important; user-select: none; }

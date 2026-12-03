@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **334 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **336 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -55,7 +55,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 11. **Views as tabs, and Save with sync**:
     - **Rearrange charts by dragging**: with 2 or more charts, hover a chart to see a handle (six dots) at its top; drag it onto another chart and the two swap places. The layout stays the same, and the new order is saved with the tab. New layout: **3 charts: 2 top, 1 below** (yours), next to the 1 big + 2 right one.
     - **Each device keeps its own tab**: your phone can sit on Mobile while the PC stays on NQ. Switching tabs no longer makes your other devices reload.
-    - Tabs above the charts each hold a set of charts (symbols, timeframes, indicators, layout). Click **+** to add one; double-click a tab to rename it.
+    - Each view holds a set of charts (symbols, timeframes, indicators, layout). They're listed under the star at the top of the right edge (see 28).
     - **Save** puts your views, watchlists, drawings, settings and alerts in your OneDrive, Dropbox or Google Drive folder. Changes follow by themselves a few seconds later.
     - Quant Terminal on another computer with the same folder picks up where you left off when it opens.
     - Your data feed keys never leave the computer they're on.
@@ -77,9 +77,8 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 21. **Candle colours in one click**: the two-candle button next to the chart type opens presets and your own colours, and every chart changes at once (saved and synced). The default is your TradingView look: light cyan up (#80deea), light coral down (#f77c80), wicks a shade apart. The presets are Mine, Soft green/red, Sky/peach, Mint/lavender, Calm grey and Classic. Wicks and borders can be switched on or off there too. Settings has the same colours.
 22. **Clock + Bar Countdown is off your charts**, as in TradingView. It's still in Indicators. Every ORB, GC's included, is the NY open's first 15 minutes (8:30 to 8:44 Chicago).
 23. **Every timeframe from NinjaTrader's list, on any chart**:
-    - **Quick buttons**: 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W and 1M.
-    - **The arrow next to them** opens the full list, in order: Second (1, 2, 3, 4, 5, 10, 15, 30, 60), Minute (1, 2, 3, 4, 5, 10, 15, 30, 60), Day, Week, Month and Year. The one the chart is on is highlighted.
-    - **The box after it** takes any timeframe, in words too: "15 min", "30 sec", "2 hours", "week", "year", or just "5" for 5 minutes.
+    - **One timeframe button** at the top (see 29): a click opens the full list, in order: Second (1, 2, 3, 4, 5, 10, 15, 30, 60), Minute (1, 2, 3, 4, 5, 10, 15, 30, 60), Hour (1, 2, 3, 4, 6, 8, 12), Day, Week, Month and Year. The one the chart is on is highlighted.
+    - **The box at the bottom of the list** takes any timeframe, in words too: "15 min", "30 sec", "2 hours", "week", "year", or just "5" for 5 minutes.
     - **Year charts are new.** Each candle runs January to December.
     - **Second charts on futures** come from NinjaTrader, so they need BRIDGE ON. Without it the chart says so instead of showing nothing.
     - **Fixed on the delayed data**: weekly charts showed monthly candles; November was missing from monthly charts; daily candles in summer time (March to early November) were dated a day early; and after 6pm New York, the day that had just finished was missing.
@@ -93,6 +92,18 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Time: off.** When on, scrolling one chart moves the others to the same moment, each at its own zoom.
     - **Date range: off.** When on, every chart shows exactly the same stretch of time.
     Your switches are saved with your settings. The old 16-chart layout is now the 8-chart one.
+28. **The charts get the whole screen** (3 Dec 2026, after the install):
+    - **No volume bars** under the candles. To add them back: Settings > Volume on the price chart > Show, or the Volume indicator in its own pane. Your PC's saved settings switched over too.
+    - **Everything opens from the icons down the right edge**, in one panel: Views (the star, at the top), Watchlist, Alerts, Drawing tools (the pencil), Order book, Calendar, News, then the Strategy tester, Screener, Heatmap, Seasonals, Financials and Indicator editor, which used to sit under the charts. Those six open the panel wider, about half the screen, and it remembers each width. Click the lit icon again (or the × in the panel's title) to fold it away.
+    - **No more drawing bar on the left or view tabs above the charts.**
+    - **Views**: the star lists NQ, GC and Mobile, with what's in each. Pick one and it opens; the panel goes back the way it was, so the charts keep the room. **+ New view**, rename, delete and **Save** are there too.
+    - **Drawing tools**: the pencil lists every tool with its name. Pick one and the panel goes back the way it was, so you draw on the whole chart; the pencil then shows the tool you're on until you finish (Esc for the cursor). It also has Alert on the drawing you clicked, Delete it, Remove every drawing, and Keep the tool after each drawing.
+    - On a phone the panel opens over the chart (full width for the tester and the other wide ones) and closes after you pick a view or a tool.
+29. **One timeframe button instead of a row of them**: click it for the full list (seconds, minutes, hours, day, week, month, year) and a box to type any. **On the phone, swipe up or down on it**: a small wheel shows 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W, 1M, and the chart changes when you let go. Up goes longer, down shorter.
+30. **Moving and zooming the charts with the mouse**:
+    - **The mouse wheel zooms** anywhere on a chart, over the indicator list too, and still works while a drawing tool is picked.
+    - **Dragging moves the chart through time**, over the indicator names too. Before, the indicator list caught the mouse across the top of each chart (on your NQ charts, most of the top half), so dragging or scrolling there did nothing.
+    - **Ctrl+drag moves the chart any way**, up and down in price as well, even with a drawing tool picked. Double-click the price scale to fit the candles again; a new symbol or timeframe fits them by itself.
 
 ## Still to do, most important first
 
@@ -126,7 +137,7 @@ My personal NinjaTrader account has Level 2 CME data. The bridge is a small add-
    - The **Book** tab matches NinjaTrader's SuperDOM.
    - NQ on the daily chart goes back years.
    - Close NinjaTrader for a moment: the button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
-4. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
+4. Press **Save** (the star at the top of the right edge, then Save). It finds your OneDrive folder by itself and says which one it used.
 5. Link your phone through Tailscale ([PHONE.md](PHONE.md)). It's already on the PC and the phone.
 6. The always-on copy on your paid Google Cloud account ([CLOUD.md](CLOUD.md)), on delayed data, for alerts while the PC is off. Add your Discord link in Settings > Alerts to my phone.
 7. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
