@@ -11,7 +11,7 @@ import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
-import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon } from "../lib/layouts.js";
+import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
@@ -67,6 +67,24 @@ function makePassword() {
   return [...r].map((n, i) => (i && i % 4 === 0 ? "-" : "") + abc[n % abc.length]).join("");
 }
 
+// Each chart in a view gets every indicator any of them has (same settings), in the order they
+// first appear. Indicators a chart already has stay as they are.
+const indKey = (x) => `${x.id}|${JSON.stringify(x.params || {})}`;
+function sameIndicators(panes, from = null) {
+  const all = [];
+  for (const p of from ? [from] : panes) for (const x of p.indicators || []) if (!all.some((y) => indKey(y) === indKey(x))) all.push(x);
+  let added = 0;
+  for (const p of panes) {
+    p.indicators ||= [];
+    for (const x of all)
+      if (!p.indicators.some((y) => indKey(y) === indKey(x))) {
+        p.indicators.push({ ...structuredClone(x), uid: newUid(), hidden: false });
+        added++;
+      }
+  }
+  return added;
+}
+
 function myViews() {
   const chart = (symbol, tf, list) => ({
     symbol,
@@ -84,14 +102,12 @@ function myViews() {
     SATS = ["custom:sats"],
     PIVOTS = ["pivots", { period: "auto" }],
     SR = ["custom:sr-breaks"]; // (my Clock + Bar Countdown panel is in Indicators, on no chart)
+  // every chart in a view carries the same indicators (3 Dec 2026)
+  const ALL = [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS, SVP];
   const three = (symbol) => ({
     layout: "3b",
     active: 2,
-    panes: [
-      chart(symbol, "3m", [UT1, UT300, ORB, SMC, SVP, MSB]),
-      chart(symbol, "5m", [UT1, UT300, SATS, MSB, SMC, ORB, PIVOTS]),
-      chart(symbol, "15m", [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS]),
-    ],
+    panes: [chart(symbol, "3m", ALL), chart(symbol, "5m", ALL), chart(symbol, "15m", ALL)],
   });
   return {
     NQ: three("CME:NQ1!"),
@@ -99,6 +115,23 @@ function myViews() {
     Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS])] },
   };
 }
+// The view open before this one, on this device: the toolbar's ⇄ button and Tab go back to it.
+const lastView = {
+  get() {
+    try {
+      return localStorage.getItem("qt-view-last") || "";
+    } catch {
+      return "";
+    }
+  },
+  set(name) {
+    try {
+      localStorage.setItem("qt-view-last", name);
+    } catch {
+      /* private window */
+    }
+  },
+};
 // Which tab this device shows: kept on the device, so the phone can stay on Mobile while the PC
 // stays on NQ (the tabs themselves are shared and synced).
 const VIEW_KEY = "qt-view";
@@ -118,12 +151,16 @@ const localView = {
     }
   },
 };
-// My watchlist: the CME futures from my TradingView list (2 Dec 2026), in its order. Only markets
-// my NinjaTrader Level 2 data streams live (3 Dec 2026): no stocks, crypto, forex or spot gold.
-// Any other symbol can still be charted by typing it, on delayed data.
-const DEFAULT_WATCHLISTS = {
-  Main: ["CME:NQ1!", "CME:ES1!", "CME:GC1!", "CME:CL1!", "CME:SI1!", "CME:YM1!"],
-};
+// My TradingView watchlist (3 Dec 2026), in its order. Futures are live through the bridge; the
+// stocks, crypto, forex and gold are on their usual public data.
+const TV_WATCHLIST = [
+  "CME:NQ1!", "CME:ES1!", "CME:GC1!", "FX:XAUUSD",
+  "US:TSLA", "US:NVDA", "US:AAPL", "US:AMZN", "US:META", "US:PLTR", "US:MSFT", "US:GOOGL",
+  "BINANCE:BTCUSDT",
+  "CME:CL1!", "CME:SI1!", "CME:YM1!", "CME:ZB1!",
+  "YAHOO:^FTSE", "FX:USDJPY", "FX:EURUSD", "FX:USDCAD",
+];
+const DEFAULT_WATCHLISTS = { Main: TV_WATCHLIST };
 
 class App {
   constructor() {
@@ -179,6 +216,19 @@ class App {
     // Volume bars start hidden (Dec 2026), on copies that saved their settings before too. Show
     // them again from Settings, or add the Volume indicator in its own pane.
     if (!this.settings.volumeHidden1) Object.assign(this.settings, { volume: false, volumeHidden1: true });
+    // Main becomes my whole TradingView watchlist (Dec 2026), in its order; anything I'd added
+    // to Main myself stays, after it.
+    if (!this.settings.tvList1) {
+      const main = this.state.watchlists?.Main || [];
+      this.state.watchlists = { ...this.state.watchlists, Main: [...TV_WATCHLIST, ...main.filter((x) => !TV_WATCHLIST.includes(x))] };
+      this.settings.tvList1 = true;
+    }
+    // Every chart in the NQ and GC views shows all their indicators (Dec 2026): the 3m chart had
+    // fewer than the 5m and 15m ones.
+    if (!this.settings.sameInds1) {
+      for (const name of ["NQ", "GC"]) if (this.state.views?.[name]?.panes?.length > 1) sameIndicators(this.state.views[name].panes);
+      this.settings.sameInds1 = true;
+    }
     this.state.settings = this.settings;
     document.documentElement.dataset.theme = this.settings.theme;
     await this.loadCustomIndicators();
@@ -294,6 +344,7 @@ class App {
         layout: this.state.layout,
         panes: structuredClone(this.state.panes),
         active: this.state.active,
+        sizes: this.gridSizes(),
       };
     this.state.savedAt = Date.now();
   }
@@ -321,13 +372,34 @@ class App {
     s.layout = v.layout || s.layout;
     s.panes = structuredClone(v.panes || s.panes);
     s.active = v.active || 0;
+    s.gridSizes = v.sizes || null;
     this.renderViews();
   }
   // The Views list, at the top of the icons on the right: open one, add one, rename, delete, Save.
   renderViews() {
     this.panels?.refreshPicker("views");
     const b = $('#rightbar [data-side="views"]');
-    if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, or Save`;
+    if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, copy one, or Save`;
+    // the ⇄ button: back to the view you had open before (two "tabs" without the tab bar)
+    const swap = $("#viewSwap");
+    if (swap) {
+      const other = this.otherView();
+      swap.hidden = !other;
+      swap.querySelector("span").textContent = other || "";
+      swap.title = other ? `Switch to ${other} (you're on ${this.state.activeView}). Shortcut: Tab` : "";
+    }
+  }
+  // The view to swap to: the one open before this, or else the next one in the list.
+  otherView() {
+    const names = Object.keys(this.state.views || {});
+    if (names.length < 2) return "";
+    const last = lastView.get();
+    if (last && last !== this.state.activeView && names.includes(last)) return last;
+    return names[(names.indexOf(this.state.activeView) + 1) % names.length];
+  }
+  swapView() {
+    const other = this.otherView();
+    if (other) this.switchView(other);
   }
   viewSummary(v) {
     const panes = v?.panes || [];
@@ -343,6 +415,7 @@ class App {
       .map(
         (n) => `<div class="vp-row ${n === this.state.activeView ? "on" : ""}">
           <button class="vp-name" data-view="${esc(n)}" title="Open ${esc(n)}"><b>${esc(n)}</b><span>${esc(this.viewSummary(this.state.views[n]))}</span></button>
+          <button class="vp-act" data-copy="${esc(n)}" title="Make a copy of ${esc(n)}">${ico('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>')}</button>
           <button class="vp-act" data-rename="${esc(n)}" title="Rename ${esc(n)}">${ico('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/>')}</button>
           ${names.length > 1 ? `<button class="vp-act" data-close="${esc(n)}" title="Delete ${esc(n)}">${ico('<path d="M6 6l12 12M18 6L6 18"/>')}</button>` : ""}
         </div>`,
@@ -361,7 +434,8 @@ class App {
       if (d.view) {
         await this.switchView(d.view);
         this.panels?.pickDone();
-      } else if (d.rename) this.renameView(d.rename);
+      } else if (d.copy) this.copyView(d.copy);
+      else if (d.rename) this.renameView(d.rename);
       else if (d.close) this.deleteView(d.close);
       else if ("add" in d) this.addView();
       else if ("save" in d) this.saveAndSync(t);
@@ -374,11 +448,13 @@ class App {
     if (this.saveTimer) await this.saveNow().catch(() => {});
     this.captureView();
     const v = this.state.views[name];
+    lastView.set(this.state.activeView);
     this.state.activeView = name;
     localView.set(name);
     while (this.panes.length) this.panes.pop().destroy();
     this.state.panes = structuredClone(v.panes || []);
     this.state.active = v.active || 0;
+    this.state.gridSizes = v.sizes || null;
     this.setLayout(v.layout || "1", false);
     this.renderViews();
   }
@@ -393,6 +469,22 @@ class App {
     this.persist();
     this.renderViews();
     this.toast(`New view "${name}": change its charts, and they stay with this tab.`);
+  }
+  // A copy of a view (its charts, layout, timeframes and indicators) under a new name, opened.
+  copyView(name) {
+    let next = `${name} copy`;
+    for (let k = 2; this.state.views[next]; k++) next = `${name} copy ${k}`;
+    next = (prompt(`Name the copy of ${name}`, next) || "").trim().slice(0, 40);
+    if (!next) return;
+    if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
+    if (name === this.state.activeView) this.captureView();
+    const copy = structuredClone(this.state.views[name]);
+    for (const p of copy.panes || []) for (const x of p.indicators || []) x.uid = newUid();
+    this.state.views[next] = copy;
+    this.persist();
+    this.switchView(next);
+    this.panels?.pickDone();
+    this.toast(`Copied ${name} to "${next}", now open.`);
   }
   renameView(name) {
     const next = (prompt("Rename this view", name) || "").trim().slice(0, 40);
@@ -525,12 +617,85 @@ class App {
   // The charts into the layout's grid, in their order (the first one is top left).
   placePanes() {
     const grid = $("#grid");
-    const css = gridCss(layoutOf(this.state.layout));
+    const layout = layoutOf(this.state.layout);
+    const css = gridCss(layout, this.gridSizes());
     grid.style.gridTemplateColumns = css.columns;
     grid.style.gridTemplateRows = css.rows;
     grid.style.gridTemplateAreas = css.areas;
     grid.append(...this.panes.map((p) => p.el)); // moving a chart keeps it as it is
     this.panes.forEach((p, i) => (p.el.style.gridArea = String.fromCharCode(97 + i)));
+    this.addDividers(layout);
+  }
+
+  // How the dividers between this view's charts were dragged, if they were (for this layout).
+  gridSizes() {
+    const g = this.state.gridSizes;
+    return g && g.layout === layoutOf(this.state.layout).id ? g : null;
+  }
+
+  // Dividers between the charts: each chart has one on its right edge and one on its bottom edge
+  // where another chart sits next to it. Drag one to make the charts on either side wider or
+  // taller (mouse or finger); double-click it to make them all the same size again. Saved with
+  // the view.
+  addDividers(layout) {
+    const cols = layout.rows[0].split(" ").length,
+      rows = layout.rows.length;
+    const cells = cellsOf(layout);
+    this.panes.forEach((p, i) => {
+      p.el.querySelectorAll(":scope > .pane-split").forEach((x) => x.remove());
+      const [r, c, rs, cs] = cells[i] || [0, 0, 1, 1];
+      if (c + cs < cols) p.el.append(this.divider("x", c + cs));
+      if (r + rs < rows) p.el.append(this.divider("y", r + rs));
+    });
+  }
+  divider(axis, k) {
+    const el = document.createElement("div");
+    el.className = `pane-split ${axis}`;
+    el.title = "Drag to resize the charts, double-click to make them the same size";
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      const grid = $("#grid");
+      const px = (a) => getComputedStyle(grid)[a === "x" ? "gridTemplateColumns" : "gridTemplateRows"].split(" ").map(parseFloat);
+      const start = axis === "x" ? e.clientX : e.clientY,
+        tracks = px(axis);
+      document.body.classList.add(`resizing-${axis}`);
+      el.classList.add("on");
+      let next = null;
+      const move = (ev) => {
+        next = dragTracks(tracks, k, (axis === "x" ? ev.clientX : ev.clientY) - start);
+        grid.style[axis === "x" ? "gridTemplateColumns" : "gridTemplateRows"] = next.map((v) => `minmax(0, ${v}fr)`).join(" ");
+      };
+      const up = () => {
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+        document.body.classList.remove(`resizing-${axis}`);
+        el.classList.remove("on");
+        if (!next) return;
+        const other = axis === "x" ? "y" : "x";
+        const rest = normTracks(px(other)); // the other way as it is now
+        const old = this.gridSizes();
+        this.state.gridSizes = {
+          layout: layoutOf(this.state.layout).id,
+          cols: axis === "x" ? next : old?.cols || rest,
+          rows: axis === "y" ? next : old?.rows || rest,
+        };
+        this.persist();
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.state.gridSizes = null;
+      this.placePanes();
+      this.persist();
+    });
+    return el;
   }
 
   // A handle at the top of each chart: drag it onto another chart and the two swap places, so a
@@ -601,6 +766,7 @@ class App {
   buildToolbar() {
     // One timeframe button: a click opens every timeframe; on a phone, a swipe up or down on it
     // steps through the common ones
+    $("#viewSwap").onclick = () => this.swapView();
     $("#tfBtn").onclick = (e) => {
       e.stopPropagation();
       if (this.tfSwiped) return;
@@ -843,7 +1009,7 @@ class App {
       "Indicators",
       `<input class="search-in" id="indQ" placeholder="Search ${INDICATORS.length} indicators…" autocomplete="off"><div class="list" id="indList"></div>`,
       {
-        foot: '<span class="hint-text" style="margin-right:auto">No limit per chart. Write your own in the Indicator editor tab.</span><button class="btn" data-new>New custom indicator</button>',
+        foot: `<span class="hint-text" style="margin-right:auto">No limit per chart. Write your own in the Indicator editor tab.</span>${this.panes.length > 1 ? '<button class="btn" data-every title="Add this chart\'s indicators, with their settings, to every other chart in this view">Copy to every chart</button>' : ""}<button class="btn" data-new>New custom indicator</button>`,
       },
     );
     const q = card.querySelector("#indQ"),
@@ -881,6 +1047,14 @@ class App {
       this.closeModal();
       this.panels.showBottom("editor");
     };
+    card.querySelector("[data-every]")?.addEventListener("click", () => {
+      const others = this.panes.filter((p) => p !== this.active);
+      const n = sameIndicators(others.map((p) => p.cfg), this.active.cfg);
+      for (const p of others) p.render(false);
+      this.persist();
+      this.closeModal();
+      this.toast(n ? `Every chart in this view now has this chart's ${this.active.cfg.indicators.length} indicators.` : "Every chart already has them.");
+    });
     draw();
     q.focus();
   }
@@ -1017,7 +1191,8 @@ class App {
     </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button></p>
     ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
-    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>` : ""}`,
+    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>` : ""}
+    <h4>About the charts</h4><p class="hint-text">Charts drawn with <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>, Copyright (c) 2026 <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView, Inc.</a>, under the Apache 2.0 licence.</p>`,
       { foot: '<button class="btn" data-reset>My default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
@@ -1236,7 +1411,8 @@ class App {
           <label>Down<input type="color" data-k="down" value="${L.down}"></label>
           <label>wick<input type="color" data-k="wickDown" value="${L.wickDown}"></label>
         </div>
-        <div class="cp-row"><label><input type="checkbox" data-t="wicks" ${L.wicks ? "checked" : ""}> Wicks</label><label><input type="checkbox" data-t="borders" ${L.borders ? "checked" : ""}> Borders</label>${look.borders ? `<label>Up border<input type="color" data-k="borderUp" value="${L.borderUp}"></label><label>Down<input type="color" data-k="borderDown" value="${L.borderDown}"></label>` : ""}</div>`;
+        <div class="cp-row"><label><input type="checkbox" data-t="wicks" ${L.wicks ? "checked" : ""}> Wicks</label><label><input type="checkbox" data-t="borders" ${L.borders ? "checked" : ""}> Borders</label>${look.borders ? `<label>Up border<input type="color" data-k="borderUp" value="${L.borderUp}"></label><label>Down<input type="color" data-k="borderDown" value="${L.borderDown}"></label>` : ""}</div>
+        <div class="cp-row cp-hide"><label title="Hide the chart's own candles, for example when an indicator draws its own (LinReg Candles)"><input type="checkbox" data-show-candles ${this.settings.hideCandles ? "" : "checked"}> Standard candles</label></div>`;
       pop.querySelectorAll("[data-preset]").forEach((b) => {
         b.onclick = () => {
           const { name, ...colours } = CANDLE_PRESETS[+b.dataset.preset];
@@ -1249,6 +1425,11 @@ class App {
       pop.querySelectorAll("input[data-t]").forEach((inp) => {
         inp.onchange = () => this.setCandleLook({ [inp.dataset.t]: inp.checked });
       });
+      pop.querySelector("[data-show-candles]").onchange = (e) => {
+        this.settings.hideCandles = !e.target.checked;
+        this.persist();
+        for (const p of this.panes) p.showCandles();
+      };
     };
     this.renderCandlePop();
     this.candlePopOff = popUnder(pop, $("#candleBtn"), () => this.closeCandleColors());
@@ -1541,6 +1722,12 @@ class App {
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Tab" && !e.shiftKey && $("#modal").classList.contains("hidden") && !document.activeElement?.closest?.(".side, .candle-pop, .tf-menu")) {
+        e.preventDefault();
+        document.activeElement?.blur?.();
+        this.swapView();
+        return;
+      }
       if (
         (e.key === "Delete" || e.key === "Backspace") &&
         this.active?.deleteSelectedDrawing()
@@ -1612,10 +1799,13 @@ class App {
     const es = new EventSource("/api/events");
     es.addEventListener("alert", (m) => {
       const e = JSON.parse(m.data);
-      this.toast(`Alert: ${e.text}`, "alert", 12000);
-      this.beep();
-      if ("Notification" in window && Notification.permission === "granted")
-        new Notification("Quant Terminal alert", { body: e.text });
+      // a Discord-only alert stays quiet here once it's sent; if sending failed it pops up anyway
+      if (!(e.quiet && e.webhook === "sent")) {
+        this.toast(`Alert: ${e.text}`, "alert", 12000);
+        this.beep();
+        if ("Notification" in window && Notification.permission === "granted")
+          new Notification("Quant Terminal alert", { body: e.text });
+      }
       this.panels?.onAlertFired?.(e);
     });
   }

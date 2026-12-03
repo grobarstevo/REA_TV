@@ -352,13 +352,11 @@ body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
   pointer-events: auto;
   cursor: pointer;
 }
-.legend .ohlc span {
-  margin-right: 6px;
-}
-.legend .ohlc b {
-  font-weight: 400;
-  color: var(--muted);
-  margin-right: 2px;
+.legend .delayed-tag {
+  font-size: 11px;
+  color: var(--gold, #f7a600);
+  pointer-events: auto;
+  cursor: help;
 }
 .legend .ind {
   pointer-events: auto;
@@ -1266,3 +1264,34 @@ body.is-standby .cloud-tag { bottom: 64px; }
 /* Indicator names cover only their own text, so the chart under them still drags and zooms */
 .legend .row { width: fit-content; max-width: 100%; }
 body.moving-chart, body.moving-chart * { cursor: move !important; user-select: none; }
+
+/* ⇄ back to the view you had open before: a second "tab" without the tab bar (desktop only) */
+.view-swap { gap: 4px; font-weight: 600; }
+.view-swap[hidden] { display: none !important; }
+.view-swap svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 700px) { .view-swap { display: none !important; } }
+
+/* The panel and its icons on the left (Dec 2026): icons at the left edge, the panel next to them,
+   then the charts. Its resize handle is on its right edge. */
+.main > .rightbar { order: -2; border-left: 0; border-right: 1px solid var(--border); }
+.main > .side { order: -1; border-left: 0; border-right: 1px solid var(--border); position: relative; }
+.main > .center { order: 0; }
+.resize-x.at-end { left: auto; right: -3px; }
+@media (max-width: 900px) {
+  .main:not(.side-closed) .side { right: auto; left: 37px; }
+}
+
+/* Dividers between the charts in a multi-chart view: drag to resize, double-click to even out */
+.pane-split { position: absolute; z-index: 25; touch-action: none; }
+.pane-split.x { top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; }
+.pane-split.y { left: 0; right: 0; bottom: 0; height: 6px; cursor: row-resize; }
+.pane-split:hover, .pane-split.on { background: rgba(41, 98, 255, 0.45); }
+.resizing-x .pane, .resizing-y .pane { pointer-events: none; }
+.resizing-x .pane-split.on, .resizing-y .pane-split.on { pointer-events: auto; }
+@media (max-width: 700px) { .pane-split.x { width: 12px; } .pane-split.y { height: 12px; } }
+
+.check-row { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 13px; color: var(--muted); cursor: pointer; }
+
+/* alert cards: what it is on top, its buttons underneath (room for the text in a narrow panel) */
+.alert-card .top { flex-direction: column; align-items: stretch; gap: 6px; }
+.alert-card .top > .row-flex { justify-content: flex-start; }

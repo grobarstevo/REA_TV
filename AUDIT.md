@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **349 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **353 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -55,7 +55,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 11. **Views as tabs, and Save with sync**:
     - **Rearrange charts by dragging**: with 2 or more charts, hover a chart to see a handle (six dots) at its top; drag it onto another chart and the two swap places. The layout stays the same, and the new order is saved with the tab. New layout: **3 charts: 2 top, 1 below** (yours), next to the 1 big + 2 right one.
     - **Each device keeps its own tab**: your phone can sit on Mobile while the PC stays on NQ. Switching tabs no longer makes your other devices reload.
-    - Each view holds a set of charts (symbols, timeframes, indicators, layout). They're listed under the star at the top of the right edge (see 28).
+    - Each view holds a set of charts (symbols, timeframes, indicators, layout). They're listed under the star at the top of the left edge (see 28 and 32).
     - **Save** puts your views, watchlists, drawings, settings and alerts in your OneDrive, Dropbox or Google Drive folder. Changes follow by themselves a few seconds later.
     - Quant Terminal on another computer with the same folder picks up where you left off when it opens.
     - Your data feed keys never leave the computer they're on.
@@ -112,6 +112,20 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **How they get in**: share this PC with them in Tailscale (admin page, **…** next to the PC, **Share…**), they accept with their own Tailscale account, then open the same `https://…ts.net` address and sign in. Share only the PC, not the cloud copy (it has no sign-in).
     - **New password** signs them out everywhere until they use it; **Remove** stops them at once. Five wrong passwords lock a name for 15 minutes. Passwords are kept only as scrambled hashes.
     - This PC's own scripts (stop, launch, remote) carry a key from the `data` folder instead of signing in.
+32. **Your list from 3 Dec 2026** (after using it on the PC):
+    - **The panel and its icons are on the left** now, the charts on the right. Drag the panel's right edge to resize it.
+    - **Click and drag moves the chart any way**, through time and up and down in price, like TradingView. No Ctrl needed (Ctrl+drag still works, even with a drawing tool picked). A drawing under the mouse moves the drawing instead. Double-click the price scale to fit the candles again.
+    - **Smoother live candles**: with the bridge on, charts refresh twice a second (was once) and the last candle glides to each new price instead of jumping.
+    - **The chart's name shows just the symbol and timeframe**: no open, high, low and close. "delayed" shows next to it only when that chart really is delayed. A chart that loaded from Yahoo while the bridge was starting up used to keep saying so with the bridge on; now it reloads from the bridge as soon as the bridge answers.
+    - **No TradingView logo** on the charts. The chart library is credited in Settings > About the charts instead, as its licence asks.
+    - **Every chart in NQ and GC has every indicator** (the 3m chart had 6 of them, the 5m 7, the 15m 8; now all 9 on each, Session Volume Profile included). Indicators > **Copy to every chart** does the same for any view.
+    - **Double-click an indicator** for its settings: its name in the list at the top left, or its line on the chart.
+    - **Resize the charts in a multi-chart view**: drag the line between two charts. Double-click it to make them the same size again. Saved with the view.
+    - **Copy a view**: the copy icon next to each view in the Views list.
+    - **Two "tabs" without the tab bar**: the ⇄ button next to the timeframe shows the view you had open before; click it (or press Tab) to flip between the two. For two real windows, press Ctrl+N in the installed app.
+    - **Hide the standard candles**: the candle button > untick **Standard candles** (every chart), for when an indicator draws its own.
+    - **Your TradingView watchlist**: Main now has all 21 symbols in TradingView's order (NQ, ES, GC, XAUUSD, TSLA, NVDA, AAPL, AMZN, META, PLTR, MSFT, GOOGL, BTC, CL, SI, YM, ZB, FTSE, USDJPY, EURUSD, USDCAD). Anything you'd added to Main stays, after them. BTC is Binance's BTCUSDT, which updates live. The coloured flags weren't copied.
+    - **Your 8 UT Bot alerts**: UT Bot (2, 1) Buy and Sell on NQ and gold, 3m and 5m, once per minute, no expiry, to your Discord only (no pop-up or sound unless sending fails). The gold ones were on GCG2026 on TradingView, a contract that expired in February, so they're on GC1! (the front month). Paste your Discord link in Settings > Alerts to my phone. **Pop-ups on/off** on each alert, and the same choice in Create alert.
 
 ## Still to do, most important first
 
@@ -145,7 +159,7 @@ My personal NinjaTrader account has Level 2 CME data. The bridge is a small add-
    - The **Book** tab matches NinjaTrader's SuperDOM.
    - NQ on the daily chart goes back years.
    - Close NinjaTrader for a moment: the button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
-4. Press **Save** (the star at the top of the right edge, then Save). It finds your OneDrive folder by itself and says which one it used.
+4. Press **Save** (the star at the top of the left edge, then Save). It finds your OneDrive folder by itself and says which one it used.
 5. Link your phone through Tailscale ([PHONE.md](PHONE.md)). It's already on the PC and the phone.
 6. The always-on copy on your paid Google Cloud account ([CLOUD.md](CLOUD.md)), on delayed data, for alerts while the PC is off. Add your Discord link in Settings > Alerts to my phone.
 7. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.

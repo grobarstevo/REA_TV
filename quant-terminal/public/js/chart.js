@@ -1,5 +1,5 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
-import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
+import { api, fmtPrice, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
 import { sessionOf, wallTime, anchorOf, barEnd } from "../lib/sessions.js";
 import {
@@ -195,6 +195,7 @@ export class ChartPane {
     const L = this.look();
     return {
       layout: {
+        attributionLogo: false, // credited in Settings > About the charts, as the library's licence asks
         background: { type: "solid", color: L.bg },
         textColor: css("--text"),
         fontSize: 11,
@@ -266,20 +267,40 @@ export class ChartPane {
     });
     this.chartEl.addEventListener("mousemove", (e) => (this.mods = e), true);
     this.chartEl.addEventListener("mousedown", (e) => this.startDrag(e), true);
-    // Ctrl+drag (Cmd on a Mac) moves the chart any way you like, price included, anywhere on it:
-    // over the indicator list, or with a drawing tool picked.
+    // Click and drag moves the chart any way you like, through time and up and down in price, as
+    // on TradingView: anywhere on the candles, over the indicator list too. A drawing under the
+    // mouse moves the drawing instead. Ctrl+drag (Cmd on a Mac) moves the chart even with a
+    // drawing tool picked. On a phone, the chart's own touch handling stays.
+    this.el.addEventListener("touchstart", () => (this.touchedAt = Date.now()), { passive: true, capture: true });
     this.el.addEventListener(
       "mousedown",
       (e) => {
-        if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || e.target.closest("button, input, select, .pane-grip")) return;
+        if (e.button !== 0 || e.target.closest("button, input, select, .pane-grip")) return;
+        if (Date.now() - (this.touchedAt || 0) < 1000) return; // the mouse event a tap makes
+        const ctrl = e.ctrlKey || e.metaKey;
+        if (!ctrl && this.app.tool !== "cursor") return; // drawing tools use the mouse themselves
         const r = this.chartEl.getBoundingClientRect();
-        if (e.clientX < r.left || e.clientY < r.top || e.clientX > r.left + this.chart.timeScale().width() || e.clientY > r.top + this.chart.panes()[0].getHeight()) return;
+        const x = e.clientX - r.left,
+          y = e.clientY - r.top;
+        if (x < 0 || y < 0 || x > this.chart.timeScale().width() || y > this.chart.panes()[0].getHeight()) return;
+        if (!ctrl) {
+          const d = this.drawings;
+          if ((d.selected && d.handleAt(d.selected, x, y) >= 0) || d.hitTest(x, y)) return; // startDrag moves it
+        }
         e.preventDefault();
         e.stopPropagation();
         this.freeMove(e);
       },
       true,
     );
+    // Double-click an indicator's line on the chart for its settings.
+    this.chartEl.addEventListener("dblclick", (e) => {
+      if (this.app.tool !== "cursor") return;
+      const ind = this.indicatorOfSeries(this.hoveredSeries);
+      if (!ind) return;
+      e.preventDefault();
+      this.app.openIndicatorSettings(this, ind);
+    });
     // The indicator list sits on the chart: scrolling over it zooms the chart, and dragging its
     // names moves the chart, as anywhere else. Only its buttons are its own.
     const canvasUnder = (e) => document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.tagName === "CANVAS" && this.chartEl.contains(x));
@@ -304,6 +325,11 @@ export class ChartPane {
     this.makeMainSeries();
   }
 
+  // Standard candles on or off (every chart), keeping everything else as it is.
+  showCandles() {
+    this.main?.applyOptions({ visible: !this.app.settings.hideCandles });
+  }
+
   applyTheme() {
     this.chart.applyOptions(this.themeOptions());
     this.mainType = null;
@@ -325,7 +351,9 @@ export class ChartPane {
     const { up, down } = L,
       accent = css("--accent");
     const t = this.cfg.type;
-    const common = { priceLineVisible: L.priceLine, lastValueVisible: true };
+    // the chart's own candles can be hidden (the candle button's "Standard candles" box), e.g. under
+    // an indicator that draws its own
+    const common = { priceLineVisible: L.priceLine, lastValueVisible: true, visible: !this.app.settings.hideCandles };
     if (t === "bars")
       this.main = this.chart.addSeries(LW.BarSeries, {
         ...common,
@@ -603,6 +631,8 @@ export class ChartPane {
       });
     this.main.setData(this.shown.map((b) => this.pointFor(b)));
     this.volume?.setData(this.shown.map((b) => this.volPoint(b)));
+    cancelAnimationFrame(this.glideFrame); // the chart is drawn afresh: nothing left to glide
+    this.glideAt = this.shown.length ? this.pointFor(this.shown.at(-1)) : null;
     this.chart.applyOptions({
       timeScale: {
         timeVisible: isIntraday(this.cfg.tf),
@@ -910,7 +940,15 @@ export class ChartPane {
   }
 
   // ---------- legend ----------
+  // The indicator a series on the chart belongs to (for double-click), or null.
+  indicatorOfSeries(series) {
+    if (!series) return null;
+    for (const [uid, list] of this.indSeries) if (list.includes(series)) return this.cfg.indicators.find((x) => x.uid === uid) || null;
+    return null;
+  }
+
   onCrosshair(p) {
+    this.hoveredSeries = p.hoveredSeries || null;
     if (this.app.tool !== "cursor" && this.drawings.temp && p.point) {
       const pts = this.drawings.temp.points;
       const pt = this.adjustPoint(this.pointAt(p), pts.at(-2), this.mods);
@@ -932,17 +970,13 @@ export class ChartPane {
   updateLegend(index = null) {
     const n = this.shown.length;
     const i = index ?? n - 1;
-    const b = this.shown[i],
-      prev = this.shown[i - 1];
-    const chg = b && prev ? ((b.close - prev.close) / prev.close) * 100 : null;
-    const cls = chg == null ? "" : chg >= 0 ? "up" : "down";
-    const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf} · ${this.provider || exchange(this.cfg.symbol)}`;
-    // Notes about the data (delayed, which contract, a fallback) show when you hover the chart's
-    // name; the chart itself only shows what you put there. The BRIDGE button says live or delayed.
+    // Just the symbol and timeframe (no open, high, low, close). Where the data comes from shows
+    // only when it's delayed (the bridge is off, or for someone you let in); the notes
+    // about it show when you hover the name.
+    const delayed = /delayed/i.test(this.provider || "");
+    const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf}`;
     const tip = [...(this.notes || []), "Click to change the symbol"].join("\n");
-    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span>`;
-    if (b)
-      html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
+    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span>${delayed ? `<span class="delayed-tag" title="${esc(tip)}">delayed</span>` : ""}`;
     html += "</div>";
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.
@@ -979,6 +1013,12 @@ export class ChartPane {
     }
     if (!folded) html += toggle;
     this.legendEl.innerHTML = html;
+    this.legendEl.ondblclick = (e) => {
+      if (e.target.closest("button")) return;
+      const uid = e.target.closest("[data-uid]")?.dataset.uid;
+      const ind = this.cfg.indicators.find((x) => x.uid === uid);
+      if (ind) this.app.openIndicatorSettings(this, ind);
+    };
     this.legendEl.onclick = (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
@@ -1169,7 +1209,7 @@ export class ChartPane {
     window.addEventListener("mouseup", up);
   }
 
-  // Ctrl+drag: the chart follows the mouse, sideways through time and up and down in price. Moving
+  // Dragging: the chart follows the mouse, sideways through time and up and down in price. Moving
   // the price lets go of the automatic fit; double-click the price scale (or change symbol or
   // timeframe) to fit the candles again.
   freeMove(e) {
@@ -1206,7 +1246,14 @@ export class ChartPane {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       document.body.classList.remove("moving-chart");
-      if (!moved) return;
+      if (!moved) {
+        // a plain click: what a click on the chart does (with the cursor, select or let go of a drawing)
+        const r = this.chartEl.getBoundingClientRect();
+        const x = x0 - r.left,
+          y = y0 - r.top;
+        if (this.app.tool === "cursor") this.onClick({ point: { x, y }, logical: ts.coordinateToLogical(x), paneIndex: 0, mods: e });
+        return;
+      }
       // the click that ends a drag doesn't place a drawing point
       const eat = (ev) => {
         ev.stopPropagation();
@@ -1301,9 +1348,10 @@ export class ChartPane {
   }
 
   poll() {
-    // NinjaTrader runs on this computer, so its charts can refresh every second.
+    // NinjaTrader runs on this computer, so its charts can refresh twice a second (the last
+    // candle glides between them).
     const kind = this.provider === "NinjaTrader"
-      ? 1000
+      ? 500
       : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(
             exchange(this.cfg.symbol),
           )
@@ -1318,6 +1366,9 @@ export class ChartPane {
           this.app.toast(`${ticker(this.cfg.symbol)} rolled to ${r.contract}.`);
           return this.load({ keepView: true });
         }
+        // The source changed (the bridge came on after this chart loaded from Yahoo, or went off):
+        // reload all of it, so the history and the label come from one place.
+        if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return this.load({ keepView: true });
         this.merge(r.candles);
       } catch {
         /* keep trying */
@@ -1368,7 +1419,7 @@ export class ChartPane {
       this.shown = this.bars;
       if (this.times.at(-1) !== this.toChart(last.time))
         this.times.push(this.toChart(last.time));
-      this.main.update(this.pointFor(last));
+      this.glide(this.pointFor(last));
       this.volume?.update(this.volPoint(last));
     }
     const now = Date.now();
@@ -1383,6 +1434,38 @@ export class ChartPane {
         this.updateLegend();
       } else this.render(false);
     }
+  }
+
+  // The latest candle glides to each new price over a third of a second instead of jumping, so
+  // the chart moves the way prices do. Only the drawing glides: the bar, the indicators and the
+  // alerts have the new price at once.
+  glide(to) {
+    cancelAnimationFrame(this.glideFrame);
+    const key = "close" in to ? "close" : "value";
+    const from = this.glideAt;
+    const same = from && from.time === to.time && Number.isFinite(from[key]) && Number.isFinite(to[key]);
+    if (!same || from[key] === to[key] || document.hidden || this.replay) {
+      this.main.update(to);
+      this.glideAt = to;
+      return;
+    }
+    const start = performance.now(),
+      MS = 320,
+      a = from[key],
+      b = to[key];
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / MS);
+      const v = a + (b - a) * (1 - (1 - t) ** 3); // eases out
+      const p = t >= 1 ? to : key === "close" ? { ...to, close: v, high: Math.max(from.high, v), low: Math.min(from.low, v) } : { ...to, value: v };
+      try {
+        this.main.update(p);
+      } catch {
+        return; // the chart was rebuilt meanwhile
+      }
+      this.glideAt = p;
+      if (t < 1) this.glideFrame = requestAnimationFrame(step);
+    };
+    this.glideFrame = requestAnimationFrame(step);
   }
 
   // ---------- bar replay ----------

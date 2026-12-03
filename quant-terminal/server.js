@@ -710,6 +710,8 @@ if (isMain) {
   const url = `http://localhost:${port}`;
   // The cloud copy's alerts wait while the PC answers; the two keep each other up to date.
   alerts.setGate(peer.alertsShouldRun);
+  const seeded = alerts.seedMyAlerts();
+  if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();
   peer.startPeerSync(() => alerts.reload());
   if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);

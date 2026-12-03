@@ -144,6 +144,9 @@ export function add(input) {
     trigger: input.trigger || "once",
     webhook: input.webhook || "",
     message: input.message || "",
+    // quiet: sent to your Discord (Settings > Alerts to my phone) and the alert's own link only, with
+    // no pop-up or sound in the app, unless sending fails
+    quiet: input.quiet ? true : undefined,
     active: true,
     createdAt: new Date().toISOString(),
     lastBar: null,
@@ -164,6 +167,46 @@ export function update(id, patch) {
   Object.assign(a, change, { id });
   save();
   return a;
+}
+
+// My TradingView alerts (3 Dec 2026), loaded once: UT Bot (2, 1) "UT BOT Buy" and "UT BOT Sell"
+// on NQ and gold, 3 and 5 minutes, once per minute, no expiry, to my Discord only. On TradingView
+// the gold ones were on GCG2026, a contract that expired in February 2026, so here they're on GC1!
+// (the front month). Delete or change them like any other; they don't come back.
+export const MY_TV_ALERTS = ["CME:NQ1!", "CME:GC1!"].flatMap((symbol) =>
+  ["3m", "5m"].flatMap((tf) =>
+    ["Buy", "Sell"].map((side) => ({
+      symbol,
+      tf,
+      left: `ut.${side.toLowerCase()}`,
+      op: ">",
+      right: 0,
+      indicators: { ut: { id: "custom:ut-bot", params: { keyValue: 2, atrPeriod: 1 } } },
+      trigger: "oncePerMinute",
+      message: `UT BOT ${side} · {{ticker}} {{interval}} at {{close}}`,
+      quiet: true,
+    })),
+  ),
+);
+export function seedMyAlerts() {
+  const done = store.read("seeded", {}) || {};
+  if (done.tvAlerts1) return 0;
+  let added = 0;
+  for (const want of MY_TV_ALERTS) {
+    const have = alerts.some(
+      (a) => !a.user && a.symbol === want.symbol && a.tf === want.tf && conditionsOf(a)[0]?.left === want.left && a.indicators?.ut?.id === "custom:ut-bot",
+    );
+    if (have) continue;
+    try {
+      people.runAs(people.OWNER, () => add(want));
+      added++;
+    } catch (e) {
+      console.error(`Couldn't add the alert ${want.message} on ${want.symbol} ${want.tf}: ${e.message}`);
+      return added; // try again next start (the UT Bot indicator may not be loaded yet)
+    }
+  }
+  store.write("seeded", { ...done, tvAlerts1: true });
+  return added;
 }
 
 export function remove(id) {
@@ -233,6 +276,7 @@ async function fire(a, bar, price, symbol = a.symbol) {
     barTime: bar.time,
     at: new Date().toISOString(),
     user: a.user || "owner",
+    quiet: !!a.quiet,
   };
   a.fired += 1;
   a.lastFiredAt = event.at;

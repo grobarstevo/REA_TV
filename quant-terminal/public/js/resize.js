@@ -20,10 +20,11 @@ function save(key, v) {
   try { localStorage.setItem(key, String(v)); } catch { /* storage off */ }
 }
 
-// axis "y": handle on the panel's top edge, dragging up makes it taller. axis "x": handle on the left edge.
+// axis "y": handle on the panel's top edge, dragging up makes it taller. axis "x": handle on the left
+// edge, dragging left makes it wider; with edge "end", on the right edge (a panel on the left side).
 // `key` and `limits` can be functions, for a panel whose size depends on what it shows; reset()
 // puts back the size saved for what it shows now.
-export function makeResizable(panel, container, { axis, key: keyOf, limits: limitsOf, onResize }) {
+export function makeResizable(panel, container, { axis, edge = "start", key: keyOf, limits: limitsOf, onResize }) {
   const key = () => (typeof keyOf === "function" ? keyOf() : keyOf);
   const limits = () => (typeof limitsOf === "function" ? limitsOf() : limitsOf);
   const prop = axis === "y" ? "height" : "width";
@@ -33,7 +34,7 @@ export function makeResizable(panel, container, { axis, key: keyOf, limits: limi
   reset();
 
   const handle = document.createElement("div");
-  handle.className = `resize-handle resize-${axis}`;
+  handle.className = `resize-handle resize-${axis}${edge === "end" ? " at-end" : ""}`;
   handle.title = "Drag to resize, double-click to reset";
   panel.prepend(handle);
 
@@ -46,7 +47,7 @@ export function makeResizable(panel, container, { axis, key: keyOf, limits: limi
     document.body.classList.add(`resizing-${axis}`);
     const move = (ev) => {
       const now = axis === "y" ? ev.clientY : ev.clientX;
-      apply(startSize + (start - now));
+      apply(startSize + (edge === "end" ? now - start : start - now));
       onResize?.();
     };
     const up = () => {

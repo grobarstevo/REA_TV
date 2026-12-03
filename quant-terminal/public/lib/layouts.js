@@ -63,14 +63,38 @@ export function cellsOf(layout) {
   return out;
 }
 
-// The layout as CSS grid settings.
-export function gridCss(layout) {
-  const cols = layout.rows[0].split(" ").length;
+// The layout as CSS grid settings. `sizes` ({ cols, rows }, relative widths and heights) is how
+// you dragged the dividers between the charts; without it, every column and row is the same size.
+export function gridCss(layout, sizes = null) {
+  const cols = layout.rows[0].split(" ").length,
+    rows = layout.rows.length;
+  const track = (list, n) =>
+    Array.isArray(list) && list.length === n && list.every((v) => Number.isFinite(v) && v > 0)
+      ? list.map((v) => `minmax(0, ${+v.toFixed(4)}fr)`).join(" ")
+      : `repeat(${n}, minmax(0, 1fr))`;
   return {
-    columns: `repeat(${cols}, minmax(0, 1fr))`,
-    rows: `repeat(${layout.rows.length}, minmax(0, 1fr))`,
+    columns: track(sizes?.cols, cols),
+    rows: track(sizes?.rows, rows),
     areas: layout.rows.map((r) => `"${r}"`).join(" "),
   };
+}
+
+// Dragging the divider between track k-1 and track k by `delta` px: those two trade size, neither
+// smaller than `min` px. Returns the new sizes as fractions that add up to the number of tracks.
+export function dragTracks(px, k, delta, min = 80) {
+  const t = px.slice();
+  const d = Math.max(min - t[k - 1], Math.min(t[k] - min, delta));
+  if (t[k - 1] + t[k] >= 2 * min) {
+    t[k - 1] += d;
+    t[k] -= d;
+  }
+  return normTracks(t);
+}
+
+// Track sizes in px as fractions that add up to the number of tracks.
+export function normTracks(px) {
+  const sum = px.reduce((a, b) => a + b, 0) || 1;
+  return px.map((v) => +((v / sum) * px.length).toFixed(4));
 }
 
 // A small picture of the layout, for its button.

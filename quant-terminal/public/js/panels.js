@@ -213,7 +213,7 @@ export function initPanels(app) {
   let sideTab = "watchlist",
     bottomTab = "tester";
   const P = {};
-  // Everything opens in the panel on the right, from the icons down the right edge, so the charts
+  // Everything opens in the panel on the left, from the icons down the left edge, so the charts
   // keep the whole screen. The tools that used to sit under the charts open it wider.
   const WIDE = { tester: "Strategy tester", screener: "Screener", heatmap: "Heatmap", seasonals: "Seasonals", financials: "Financials", editor: "Indicator editor" };
   const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
@@ -225,14 +225,16 @@ export function initPanels(app) {
   const sideOpen = () => !mainEl.classList.contains("side-closed");
   const bottomOpen = () => sideOpen() && isWide(sideTab);
   const redraw = () => { if (bottomTab === "heatmap" && bottomOpen()) drawHeatmap(); };
+  // the panel sits on the left (Dec 2026): its handle is on its right edge
   const sizer = makeResizable(sideEl, mainEl, {
     axis: "x",
+    edge: "end",
     key: () => (isWide(sideTab) ? "qt-tool-width" : "qt-side-width"),
     limits: () => (isWide(sideTab) ? LIMITS.tool() : LIMITS.side),
     onResize: redraw,
   });
 
-  // ---------- the icons down the right edge ----------
+  // ---------- the icons down the left edge ----------
   // One opens its panel, the same one again closes it (as on TradingView). Open or closed is
   // remembered on this device; on a narrow screen the panel opens over the charts and starts closed.
   const paintRightbar = () =>
@@ -500,7 +502,7 @@ export function initPanels(app) {
       list
         .map(
           (a) =>
-            `<div class="card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || a.trigger} · no expiry${a.webhook ? " · webhook" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
+            `<div class="card alert-card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || a.trigger} · no expiry${a.webhook ? " · webhook" : ""}${a.quiet ? " · Discord only" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="quiet" title="${a.quiet ? "It goes to your Discord only. Click to also pop up with a sound here" : "It pops up here with a sound, and goes to your Discord. Click for Discord only"}">${a.quiet ? "Pop-ups off" : "Pop-ups on"}</button><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
       '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
@@ -518,6 +520,7 @@ export function initPanels(app) {
       const id = btn.closest("[data-id]").dataset.id;
       const a = list.find((x) => x.id === id);
       if (btn.dataset.act === "del") await api.del(`/api/alerts/${id}`);
+      if (btn.dataset.act === "quiet") await api.patch(`/api/alerts/${id}`, { quiet: !a.quiet });
       if (btn.dataset.act === "toggle")
         await api.patch(`/api/alerts/${id}`, {
           active: !a.active,
@@ -528,7 +531,9 @@ export function initPanels(app) {
     };
   }
   function describeAlert(a) {
-    if (a.message) return a.message;
+    // the message, without its {{placeholders}} (filled in only when it fires)
+    const msg = String(a.message || "").replace(/\s*[·:-]?\s*[^·]*\{\{[^}]*\}\}.*$/, "").trim();
+    if (msg) return msg;
     const name = (x) => {
       if (typeof x === "number") return fmtPrice(x);
       if (PRICE.includes(x)) return x === "close" ? "Price" : x;
@@ -558,6 +563,7 @@ export function initPanels(app) {
       <div class="row-flex"><button class="btn small" id="aAdd">+ Condition</button><label class="field" style="flex-direction:row;align-items:center;gap:6px">Fire when<select id="aMatch"><option value="all">all are true</option><option value="any">any is true</option></select></label><span class="hint-text">Up to 5.</span></div>
       <div class="form-grid"><label class="field">Trigger<select id="aTrig"><option value="once">Only once</option><option value="oncePerBar">Once per bar</option><option value="oncePerBarClose">Once per bar close</option><option value="oncePerMinute">Once per minute</option></select></label><label class="field">Message (optional)<input id="aMsg" placeholder="{{ticker}} broke out at {{close}}"></label></div>
       <h4>Also send to (optional)</h4><div class="row-flex"><input class="in" id="aHook" placeholder="Discord, Slack or Telegram webhook URL" style="flex:1"><button class="btn" id="aTest">Test</button></div>
+      <label class="check-row"><input type="checkbox" id="aPop" checked> Pop up with a sound here too (off: only to your Discord, Settings > Alerts to my phone, and the link above)</label>
       <p class="hint-text">Telegram: https://api.telegram.org/bot&lt;token&gt;/sendMessage?chat_id=&lt;your id&gt;. Alerts never expire. They're checked every 15 seconds while the app runs, and every 3 seconds for CME futures on your NinjaTrader feed; a price alert also counts the bar's highs and lows in between, so a quick spike through your level still fires. Messages can use {{ticker}}, {{interval}}, {{close}}, {{open}}, {{high}}, {{low}}, {{volume}} and {{time}}, like TradingView.</p>`,
       {
         foot: '<button class="btn primary" id="aOk">Create alert</button>',
@@ -602,6 +608,7 @@ export function initPanels(app) {
           trigger: card.querySelector("#aTrig").value,
           message: card.querySelector("#aMsg").value.trim(),
           webhook: card.querySelector("#aHook").value.trim(),
+          quiet: !card.querySelector("#aPop").checked,
         });
         app.closeModal();
         app.toast("Alert created.");

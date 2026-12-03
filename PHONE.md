@@ -51,7 +51,7 @@ Once anyone is added, my own phone and laptop sign in once too, with my name and
 
 ## The phone screens (next project, after the PC works)
 
-Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the right edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
+Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the left edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
 
 | Bottom tab | What's on it |
 |---|---|

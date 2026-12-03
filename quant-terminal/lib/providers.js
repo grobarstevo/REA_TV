@@ -1304,7 +1304,8 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       notes: [],
     };
   }
-  const ttl = sym.exchange === "CME" && feeds.hasNinjaTrader() ? 750 : ttlFor(tf);
+  // NinjaTrader is on this PC: its charts refresh twice a second
+  const ttl = sym.exchange === "CME" && feeds.hasNinjaTrader() ? 400 : ttlFor(tf);
   return cached(`candles:${sym.id}:${tf}:${limit}`, ttl, async () => {
     const t = sym.ticker;
     const notes = [];
