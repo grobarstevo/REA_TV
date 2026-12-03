@@ -141,6 +141,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 34. **Your list from 3 Dec 2026, evening:**
     - **Your setup stays yours.** Everything you have now (views, indicators, watchlist, candle colours, alerts) is the owner's workspace, and setting your own name and password doesn't change it. Someone you let in starts plain: one NQ 5m chart with no indicators, a "Main" view, the six main futures in their watchlist and the standard candle colours, and makes their own from there. They don't get your watchlist, views or alerts, and updates never touch their charts either.
+    - **Your sign-in name is Stevo**: Settings > People and sign-in has it filled in, so you only pick a password (8 or more characters) and press **Save me**, then add the person. Your setup stays exactly as it is behind it.
     - **Alerts beep three times** when they pop up: three short soft beeps, enough to hear across the room. Alerts that fire at the same moment beep once. Settings > Alerts to my phone > **Play the alert sound** to hear it. Browsers only allow sound after you've tapped or clicked the page once, so it's switched on at your first tap. A phone only beeps while Quant Terminal is open on screen; Discord is what reaches it otherwise.
     - **A live clock in the bottom-left corner of every chart**: the time where you are (your device's time zone, with its short name, like 9:42:07 PM EST), white and bold, over the indicators. An indicator's table in that corner moves up above it. Settings > **Clock on the charts** hides it.
 

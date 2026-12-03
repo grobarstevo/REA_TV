@@ -181,6 +181,8 @@ const TV_WATCHLIST = [
   "CME:CL1!", "CME:SI1!", "CME:YM1!", "CME:ZB1!",
   "YAHOO:^FTSE", "FX:USDJPY", "FX:EURUSD", "FX:USDCAD",
 ];
+// Your name as the owner: filled in when you set your sign-in (Settings > People and sign-in).
+const OWNER_NAME = "Stevo";
 const DEFAULT_WATCHLISTS = { Main: TV_WATCHLIST };
 const STARTER_LIST = ["CME:NQ1!", "CME:ES1!", "CME:GC1!", "CME:CL1!", "CME:SI1!", "CME:YM1!"];
 
@@ -1361,7 +1363,7 @@ class App {
     const own = d.owner
       ? `<p class="hint-text">You sign in as <b>${esc(d.owner.name)}</b>. <button class="btn small" data-ownpw type="button">Change your password</button></p>`
       : `<p class="hint-text">First, your own name and password. Once you add someone, every device signs in once (this one stays signed in), and you'd use these.</p>
-        <div class="form-grid"><label class="field">Your name<input id="pOwnName" autocomplete="username" maxlength="40"></label>
+        <div class="form-grid"><label class="field">Your name<input id="pOwnName" autocomplete="username" maxlength="40" value="${esc(OWNER_NAME)}"></label>
         <label class="field">Your password (8 or more characters)<input id="pOwnPw" type="password" autocomplete="new-password"></label></div>
         <div class="row-flex"><button class="btn primary" data-own type="button">Save me</button></div>`;
     const rows = d.people.length
