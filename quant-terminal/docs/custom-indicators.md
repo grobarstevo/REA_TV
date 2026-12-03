@@ -59,6 +59,9 @@ Each output is one plot. `calc` must return an array for it under the same key.
 | `label` | No | The name in the legend and colour settings. Defaults to the key |
 | `color` | No | A colour. Use hex, like `#2962ff`, so the colour picker in the settings box can show it |
 | `lineWidth` | No | 1 to 4, for lines |
+| `dots` | No | `true` draws the line as dots only (Pine's `plot.style_circles`), with `dotRadius` (default 1.5) |
+| `hidden` | No | `true` works it out for alerts and the tester without drawing it |
+| `axisLabel` | No | `false` hides its value on the price scale (Pine's `hline`, or a fixed level drawn as a line) |
 
 ## calc(bars, p, ta)
 
@@ -70,7 +73,11 @@ Return an object with one plain array per output, each exactly as long as `bars`
 
 | Key | What it does |
 |---|---|
-| `markers` | Arrows or labels on the price chart: `[{ time, position, shape, color, text }]`. `position` is `aboveBar`, `belowBar` or `inBar`; `shape` is `arrowUp`, `arrowDown`, `circle` or `square` |
+| `markers` | Arrows or labels on the price chart: `[{ time, position, shape, color, text }]`. `position` is `aboveBar`, `belowBar` or `inBar`, or `atPriceTop`, `atPriceBottom` or `atPriceMiddle` with a `price` (Pine's `location.absolute`); `shape` is `arrowUp`, `arrowDown`, `circle` or `square` |
+| `lineColors` | Colours a line bar by bar, like a Pine `plot()` whose colour changes: `{ <output key>: [one colour per bar, or null for its own] }`. The stretch into a bar takes that bar's colour, as on TradingView |
+| `fills` | Shading between two lines, like Pine's `fill()`: `[{ a, b, color }]`, where `a` and `b` are output keys (hidden outputs work) or one value per bar, and `colors` (one per bar) can replace `color`. `colorsA` and `colorsB` (one per bar each) fade it from line a's colour to line b's, like Pine's gradient `fill()`. No value on either side, no fill there |
+| `candles` | Candles of the indicator's own, like Pine's `plotcandle()`: `{ open, high, low, close, colors }`, one value (and colour) per bar |
+| `panel` | A small table in a corner of the chart, like Pine's `table.new()`: `{ position: "top_right", rows: [[{ text, color, background, span, align, size }]] }`. Positions are `top`, `middle` or `bottom`, then `_left`, `_center` or `_right` |
 | `colors` | For a histogram: one hex colour per bar, to colour each column |
 | `barColors` | Colours the chart's candles, like Pine's `barcolor()`: one hex colour per bar, or `null` to keep a bar's normal colour. The built-in RSI Candle Colours indicator is an example |
 

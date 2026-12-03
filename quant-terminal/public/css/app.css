@@ -1123,4 +1123,18 @@ body.is-standby .cloud-tag { display: block; }
 /* Clock + Bar Countdown + % Change panel, bottom right of the chart (above the cloud-copy tag) */
 .clock-panel { display: none; position: absolute; bottom: 34px; right: 80px; z-index: 4; padding: 4px 10px; border-radius: 4px; background: rgba(8, 153, 129, 0.85); color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
 .clock-panel.down { background: rgba(242, 54, 69, 0.85); }
+/* tables indicators show in a corner of the chart (Pine's table.new) */
+.ind-panels { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: 45%; }
+.ind-panels:empty { display: none; }
+.ind-panels.top { top: 36px; }
+.ind-panels.middle { top: 50%; transform: translateY(-50%); }
+.ind-panels.bottom { bottom: 34px; }
+.ind-panels.left { left: 10px; }
+.ind-panels.right { right: 80px; align-items: flex-end; }
+.ind-panels.center { left: 50%; transform: translateX(-50%); align-items: center; }
+.ind-panels.middle.center { transform: translate(-50%, -50%); }
+.ind-panel { border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); background: rgba(30, 34, 45, 0.92); border: 1px solid #363a45; }
+.ind-panel td { padding: 3px 8px; border: 1px solid #434651; white-space: nowrap; }
+.ind-panel.plain { background: none; border: 0; }
+.ind-panel.plain td { border: 0; padding: 0 2px; }
 body.is-standby .cloud-tag { bottom: 64px; }

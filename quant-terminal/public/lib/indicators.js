@@ -3085,7 +3085,7 @@ const PRICE_FIELDS = [
   "hlcc4",
   "volume",
 ];
-const MARKER_POSITIONS = ["aboveBar", "belowBar", "inBar"];
+const MARKER_POSITIONS = ["aboveBar", "belowBar", "inBar", "atPriceTop", "atPriceBottom", "atPriceMiddle"];
 const MARKER_SHAPES = ["arrowUp", "arrowDown", "circle", "square"];
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
@@ -3263,12 +3263,24 @@ export function indicatorProblems(def, { run = true } = {}) {
                 m &&
                 Number.isFinite(m.time) &&
                 MARKER_POSITIONS.includes(m.position) &&
+                (!m.position.startsWith("atPrice") || Number.isFinite(m.price)) &&
                 MARKER_SHAPES.includes(m.shape),
             );
           if (!ok)
             problems.push(
-              `markers: each needs a time in seconds, a position (${MARKER_POSITIONS.join(", ")}) and a shape (${MARKER_SHAPES.join(", ")})`,
+              `markers: each needs a time in seconds, a position (${MARKER_POSITIONS.join(", ")}; the atPrice ones also a price) and a shape (${MARKER_SHAPES.join(", ")})`,
             );
+        }
+        const perBar = (v) => Array.isArray(v) && v.length === bars.length;
+        for (const [k, v] of Object.entries(res.lineColors || {}))
+          if (!outputs.some((o) => o.key === k) || !perBar(v))
+            problems.push(`lineColors.${k}: give an output's key and one colour per bar (${bars.length}), or null for its own colour`);
+        if (res.candles !== undefined && !["open", "high", "low", "close"].every((k) => perBar(res.candles?.[k])))
+          problems.push(`candles: return { open, high, low, close } with one value per bar (${bars.length}), and colors if you like`);
+        if (res.fills !== undefined) {
+          const side = (x) => (typeof x === "string" ? Array.isArray(res[x]) : perBar(x));
+          if (!Array.isArray(res.fills) || !res.fills.every((f) => f && side(f.a) && side(f.b) && (typeof f.color === "string" || perBar(f.colors) || (perBar(f.colorsA) && perBar(f.colorsB)))))
+            problems.push(`fills: each is { a, b, color } (or colors, one per bar), where a and b are output keys or one value per bar`);
         }
       }
     }

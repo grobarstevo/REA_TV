@@ -15,7 +15,7 @@ import {
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { PowerOfThree } from "./po3.js";
-import { IndicatorShapes } from "./shapes.js";
+import { IndicatorShapes, IndicatorFills } from "./shapes.js";
 import { chartLook } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
@@ -82,7 +82,9 @@ function fade(color, a) {
   return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 }
 // `alpha` (optional, 0 to 1 per bar) fades the line bar by bar, like Pine's color.new(c, transp) on a plot.
-function lineData(vals, breaks, timeAt, n, alpha, color) {
+// `colors` (optional, one colour per bar, null for the line's own) colours it bar by bar, like a plot
+// whose colour is a series: the stretch into a bar takes that bar's colour, as on TradingView.
+function lineData(vals, breaks, timeAt, n, alpha, color, colors, dots = false) {
   const out = [];
   const next = new Array(vals.length);
   let nv = NaN;
@@ -98,7 +100,8 @@ function lineData(vals, breaks, timeAt, n, alpha, color) {
     started = true;
     const gapAhead = i + 1 < vals.length && (!Number.isFinite(vals[i + 1]) || breaks?.[i + 1]);
     const a = alpha?.[i];
-    out.push(gapAhead ? { time, value: v, color: CLEAR } : Number.isFinite(a) && a < 1 ? { time, value: v, color: fade(color, a) } : { time, value: v });
+    const c = (colors && ((!dots && colors[i + 1 < vals.length ? i + 1 : i]) || colors[i])) || color; // dots: each its own
+    out.push(gapAhead ? { time, value: v, color: CLEAR } : Number.isFinite(a) && a < 1 ? { time, value: v, color: fade(c, a) } : c !== color ? { time, value: v, color: c } : { time, value: v });
   }
   return out;
 }
@@ -127,9 +130,13 @@ function mapToChart(res, hb, htf, cb, ctf) {
     idx[i] = j + 1 === hb.length - 1 && cb[i].time >= hb[hb.length - 1].time ? hb.length - 1 : j;
   }
   const out = {};
+  const map = (v) => (Array.isArray(v) && v.length >= hb.length ? idx.map((x) => (x >= 0 ? v[x] : NaN)) : v);
   for (const [k, v] of Object.entries(res)) {
     if (k === "markers") continue;
-    out[k] = Array.isArray(v) && v.length >= hb.length ? idx.map((x) => (x >= 0 ? v[x] : NaN)) : v;
+    // per-bar colours, fades and candles are objects of arrays
+    out[k] = ["lineColors", "lineAlpha", "candles"].includes(k) && v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v).map(([kk, vv]) => [kk, map(vv)]))
+      : map(v);
   }
   return out;
 }
@@ -384,8 +391,19 @@ export class ChartPane {
   }
 
   timeToX(utc) {
-    const l = this.logicalOf(utc);
-    return l == null ? null : this.chart.timeScale().logicalToCoordinate(l);
+    return this.logicalToX(this.logicalOf(utc));
+  }
+
+  // The chart gives a position only for whole bars; between two bars (a time part-way through a
+  // bar, or a profile row a fraction of a bar wide) take the point that far between them.
+  logicalToX(l) {
+    if (l == null || !Number.isFinite(l)) return null;
+    const ts = this.chart.timeScale(),
+      f = Math.floor(l);
+    if (f === l) return ts.logicalToCoordinate(l);
+    const a = ts.logicalToCoordinate(f),
+      b = ts.logicalToCoordinate(f + 1);
+    return a == null || b == null ? null : a + (b - a) * (l - f);
   }
 
   formatPrice(v) {
@@ -657,6 +675,7 @@ export class ChartPane {
     const paneOf = {};
     let needRight = 8; // bars of room right of the latest bar (more while PO3 candles are drawn there)
     let clockPanel = null; // the Clock + Bar Countdown indicator's panel, when it's on
+    const panels = []; // tables indicators show in a corner of the chart (Pine's table.new)
     const markers = [];
     const barColorAt = new Map();
     for (const ind of ordered) {
@@ -680,6 +699,7 @@ export class ChartPane {
         this.vpPrims.push(rp);
       }
       if (res.clockPanel) clockPanel = res.clockPanel;
+      if (res.panel && !ind.tf) panels.push(res.panel);
       // boxes, lines and labels a rewritten script draws (Pine's box.new, line.new, label.new)
       if (res.shapes && !ind.tf) {
         const sh = new IndicatorShapes(this, res.shapes);
@@ -708,7 +728,7 @@ export class ChartPane {
       }
       // hidden outputs (alert signals like UT BOT Buy) are for alerts and the tester, not drawn
       const outs = def.outputs.filter((o) => Array.isArray(res[o.key]) && !o.hidden);
-      if (!outs.length) continue;
+      if (!outs.length && !res.fills && !res.candles) continue;
       const src = String(ind.params?.source || "");
       const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
       const pane = parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
@@ -721,17 +741,40 @@ export class ChartPane {
           ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
           color,
           priceLineVisible: false,
-          lastValueVisible: pane > 0 || out.axisLabel === true,
+          lastValueVisible: out.axisLabel === false ? false : pane > 0 || out.axisLabel === true,
           crosshairMarkerVisible: false,
           title: out.axisLabel === true ? out.label || out.key : "",
         };
         const s = out.kind === "histogram"
           ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
-          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
+          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: out.dotRadius || 1.5 } : {}) }, pane);
         const vals = res[out.key];
-        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.lineAlpha?.[out.key], color));
+        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.lineAlpha?.[out.key], color, ind.colors?.[out.key] ? null : res.lineColors?.[out.key], out.dots));
         list.push(s);
       }
+      // candles an indicator draws (Pine's plotcandle), each in its own colour
+      if (res.candles) {
+        const c = res.candles;
+        const cs = this.chart.addSeries(LW.CandlestickSeries, { upColor: "#4caf50", downColor: "#ff5252", wickUpColor: "#4caf50", wickDownColor: "#ff5252", borderVisible: true, priceLineVisible: false, lastValueVisible: false }, pane);
+        cs.setData(bars.map((b, i) => {
+          const o = c.open[i], h = c.high[i], l = c.low[i], cl = c.close[i];
+          if (![o, h, l, cl].every(Number.isFinite)) return { time: timeAt(i) };
+          const col = c.colors?.[i];
+          return col ? { time: timeAt(i), open: o, high: h, low: l, close: cl, color: col, wickColor: col, borderColor: col } : { time: timeAt(i), open: o, high: h, low: l, close: cl };
+        }));
+        list.push(cs);
+      }
+      // fills between two lines (Pine's fill), drawn under them
+      if (res.fills && !ind.tf) {
+        const arr = (x) => (typeof x === "string" ? res[x] : x);
+        const fills = res.fills.map((f) => ({ ...f, a: arr(f.a) || [], b: arr(f.b) || [] }));
+        const fp = new IndicatorFills(this, fills);
+        if (pane === 0) {
+          this.main.attachPrimitive(fp);
+          this.vpPrims.push(fp);
+        } else if (list[0]) list[0].attachPrimitive(fp);
+      }
+      if (!list.length) continue;
       if (parentPane === undefined)
         for (const lv of def.levels || [])
           list[0].createPriceLine({ price: lv, color: css("--muted"), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
@@ -739,6 +782,7 @@ export class ChartPane {
     }
     this.clockPanel = clockPanel;
     this.updateClock();
+    this.showPanels(panels);
     // Room right of the latest bar for PO3's candles; changed only when it changes, so the view stays put.
     if (this.rightRoom !== needRight) {
       this.rightRoom = needRight;
@@ -1309,6 +1353,29 @@ export class ChartPane {
     ctx.fillStyle = css("--text");
     ctx.fillText(`${ticker(this.cfg.symbol)} · ${this.cfg.tf}`, 12, 22);
     return canvas;
+  }
+
+  // ---------- tables indicators show in a corner (Pine's table.new) ----------
+  // panel: { position: "top_right" | "top_left" | "bottom_right" | "bottom_left" | "middle_right"...,
+  //          rows: [[{ text, color, background, span, align, size }]] }
+  showPanels(panels) {
+    this.panelEls ||= {};
+    for (const el of Object.values(this.panelEls)) el.innerHTML = "";
+    const sizes = { tiny: 10, small: 11, normal: 13, large: 16, huge: 22 };
+    for (const p of panels) {
+      if (!Array.isArray(p.rows) || !p.rows.length) continue;
+      const pos = /^(top|middle|bottom)_(left|center|right)$/.test(p.position) ? p.position : "top_right";
+      let box = this.panelEls[pos];
+      if (!box) {
+        box = this.panelEls[pos] = document.createElement("div");
+        box.className = `ind-panels ${pos.replace("_", " ")}`;
+        this.el.appendChild(box);
+      }
+      const rows = p.rows
+        .map((r) => `<tr>${r.map((c) => `<td${c.span > 1 ? ` colspan="${c.span}"` : ""} style="${c.color ? `color:${esc(c.color)};` : ""}${c.background ? `background:${esc(c.background)};` : ""}${c.align ? `text-align:${esc(c.align)};` : ""}${sizes[c.size] ? `font-size:${sizes[c.size]}px;` : ""}">${esc(String(c.text ?? "")).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`)
+        .join("");
+      box.insertAdjacentHTML("beforeend", `<table class="ind-panel${p.plain ? " plain" : ""}">${rows}</table>`);
+    }
   }
 
   // ---------- Clock + Bar Countdown + % Change (the indicator's panel, bottom right) ----------

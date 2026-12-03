@@ -32,8 +32,7 @@ export class IndicatorShapes {
   }
 
   x(t) {
-    const l = this.pane.logicalOf(t);
-    return l == null ? null : this.pane.chart.timeScale().logicalToCoordinate(l);
+    return this.pane.logicalToX(this.pane.logicalOf(t));
   }
   y(p) {
     return this.series?.priceToCoordinate(p) ?? null;
@@ -150,5 +149,82 @@ export class IndicatorShapes {
     const ty = t.position === "right" ? y : y + (t.position === "below" ? 1 : -1) * (p + h / 2);
     ctx.fillText(t.text, t.position === "right" ? x + p + 6 : x, ty + 0.5);
     ctx.textBaseline = "alphabetic";
+  }
+}
+
+// Fills between two lines an indicator returns (Pine's fill()): [{ a, b, color, colors }], where a
+// and b are one value per bar, color is the fill and colors (optional) one colour per bar. With
+// colorsA and colorsB (one per bar) the fill fades from line a's colour to line b's, like Pine's
+// gradient fill(plot1, plot2, top_value, bottom_value, top_color, bottom_color). The
+// stretch between two bars takes the later bar's colour, like TradingView. Where either line has no
+// value, there's no fill. Attached to the series of the pane the lines are in.
+export class IndicatorFills {
+  constructor(pane, fills = []) {
+    this.pane = pane;
+    this.fills = fills;
+    this._view = {
+      zOrder: () => "bottom",
+      renderer: () => ({ draw: (target) => target.useMediaCoordinateSpace(({ context }) => this.draw(context)) }),
+    };
+  }
+  attached({ series, requestUpdate }) {
+    this.series = series;
+    this.requestUpdate = requestUpdate;
+  }
+  detached() {
+    this.series = null;
+  }
+  updateAllViews() {}
+  paneViews() {
+    return [this._view];
+  }
+
+  draw(ctx) {
+    if (!this.series) return;
+    const ts = this.pane.chart.timeScale(),
+      range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    for (const f of this.fills) {
+      const n = Math.min(f.a.length, f.b.length);
+      const from = Math.max(0, Math.floor(range.from) - 1),
+        to = Math.min(n - 1, Math.ceil(range.to) + 1);
+      let px = null,
+        pa = null,
+        pb = null;
+      for (let i = from; i <= to; i++) {
+        const a = f.a[i],
+          b = f.b[i];
+        if (!Number.isFinite(a) || !Number.isFinite(b)) {
+          px = null;
+          continue;
+        }
+        const x = ts.logicalToCoordinate(i),
+          ya = this.series.priceToCoordinate(a),
+          yb = this.series.priceToCoordinate(b);
+        if (x == null || ya == null || yb == null) {
+          px = null;
+          continue;
+        }
+        const color = f.colorsA ? f.colorsA[i] && f.colorsB?.[i] : f.colors ? f.colors[i] : f.color;
+        if (px != null && color) {
+          if (f.colorsA) {
+            const g = ctx.createLinearGradient(0, (pa + ya) / 2, 0, (pb + yb) / 2 + 0.01);
+            g.addColorStop(0, f.colorsA[i]);
+            g.addColorStop(1, f.colorsB[i]);
+            ctx.fillStyle = g;
+          } else ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(px, pa);
+          ctx.lineTo(x, ya);
+          ctx.lineTo(x, yb);
+          ctx.lineTo(px, pb);
+          ctx.closePath();
+          ctx.fill();
+        }
+        px = x;
+        pa = ya;
+        pb = yb;
+      }
+    }
   }
 }
