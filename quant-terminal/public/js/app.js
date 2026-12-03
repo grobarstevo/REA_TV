@@ -70,6 +70,24 @@ function makePassword() {
 // Each chart in a view gets every indicator any of them has (same settings), in the order they
 // first appear. Indicators a chart already has stay as they are.
 const indKey = (x) => `${x.id}|${JSON.stringify(x.params || {})}`;
+// For charts that open at the same time: each waits (after fetching its data) until all of them
+// have theirs, then they all draw in the same moment. Never more than 4 s, so one slow chart
+// doesn't hold the others back; a single chart doesn't wait at all.
+function allTogether(n, most = 4000) {
+  if (n < 2) return null;
+  let left = n,
+    go;
+  const all = new Promise((r) => (go = r));
+  const timer = setTimeout(go, most);
+  return () => {
+    if (--left <= 0) {
+      clearTimeout(timer);
+      go();
+    }
+    return all;
+  };
+}
+
 function sameIndicators(panes, from = null) {
   const all = [];
   for (const p of from ? [from] : panes) for (const x of p.indicators || []) if (!all.some((y) => indKey(y) === indKey(x))) all.push(x);
@@ -589,24 +607,25 @@ class App {
       : this.state.panes;
     while (this.panes.length > count) this.panes.pop().destroy();
     const tfs = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
+    // Charts opened together (a view, or the page) are drawn together, once they all have their data
+    const together = allTogether(count - this.panes.length);
     for (let i = 0; i < count; i++) {
       if (this.panes[i]) continue;
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
-      // a new chart starts as a copy of the one you're on, indicators included (as on
-      // TradingView), on another timeframe
-      const from = this.active?.cfg || cfgs[0] || {};
+      // a new chart starts blank (no indicators) on the same symbol, another timeframe; a saved
+      // chart comes back with its own indicators
       const base = cfgs[i] || {
-        ...structuredClone(from),
+        ...structuredClone(cfgs[0] || {}),
         tf: tfs[i % tfs.length],
-        indicators: (from.indicators || []).map((x) => ({ ...structuredClone(x), uid: newUid() })),
+        indicators: [],
         legendCollapsed: false,
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
       this.addGrip(pane);
-      pane.load();
+      pane.load({ together });
     }
     [...grid.children].forEach((el) => {
       if (!this.panes.some((p) => p.el === el)) el.remove();
@@ -1265,7 +1284,7 @@ class App {
       this.closeModal();
       this.persist();
       this.paintCandleBtn();
-      this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });
+      { const together = allTogether(this.panes.length); this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true, together }); }); }
     };
     card.querySelector("[data-ok]").onclick = () => {
       s.look = {
@@ -1304,7 +1323,7 @@ class App {
       this.closeModal();
       this.persist();
       this.paintCandleBtn();
-      this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });
+      { const together = allTogether(this.panes.length); this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true, together }); }); }
     };
   }
 

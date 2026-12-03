@@ -494,39 +494,71 @@ export class ChartPane {
   }
 
   // ---------- data ----------
-  async load({ keepView = false } = {}) {
+  // Load the chart and draw it with all its indicators in one go: the candles, any compare
+  // symbols, and the extra bars some indicators need (their own timeframe, or daily bars) are
+  // fetched together first, so no indicator shows up later than the rest. `together` (from
+  // app.setLayout) holds the drawing until every chart of the view has its data, so a view opens
+  // as one: all its charts and their indicators at the same moment.
+  async load({ keepView = false, together = null } = {}) {
     const token = (this.loadToken = {});
     this.stopLive();
     this.showMsg(`Loading ${ticker(this.cfg.symbol)}…`);
+    const limit = this.app.settings.bars || 3000;
+    let r = null,
+      extra = [],
+      err = null;
     try {
-      const limit = this.app.settings.bars || 3000;
-      const r = await api.candles(this.cfg.symbol, this.cfg.tf, limit);
-      if (token !== this.loadToken) return;
-      this.cfg.symbol = r.symbol;
-      this.provider = r.provider;
-      this.contract = r.contract || null;
-      this.notes = r.notes || [];
-      this.bars = r.candles;
-      this.mtf = {};
-      this.replay = null;
-      this.el.querySelector(".replay-bar")?.remove();
-      this.drawings.setItems(this.app.getDrawings(r.symbol));
-      this.showMsg(
-        this.bars.length ? "" : "No data for this symbol and timeframe.",
-      );
-      await this.loadCompare();
-      if (!keepView) this.main?.priceScale().applyOptions({ autoScale: true }); // a new symbol or timeframe fits the candles again
-      this.render(!keepView);
-      this.startLive();
-      this.app.onPaneLoaded(this);
+      [r, extra] = await Promise.all([
+        api.candles(this.cfg.symbol, this.cfg.tf, limit),
+        Promise.all(
+          this.extraTfs().map((tf) =>
+            api.candles(this.cfg.symbol, tf, 2000).then(
+              (x) => [tf, { bars: x.candles, at: Date.now() }],
+              (e) => [tf, { error: e.message, at: Date.now() }],
+            ),
+          ),
+        ),
+        this.loadCompare(),
+      ]);
     } catch (e) {
-      if (token !== this.loadToken) return;
+      err = e;
+    }
+    if (together) await together();
+    if (token !== this.loadToken) return;
+    if (err) {
       this.bars = [];
       this.render(true);
-      this.showMsg(
-        `Couldn't load ${esc(this.cfg.symbol)} on ${esc(this.cfg.tf)}.\n${esc(e.message)}`,
-      );
+      this.showMsg(`Couldn't load ${esc(this.cfg.symbol)} on ${esc(this.cfg.tf)}.\n${esc(err.message)}`);
+      return;
     }
+    this.cfg.symbol = r.symbol;
+    this.provider = r.provider;
+    this.contract = r.contract || null;
+    this.notes = r.notes || [];
+    this.bars = r.candles;
+    this.mtf = Object.fromEntries(extra);
+    this.replay = null;
+    this.el.querySelector(".replay-bar")?.remove();
+    this.drawings.setItems(this.app.getDrawings(r.symbol));
+    this.showMsg(this.bars.length ? "" : "No data for this symbol and timeframe.");
+    if (!keepView) this.main?.priceScale().applyOptions({ autoScale: true }); // a new symbol or timeframe fits the candles again
+    this.render(!keepView);
+    this.startLive();
+    this.app.onPaneLoaded(this);
+  }
+
+  // The other timeframes this chart's indicators read: an indicator set to its own (higher)
+  // timeframe, and daily bars for those that ask for them on an intraday chart.
+  extraTfs() {
+    const own = parseTf(this.cfg.tf).seconds;
+    const out = new Set();
+    for (const ind of this.cfg.indicators || []) {
+      if (ind.hidden) continue;
+      if (ind.tf && ind.tf !== this.cfg.tf) {
+        if (parseTf(ind.tf).seconds >= own) out.add(ind.tf);
+      } else if (BY_ID[ind.id]?.dailyBars && own < 86400) out.add("1D");
+    }
+    return [...out];
   }
 
   async loadCompare() {
