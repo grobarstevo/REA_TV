@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **336 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **349 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -104,6 +104,14 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **The mouse wheel zooms** anywhere on a chart, over the indicator list too, and still works while a drawing tool is picked.
     - **Dragging moves the chart through time**, over the indicator names too. Before, the indicator list caught the mouse across the top of each chart (on your NQ charts, most of the top half), so dragging or scrolling there did nothing.
     - **Ctrl+drag moves the chart any way**, up and down in price as well, even with a drawing tool picked. Double-click the price scale to fit the candles again; a new symbol or timeframe fits them by itself.
+31. **Sign-in, and letting someone else in** (3 Dec 2026). Settings > **People and sign-in**:
+    - **Nobody signs in until you add someone.** First you set your own name and password, then add a person with their own (or press **Make one**). The device you add them from stays signed in; every other device signs in once and stays signed in.
+    - **Each person gets their own** views, watchlists, drawings, settings and alerts, starting from a copy of NQ, GC and Mobile. Their changes save by themselves; they don't get the Save button or the sync folder.
+    - **They never get your live data**: futures are about 10 minutes delayed for them and there's no order book, even while your bridge is on (the top button says **DELAYED** for them). Your NinjaTrader data is licensed to you.
+    - **They can't reach** your files and imports, your sync folder, your cloud copy, the people list, or new custom indicators (those run on your PC; they can use yours). Their alert links go only to Discord, Telegram or Slack.
+    - **How they get in**: share this PC with them in Tailscale (admin page, **…** next to the PC, **Share…**), they accept with their own Tailscale account, then open the same `https://…ts.net` address and sign in. Share only the PC, not the cloud copy (it has no sign-in).
+    - **New password** signs them out everywhere until they use it; **Remove** stops them at once. Five wrong passwords lock a name for 15 minutes. Passwords are kept only as scrambled hashes.
+    - This PC's own scripts (stop, launch, remote) carry a key from the `data` folder instead of signing in.
 
 ## Still to do, most important first
 

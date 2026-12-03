@@ -15,6 +15,11 @@ async function req(method, url, body) {
   } catch {
     data = text;
   }
+  // signed out (or never signed in on this device): to the sign-in page
+  if (res.status === 401 && data?.signIn) {
+    location.replace("/login.html");
+    throw new Error("Sign in first.");
+  }
   if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
   return data;
 }

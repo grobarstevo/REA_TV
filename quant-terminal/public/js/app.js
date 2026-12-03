@@ -59,6 +59,14 @@ const SYNC = [
 // My TradingView favourites (2 Dec 2026), each chart's indicators in the order on my charts.
 // NQ and GC: 3 minutes top left, 5 minutes top right, 15 minutes across the bottom.
 // Mobile: one NQ 5-minute chart, for the phone.
+// A password that's easy to read out or type on a phone: letters and digits with no look-alikes
+// (no 0/o, 1/l/i), in groups of four. About 59 bits.
+function makePassword() {
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+  const r = crypto.getRandomValues(new Uint32Array(12));
+  return [...r].map((n, i) => (i && i % 4 === 0 ? "-" : "") + abc[n % abc.length]).join("");
+}
+
 function myViews() {
   const chart = (symbol, tf, list) => ({
     symbol,
@@ -128,6 +136,10 @@ class App {
   }
 
   async init() {
+    // Who's signed in. A guest (someone you added in Settings > People) has their own charts and
+    // the delayed futures data only; the server holds to that whatever the page shows.
+    this.me = await api.get("/api/me").catch(() => ({ owner: true }));
+    document.body.classList.toggle("is-guest", !this.me.owner);
     let state = {};
     try {
       state = await api.get("/api/state");
@@ -234,7 +246,7 @@ class App {
     } catch {
       s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
     }
-    const state = s.standby ? "cloud" : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const state = s.guest ? "guest" : s.standby ? "cloud" : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", "Live data · Bridge connected. Futures are live from NinjaTrader."],
@@ -242,6 +254,7 @@ class App {
       down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
       cloud: ["off", "BRIDGE OFF", "Your always-on cloud copy: your PC can't be reached, so futures are about 10 minutes delayed. This switches back to your PC by itself when it's on again."],
+      guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual."],
     }[state];
     document.body.classList.toggle("is-standby", state === "cloud");
     if (state === "cloud") this.watchForPc();
@@ -337,9 +350,9 @@ class App {
       .join("")}</div>
       <div class="pad vp-foot">
         <button class="btn" data-add title="A new view starting from the charts you have now">+ New view</button>
-        <button class="btn primary" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>
+        <button class="btn primary owner-only" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>
       </div>
-      <p class="hint-text pad">A view is a set of charts with their layout, timeframes and indicators. Changes to the open view stay with it.</p>`;
+      <p class="hint-text pad">A view is a set of charts with their layout, timeframes and indicators. Changes to the open view stay with it.<span class="guest-only"> Your changes save by themselves.</span></p>`;
     el.replaceChildren(box);
     box.onclick = async (e) => {
       const t = e.target.closest("button");
@@ -964,19 +977,24 @@ class App {
   }
 
   async openSettings() {
-    let sync = {},
-      notify = {};
-    try {
-      [sync, notify] = await Promise.all([api.get("/api/sync"), api.get("/api/notify")]);
-    } catch {
-      /* the app answers below anyway */
-    }
+    const owner = !!this.me?.owner;
+    const [sync, notify] = await Promise.all([
+      owner ? api.get("/api/sync").catch(() => ({})) : {},
+      api.get("/api/notify").catch(() => ({})),
+    ]);
+    const me = this.me || {};
+    const account = me.signInNeeded
+      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sSignOut" type="button">Sign out</button></p>`
+      : "";
+    const peopleBit = owner
+      ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
+      : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
     const L = this.candleLook();
     const card = this.modal(
       "Settings",
-      `<div class="form-grid">
+      `${account}<div class="form-grid">
       <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${s.bars}"></label>
       <label class="field">Time axis<select id="sUtc">${CHART_ZONES.map(([v, label]) => `<option value="${v}" ${(s.tz ?? (s.utc ? "UTC" : "")) === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>
@@ -996,12 +1014,14 @@ class App {
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
     </div><h4>Alerts to my phone</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
-    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC. With the always-on cloud copy, it keeps coming while the PC is off. <button class="btn small" id="sNotifyTest" type="button">Send a test</button></p>
-    <h4>Sync</h4><div class="form-grid">
+    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button></p>
+    ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
-    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>`,
+    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>` : ""}`,
       { foot: '<button class="btn" data-reset>My default look</button><button class="btn primary" data-ok>Save</button>' },
     );
+    card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
+    card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
     card.querySelector("#sNotifyTest").onclick = () =>
       api
         .post("/api/webhook-test", { url: $("#sNotify").value.trim() })
@@ -1042,8 +1062,8 @@ class App {
           .put("/api/notify", { webhook: hook })
           .then((r) => this.toast(r.webhook ? "Every alert now goes to your phone too." : "Alerts no longer go to a phone link."))
           .catch((e) => this.toast(e.message, "err"));
-      const dir = $("#sSyncDir").value.trim();
-      if (dir !== (sync.folder || ""))
+      const dir = $("#sSyncDir")?.value.trim() ?? (sync.folder || "");
+      if (owner && dir !== (sync.folder || ""))
         api
           .put("/api/sync", { folder: dir })
           .then((r) => this.toast(r.folder ? `Sync folder set: ${r.folder}` : "Sync folder cleared."))
@@ -1052,6 +1072,101 @@ class App {
       this.persist();
       this.paintCandleBtn();
       this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });
+    };
+  }
+
+  async signOut() {
+    if (this.saveTimer) await this.saveNow().catch(() => {});
+    await api.post("/api/logout").catch(() => {});
+    location.replace("/login.html");
+  }
+
+  // ---------- People: who else can sign in (yours alone) ----------
+  // Each person gets their own views, drawings, watchlists, settings and alerts, starting from a
+  // copy of the built-in views. They never get your live NinjaTrader data, order book, keys, files
+  // or sync folder: the server keeps all of that to you.
+  async openPeople(note = "") {
+    let d;
+    try {
+      d = await api.get("/api/people");
+    } catch (e) {
+      return this.toast(e.message, "err");
+    }
+    const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "not yet");
+    const where = d.addresses?.length
+      ? d.addresses.map((a) => `<code>${esc(a)}</code>`).join(" or ")
+      : "your Tailscale address (set up phone access first: <code>node scripts/remote.js setup</code>)";
+    const own = d.owner
+      ? `<p class="hint-text">You sign in as <b>${esc(d.owner.name)}</b>. <button class="btn small" data-ownpw type="button">Change your password</button></p>`
+      : `<p class="hint-text">First, your own name and password. Once you add someone, every device signs in once (this one stays signed in), and you'd use these.</p>
+        <div class="form-grid"><label class="field">Your name<input id="pOwnName" autocomplete="username" maxlength="40"></label>
+        <label class="field">Your password (8 or more characters)<input id="pOwnPw" type="password" autocomplete="new-password"></label></div>
+        <div class="row-flex"><button class="btn primary" data-own type="button">Save me</button></div>`;
+    const rows = d.people.length
+      ? d.people
+          .map(
+            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· last on ${esc(when(x.lastSeen))}</span></span><span class="row-flex"><button class="btn small" data-pw="${esc(x.id)}" data-name="${esc(x.name)}" type="button">New password</button><button class="btn small danger" data-rm="${esc(x.id)}" data-name="${esc(x.name)}" type="button">Remove</button></span></div></div>`,
+          )
+          .join("")
+      : '<p class="hint-text">Nobody else yet.</p>';
+    const card = this.modal(
+      "People and sign-in",
+      `${note ? `<div class="people-note">${note}</div>` : ""}<h4>You</h4>${own}
+      <h4>People</h4>${rows}
+      ${d.owner ? `<h4>Add someone</h4><div class="form-grid">
+        <label class="field">Their name<input id="pName" maxlength="40" autocomplete="off"></label>
+        <label class="field">A password for them<span class="row-flex"><input id="pPw" autocomplete="off" spellcheck="false" style="flex:1"><button class="btn small" data-make type="button" title="Make a strong password">Make one</button></span></label>
+      </div><div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>` : ""}
+      <h4>How they get in</h4>
+      <ol class="hint-text people-steps">
+        <li>Share this PC with them in Tailscale: open <code>login.tailscale.com/admin/machines</code>, click <b>…</b> next to this PC, then <b>Share…</b>, and send them the invite. Share only this PC, not your cloud copy.</li>
+        <li>They install Tailscale on their phone or computer, sign in with their own account and accept the invite.</li>
+        <li>They open ${where} and sign in with the name and password you gave them. On a phone, Chrome's "Add to Home screen" makes it an app.</li>
+      </ol>
+      <p class="hint-text">They see futures about 10 minutes delayed and no order book, even while your bridge is on: your NinjaTrader data is licensed to you. Remove someone and they're signed out at once; their saved charts stay in <code>data/people</code> until you delete that folder.</p>`,
+      { wide: true },
+    );
+    const again = (msg) => this.openPeople(msg);
+    const fail = (e) => this.toast(e.message, "err");
+    card.querySelector("[data-own]")?.addEventListener("click", () =>
+      api
+        .put("/api/people/owner", { name: $("#pOwnName").value.trim(), password: $("#pOwnPw").value })
+        .then(() => again("Saved. Now add someone below."))
+        .catch(fail),
+    );
+    card.querySelector("[data-ownpw]")?.addEventListener("click", () => {
+      const pw = prompt("Your new password (8 or more characters)");
+      if (pw) api.put("/api/people/owner", { name: d.owner.name, password: pw }).then(() => this.toast("Your password is changed.")).catch(fail);
+    });
+    card.querySelector("[data-make]")?.addEventListener("click", () => ($("#pPw").value = makePassword()));
+    card.querySelector("[data-add]")?.addEventListener("click", () => {
+      const name = $("#pName").value.trim(),
+        password = $("#pPw").value;
+      api
+        .post("/api/people", { name, password })
+        .then(async () => {
+          this.me = await api.get("/api/me").catch(() => ({ ...this.me, signInNeeded: true }));
+          again(`Added <b>${esc(name)}</b>. Send them the address below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It isn't shown again; you can always set a new one.`);
+        })
+        .catch(fail);
+    });
+    card.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.pw) {
+        const pw = makePassword();
+        if (!confirm(`Give ${b.dataset.name} a new password? They're signed out everywhere until they use it.`)) return;
+        api
+          .patch(`/api/people/${encodeURIComponent(b.dataset.pw)}`, { password: pw })
+          .then(() => again(`${esc(b.dataset.name)}'s new password: <code>${esc(pw)}</code>. Send it to them; it isn't shown again.`))
+          .catch(fail);
+      } else if (b.dataset.rm) {
+        if (!confirm(`Remove ${b.dataset.name}? They're signed out at once. Their saved charts stay in the data/people folder.`)) return;
+        api
+          .del(`/api/people/${encodeURIComponent(b.dataset.rm)}`)
+          .then(() => again(`${esc(b.dataset.name)} can't sign in any more.`))
+          .catch(fail);
+      }
     };
   }
 

@@ -29,6 +29,7 @@ import * as feeds from "./feeds.js";
 import { BAR_ANCHORS, SESSIONS, offsetIn, sessionStart } from "../public/lib/sessions.js";
 import * as imports from "./imports.js";
 import { parseContract } from "../public/lib/contracts.js";
+import { publicOnly } from "./people.js";
 
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
@@ -141,6 +142,7 @@ const CACHE_MAX = 400;
 // Cache with in-flight de-duplication, so ten charts asking for the same thing make one request.
 // Bounded: the oldest entries go first, so a long session can't grow memory without limit.
 function cached(key, ttlMs, fn) {
+  if (publicOnly()) key += "|public"; // a guest's charts never come from the owner's live answers
   const hit = cache.get(key);
   const now = Date.now();
   if (hit && (hit.pending || now - hit.at < ttlMs)) return hit.promise;
@@ -1287,7 +1289,10 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
   const sym = await resolve(rawSymbol);
   if (sym.exchange === "SPREAD") return spreadCandles(sym, tf, limit);
   // Your own imported bars (data/imports/<NAME>.csv).
-  if (sym.exchange === "CSV") return imports.csvCandles(sym.ticker, tf, limit);
+  if (sym.exchange === "CSV") {
+    if (publicOnly()) throw badInput("Imported files are the owner's own, so they only open on the owner's account.");
+    return imports.csvCandles(sym.ticker, tf, limit);
+  }
   if (OFFLINE) {
     const bars = fixture("btc-1d.json");
     return {
@@ -1380,7 +1385,11 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
     } catch (e) {
       // the delayed futures data starts at 1 minute: say where second charts come from
       if (parseTf(tf).seconds < 60 && cmeParts(sym))
-        throw badInput(`Second charts on futures need NinjaTrader, so they show ${BRIDGE_WHERE}. The delayed data starts at 1 minute.`);
+        throw badInput(
+          publicOnly()
+            ? "Second charts on futures need live data, which is licensed to the owner only. The delayed data starts at 1 minute."
+            : `Second charts on futures need NinjaTrader, so they show ${BRIDGE_WHERE}. The delayed data starts at 1 minute.`,
+        );
       throw e;
     }
     // Plain words on the chart; the technical reason stays in the server log and /api/health.
@@ -1553,6 +1562,7 @@ export async function getDepth(rawSymbol, levels = 10) {
   const cme = cmeParts(sym);
   if (!cme)
     throw badInput("The order book comes from NinjaTrader, for CME futures like NQ1!, ES1! or CL1!.");
+  if (publicOnly()) throw badInput("The order book is live NinjaTrader data, licensed to the owner, so it's only on the owner's account.");
   if (!feeds.hasNinjaTrader())
     throw badInput("The order book needs NinjaTrader with the Quant Terminal add-on. See ninjatrader/README.md.");
   const n = Math.max(1, Math.min(Number(levels) || 10, 50));

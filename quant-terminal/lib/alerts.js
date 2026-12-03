@@ -18,6 +18,9 @@
 //
 // Give `watchlist: 'Main'` instead of a symbol and the alert checks every symbol on that list
 // (read fresh each time, so edits to the list count). "Only once" then means once per symbol.
+//
+// Everyone you let in (lib/people.js) has their own alerts, in data/people/<id>/alerts.json, sent
+// to their own link and checked on the public data: never on your NinjaTrader feed.
 
 import crypto from "node:crypto";
 import { getCandles, resolve } from "./providers.js";
@@ -26,33 +29,67 @@ import { withSession } from "../public/lib/indicators.js";
 import { sessionOf } from "../public/lib/sessions.js";
 import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
+import * as people from "./people.js";
 
-let alerts = store.read("alerts", []);
+// Everyone's alerts, in memory; a guest's carry `user` (their id), yours don't.
+function loadAll() {
+  const own = (store.read("alerts", []) || []).map(({ user, ...a }) => a);
+  const theirs = people.list().people.flatMap(({ id }) => (store.read(`people/${id}/alerts`, []) || []).map((a) => ({ ...a, user: id })));
+  return [...own, ...theirs];
+}
+const whoOf = (u = people.current()) => (u.guest ? u.id : "owner");
+const mine = (a, u = people.current()) => (a.user || "owner") === whoOf(u);
+const GUEST_DATA = Object.freeze({ id: "alerts", guest: true }); // the public data, for guests' alerts
+let alerts = loadAll();
 let log = store.read("alert-log", []);
 let listeners = new Set();
 let timer = null;
 
-export const list = () => alerts;
+// The alerts of whoever is asking: yours, or that person's.
+export const list = () => alerts.filter((a) => mine(a));
 // "Send every alert to my phone": one Telegram or Discord link that every alert goes to, on top of
-// any link an alert has of its own. Kept in data/notify.json and synced with the rest.
-export const notifySettings = () => store.read("notify", {}) || {};
+// any link an alert has of its own. Kept in data/notify.json (yours, synced with the rest) or the
+// person's own folder.
+export const notifySettings = (u = people.current()) => store.read(people.fileOf("notify", u), {}) || {};
 export function setNotify({ webhook = "" } = {}) {
   const w = String(webhook || "").trim();
   if (w && !/^https?:\/\/\S+$/i.test(w)) throw bad("The link must start with https://");
-  store.write("notify", { webhook: w });
+  checkGuestHook(w);
+  store.write(people.fileOf("notify"), { webhook: w });
   return { webhook: w };
 }
-// After the sync folder brings in another computer's alerts.
-export function reload() {
-  alerts = store.read("alerts", []);
+// Alerts are sent from your PC, so people you let in can only send to the chat apps: never to an
+// address on your home network.
+const GUEST_HOOK_HOSTS = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com", "api.telegram.org", "hooks.slack.com"];
+export function guestHookOk(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && GUEST_HOOK_HOSTS.includes(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
-export const history = () => log;
+function checkGuestHook(url) {
+  if (url && people.current().guest && !guestHookOk(url)) throw bad("Use a Discord, Telegram or Slack link (https://discord.com/api/webhooks/...).");
+}
+// After the sync folder brings in another computer's alerts, or someone is added or removed.
+export function reload() {
+  alerts = loadAll();
+}
+export const history = () => log.filter((e) => (e.user || "owner") === whoOf());
 export function onFire(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
-const save = () => store.write("alerts", alerts);
+function save() {
+  store.write("alerts", alerts.filter((a) => !a.user));
+  for (const { id } of people.list().people)
+    store.write(
+      `people/${id}/alerts`,
+      alerts.filter((a) => a.user === id),
+    );
+}
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const OPS = [">", "<", ">=", "<=", "crossesAbove", "crossesBelow", "crosses"];
 const TRIGGERS = ["once", "oncePerBar", "oncePerBarClose", "oncePerMinute"];
@@ -77,6 +114,7 @@ function validate(a) {
   if (conds.length > 5) throw bad("An alert can have up to 5 conditions");
   if (!["all", "any"].includes(a.match || "all")) throw bad('match must be "all" or "any"');
   if (a.webhook && !/^https?:\/\/\S+$/i.test(a.webhook)) throw bad("Webhook must be an http(s) URL");
+  checkGuestHook(a.webhook);
   if (!TRIGGERS.includes(a.trigger || "once")) throw bad(`Unknown trigger "${a.trigger}". Use one of ${TRIGGERS.join(", ")}`);
   for (const c of conds) {
     if (c.right === undefined || c.right === null || c.right === "")
@@ -110,6 +148,7 @@ export function add(input) {
     createdAt: new Date().toISOString(),
     lastBar: null,
     fired: 0,
+    user: people.current().guest ? people.current().id : undefined,
   };
   validate(a);
   alerts.push(a);
@@ -118,16 +157,17 @@ export function add(input) {
 }
 
 export function update(id, patch) {
-  const a = alerts.find((x) => x.id === id);
+  const a = alerts.find((x) => x.id === id && mine(x));
   if (!a) throw bad("No such alert", 404);
-  validate({ ...a, ...patch });
-  Object.assign(a, patch, { id });
+  const { user, ...change } = patch || {};
+  validate({ ...a, ...change });
+  Object.assign(a, change, { id });
   save();
   return a;
 }
 
 export function remove(id) {
-  alerts = alerts.filter((a) => a.id !== id);
+  alerts = alerts.filter((a) => a.id !== id || !mine(a));
   save();
 }
 
@@ -192,11 +232,13 @@ async function fire(a, bar, price, symbol = a.symbol) {
     price,
     barTime: bar.time,
     at: new Date().toISOString(),
+    user: a.user || "owner",
   };
   a.fired += 1;
   a.lastFiredAt = event.at;
   if (a.trigger === "once" && !a.watchlist) a.active = false;
-  const targets = [...new Set([a.webhook, notifySettings().webhook].filter(Boolean))];
+  const owner = a.user ? { id: a.user, guest: true } : people.OWNER;
+  const targets = [...new Set([a.webhook, notifySettings(owner).webhook].filter(Boolean))];
   const results = [];
   for (const url of targets) {
     try {
@@ -300,21 +342,29 @@ export async function isFastSymbol(symbol) {
 
 async function evaluateOnce(only) {
   const active = alerts.filter((a) => a.active);
-  const lists = store.read("state", {}).watchlists || {};
+  // each person's watchlists, for alerts on a whole list
+  const lists = new Map();
+  const listsOf = (user) => {
+    if (!lists.has(user)) lists.set(user, store.read(user ? `people/${user}/state` : "state", {}).watchlists || {});
+    return lists.get(user);
+  };
   const groups = new Map();
   for (const a of active) {
-    for (const symbol of a.watchlist ? [...new Set(lists[a.watchlist] || [])] : [a.symbol]) {
-      const k = `${symbol}|${a.tf}`;
+    for (const symbol of a.watchlist ? [...new Set(listsOf(a.user)[a.watchlist] || [])] : [a.symbol]) {
+      // a guest's alerts are checked on the public data, apart from yours
+      const k = `${a.user ? "public" : "own"}|${symbol}|${a.tf}`;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(a);
     }
   }
   for (const [k, group] of groups) {
-    const [symbol, tf] = k.split("|");
-    if (only && !(await only(symbol))) continue;
+    const [scope, symbol, tf] = k.split("|");
+    const pub = scope === "public";
+    if (only && (pub || !(await only(symbol)))) continue; // the quick checks are for your live feed
     let bars, id;
     try {
-      ({ candles: bars, symbol: id } = await getCandles(symbol, tf, ALERT_BARS));
+      const load = () => getCandles(symbol, tf, ALERT_BARS);
+      ({ candles: bars, symbol: id } = await (pub ? people.runAs(GUEST_DATA, load) : load()));
     } catch {
       continue;
     }

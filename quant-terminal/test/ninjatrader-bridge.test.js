@@ -33,6 +33,7 @@ await new Promise((resolve, reject) => {
 });
 
 const P = await import("../lib/providers.js");
+const people = await import("../lib/people.js");
 
 test("a CME chart loads from the bridge and says it's practice data", async () => {
   const r = await P.getCandles("NQ1!", "5m", 300);
@@ -90,4 +91,13 @@ test("every timeframe in the menu loads from the bridge: seconds, minutes, day, 
   }
   // yearly bars start on 1 January
   for (const b of (await P.getCandles("NQ1!", "1Y", 10)).candles) assert.equal(new Date(b.time * 1000).toISOString().slice(5, 10), "01-01");
+});
+
+test("someone you let in never gets the bridge's live data or order book, even while it's on", async () => {
+  const guest = { id: "0123456789abcdef", name: "Sam", owner: false, guest: true };
+  const r = await people.runAs(guest, () => P.getCandles("NQ1!", "5m", 300)).catch((e) => ({ error: e.message }));
+  assert.notEqual(r.provider, "NinjaTrader", "their futures come from the public, delayed sources");
+  await assert.rejects(people.runAs(guest, () => P.getDepth("ES1!", 10)), /licensed to the owner/);
+  const mine = await P.getCandles("NQ1!", "5m", 300);
+  assert.equal(mine.provider, "NinjaTrader", "and yours still come from the bridge, not from their cached copy");
 });

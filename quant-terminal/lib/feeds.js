@@ -36,6 +36,7 @@ import {
   isIntraday,
 } from "../public/lib/series.js";
 import { BAR_ANCHORS } from "../public/lib/sessions.js";
+import { publicOnly } from "./people.js";
 
 export const FEEDS_FILE = path.join(DATA_DIR, "feeds.json");
 const TIMEOUT_MS = Number(process.env.QT_TIMEOUT_MS) || 10000;
@@ -49,6 +50,8 @@ const OANDA = {
 // Re-read when the file changes, so a key you add works without a restart.
 let memo = { mtime: -1, value: {} };
 export function feedConfig() {
+  // Someone you've let in gets the public sources only: your NinjaTrader feed and keys stay yours.
+  if (publicOnly()) return {};
   let st;
   try {
     st = fs.statSync(FEEDS_FILE);

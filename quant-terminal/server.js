@@ -19,6 +19,7 @@ import { remoteHosts } from "./lib/remote.js";
 import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
+import * as people from "./lib/people.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
 import { sessionOf } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
@@ -190,11 +191,11 @@ async function loadCustom(file) {
 
 // ---------- server-sent events (alerts pop up in the browser) ----------
 const clients = new Set();
-function broadcast(type, payload) {
+function broadcast(type, payload, to = null) {
   const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of clients) res.write(msg);
+  for (const res of clients) if (!to || res.qtUser === to) res.write(msg);
 }
-alerts.onFire((e) => broadcast("alert", e));
+alerts.onFire((e) => broadcast("alert", e, e.user || "owner")); // each person sees their own
 setInterval(() => {
   for (const res of clients) res.write(": keep-alive\n\n");
 }, 25000).unref();
@@ -216,6 +217,7 @@ async function mapLimit(items, n, fn) {
 // A change to the workspace made here on the server (alerts, the phone link): time-stamp it so the
 // other computer and the cloud copy take it, then send it on.
 function workspaceChanged({ stamp = false } = {}) {
+  if (people.current().guest) return; // a guest's own files: nothing to sync or stamp
   if (stamp) store.write("state", { ...store.read("state", {}), savedAt: Date.now() });
   sync.saveSoon();
   peer.pushSoon();
@@ -238,6 +240,45 @@ async function handle(req, res) {
   }
   const q = Object.fromEntries(url.searchParams);
 
+  // Who's asking (lib/people.js). Until you add a person nobody signs in and it's all yours, as
+  // before. After that each device signs in once, and this PC's own scripts show the local key.
+  let user = people.OWNER;
+  if (!people.isLocal(req) && people.signInNeeded()) {
+    user = people.fromRequest(req);
+    if (!user && !openToAll(p)) {
+      if (p.startsWith("/api/")) return send(res, 401, { error: "Sign in first.", signIn: true });
+      res.writeHead(302, { Location: "/login.html", "Cache-Control": "no-store" });
+      return res.end();
+    }
+  }
+  if (user?.guest && ownerOnly(p, req.method)) return send(res, 403, { error: "Only the owner can do this." });
+  // Without a sign-in nothing private is shown, except to your other Quant Terminal (the cloud
+  // copy), whose requests carry its own key (checked in lib/peer.js) and work on your workspace.
+  const as = user || (p.startsWith("/api/peer/") ? people.OWNER : { id: "nobody", guest: true });
+  return people.runAs(as, () => route(req, res, url, p, q, user));
+}
+
+// What answers without signing in: the sign-in page and the app's files (no data in them), and the
+// other Quant Terminal (the cloud copy), which shows its own key.
+function openToAll(p) {
+  if (!p.startsWith("/api/")) return p !== "/" && p !== "/index.html";
+  return ["/api/login", "/api/me", "/api/health"].includes(p) || p.startsWith("/api/peer/");
+}
+// Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
+// custom indicator code (it runs on this PC), and stopping the app.
+function ownerOnly(p, method) {
+  if (/^\/api\/(probe|imports?|sync|shutdown|people)(\/|$)/.test(p)) return true;
+  if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
+  return p.startsWith("/api/peer/") && p !== "/api/peer/public";
+}
+// Whether the page came over HTTPS (Tailscale), so the sign-in cookie is marked to stay on it.
+function viaHttps(req) {
+  const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+  return req.headers["x-forwarded-proto"] === "https" || remoteHosts().includes(host);
+}
+
+async function route(req, res, url, p, q, user) {
+  const isOwner = !!user && !user.guest;
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
       return serveStatic(res, PUBLIC, "index.html");
@@ -247,6 +288,8 @@ async function handle(req, res) {
 
   try {
     if (p === "/api/health") {
+      // the details (folders, keys set up, alerts) are yours; anyone else sees that it's running
+      if (!isOwner) return send(res, 200, { ok: true, app: "quant-terminal", version: VERSION });
       return send(res, 200, {
         ok: true,
         app: "quant-terminal",
@@ -267,7 +310,46 @@ async function handle(req, res) {
     if (p === "/api/search") return send(res, 200, await data.search(q.q));
     if (p === "/api/spread") return send(res, 200, await data.getSpread(q.symbol));
     if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
-    if (p === "/api/bridge") return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby() });
+    // a guest's futures are always the delayed ones: the state of your bridge isn't theirs to see
+    if (p === "/api/bridge") return send(res, 200, user?.guest ? { guest: true } : { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby() });
+    // ---------- signing in, and the people you let in ----------
+    if (p === "/api/me") {
+      if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });
+      return send(res, 200, { name: user.name || "", owner: isOwner, signInNeeded: people.signInNeeded(), ownerReady: people.ownerReady() });
+    }
+    if (p === "/api/login" && req.method === "POST") {
+      const r = people.signIn(await readBody(req));
+      res.setHeader("Set-Cookie", people.cookieHeader(r.token, { secure: viaHttps(req) }));
+      return send(res, 200, { name: r.user.name, owner: !r.user.guest });
+    }
+    if (p === "/api/logout" && req.method === "POST") {
+      people.signOut(people.cookieOf(req));
+      res.setHeader("Set-Cookie", people.cookieHeader("", { secure: viaHttps(req) }));
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/people") {
+      if (req.method === "GET")
+        return send(res, 200, { ...people.list(), signInNeeded: people.signInNeeded(), addresses: remoteHosts().map((h) => `https://${h}`) });
+      if (req.method === "POST") {
+        const first = !people.signInNeeded();
+        const r = people.addPerson(await readBody(req));
+        alerts.reload();
+        // the first person turns sign-in on: the browser that added them stays signed in as you
+        if (first && !people.fromRequest(req))
+          res.setHeader("Set-Cookie", people.cookieHeader(people.startSession("owner"), { secure: viaHttps(req) }));
+        return send(res, 200, r);
+      }
+    }
+    if (p === "/api/people/owner" && req.method === "PUT") return send(res, 200, people.setOwner(await readBody(req)));
+    if (p.startsWith("/api/people/")) {
+      const id = p.split("/")[3];
+      if (req.method === "PATCH") return send(res, 200, people.resetPassword(id, (await readBody(req)).password));
+      if (req.method === "DELETE") {
+        const r = people.removePerson(id);
+        alerts.reload();
+        return send(res, 200, r);
+      }
+    }
     if (p === "/api/candles")
       return send(
         res,
@@ -411,6 +493,17 @@ async function handle(req, res) {
           outputs: (d.outputs || []).map((o) => o.key),
         })),
       );
+    if (p === "/api/state" && user?.guest) {
+      // a guest's own views, watchlists, drawings and settings, in data/people/<id>/state.json
+      const file = people.fileOf("state");
+      if (req.method === "GET") return send(res, 200, store.read(file, {}));
+      if (req.method === "PUT") {
+        const next = { ...store.read(file, {}), ...(await readBody(req, 20e6)) };
+        delete next.pickedUp;
+        store.write(file, next);
+        return send(res, 200, { ok: true });
+      }
+    }
     if (p === "/api/state") {
       if (req.method === "GET") {
         // A newer workspace in your sync folder (from another computer) is picked up on opening.
@@ -438,9 +531,11 @@ async function handle(req, res) {
     }
     if (p === "/api/sync/save" && req.method === "POST") return send(res, 200, sync.save());
     // When the workspace was last changed: open pages reload when another device changed it.
-    if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read("state", {}).savedAt) || 0 });
+    if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read(people.fileOf("state"), {}).savedAt) || 0 });
     // The always-on cloud copy and the PC (lib/peer.js).
-    if (p === "/api/peer/public") return send(res, 200, await peer.publicInfo());
+    // Where your cloud copy is, for your devices' can't-reach-the-PC page. Not for guests: the
+    // cloud copy has no sign-in of its own, so it stays yours alone.
+    if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       if (p === "/api/peer/ping") return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt });
@@ -461,6 +556,7 @@ async function handle(req, res) {
         Connection: "keep-alive",
       });
       res.write("retry: 3000\n\n");
+      res.qtUser = user?.guest ? user.id : "owner";
       clients.add(res);
       req.on("close", () => clients.delete(res));
       return;
@@ -503,6 +599,7 @@ async function handle(req, res) {
       const { url: hook } = await readBody(req);
       if (!/^https?:\/\/[^\s]+$/i.test(String(hook || "")))
         throw httpError(400, "Webhook must be an http(s) URL");
+      if (user?.guest && !alerts.guestHookOk(hook)) throw httpError(400, "Use a Discord, Telegram or Slack link.");
       const r = await fetch(hook, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -595,7 +692,10 @@ export function start(port = START_PORT, tries = 20) {
         resolve(start(port + 1, tries - 1));
       else reject(e);
     });
-    server.listen(port, HOST, () => resolve({ server, port }));
+    server.listen(port, HOST, () => {
+      people.makeLocalKey(); // for this PC's own scripts (stop, launch, remote)
+      resolve({ server, port });
+    });
   });
 }
 

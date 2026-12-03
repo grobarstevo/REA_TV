@@ -1091,6 +1091,16 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .bridge-pill.off i { background: var(--down); }
 .bridge-pill.demo { color: var(--gold); border-color: var(--gold); }
 .bridge-pill.demo i { background: var(--gold); }
+.bridge-pill.guest { color: var(--muted); }
+.bridge-pill.guest i { background: var(--gold); }
+
+/* People and sign-in: a guest (someone the owner added) doesn't see the owner's own tools */
+.is-guest .owner-only { display: none !important; }
+body:not(.is-guest) .guest-only { display: none !important; }
+.people-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); font-size: 13px; line-height: 1.5; }
+.people-note code, .people-steps code { user-select: all; }
+.people-steps { margin: 0; padding-left: 20px; }
+.people-steps li { margin: 4px 0; }
 /* Narrower screens: these four buttons show just their icons (their names stay as tooltips), so the
    top bar, bridge button included, fits a 1366-pixel laptop screen. */
 @media (max-width: 1480px) {

@@ -39,6 +39,16 @@ To stop sharing it: `node scripts/remote.js off`. To see what's shared: `node sc
 
 Every alert reaches the phone through Discord: Settings > **Alerts to my phone** (steps in [CLOUD.md](CLOUD.md#alerts-on-my-phone-through-discord)).
 
+### Letting someone else in
+
+Settings > **People and sign-in**: set my own name and password, then add the person. They get their own charts and alerts, with futures about 10 minutes delayed and no order book (my NinjaTrader data is licensed to me).
+
+1. In Tailscale's admin page (https://login.tailscale.com/admin/machines), click **…** next to my PC, then **Share…**, and send them the invite. Only the PC: never the cloud copy, which has no sign-in.
+2. They install Tailscale, sign in with their own account and accept.
+3. They open the same address as mine (`https://my-pc.tail1234.ts.net`) and sign in with the name and password I gave them.
+
+Once anyone is added, my own phone and laptop sign in once too, with my name and password.
+
 ## The phone screens (next project, after the PC works)
 
 Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the right edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
