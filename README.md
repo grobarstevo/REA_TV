@@ -30,6 +30,8 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **Alerts to my phone, always**: Settings > Alerts to my phone sends every alert to my Discord (or Telegram), on top of any alert's own link.
 - **Always-on cloud copy** (Google Cloud free tier): my phone switches to it by itself with delayed data while the PC is off (and back when the PC is on), and the cloud copy's alerts take over then, so every alert reaches my phone once. See [CLOUD.md](CLOUD.md).
 - **My TradingView indicators, rewritten with my settings**: PO3, UT Bot 2/1 and 2/300, ORB (always the NY open's first 15 minutes), Pivots Traditional Auto, the Clock + Bar Countdown panel, MSB-OB, Support and Resistance with Breaks, SATS (BUY/SELL scores and the ENTRY/SL/TP1-TP3 lines) and Smart Money Concepts (BOS/CHoCH, Strong/Weak High/Low, EQH/EQL, order blocks, fair value gaps). My NQ, GC and Mobile tabs open with them, chart by chart as on my TradingView, and their alerts (UT BOT Buy/Sell, MSB, SATS Buy/Sell/TP/SL, BOS/CHoCH, FVG...) can be set like TradingView's. See [pine/README.md](pine/README.md).
+- **Full-width charts**: click the lit icon on the right edge to fold the watchlist, alerts or order book away; click an icon to open it again.
+- **Up to 8 charts**: the layout button lists 31 layouts from 1 to 8 charts, with TradingView's Sync in layout switches (Symbol and Crosshair on; Interval, Time and Date range off).
 - **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
 - **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
@@ -54,4 +56,4 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 332 tests, all passing on 3 Dec 2026. The no-bridge test (`scripts/ninjatrader-api.js`) is checked against a pretend NinjaTrader API; its first real run is step 6 above. The bridge add-on (`QuantTerminalBridge.cs`, the backup) can only be compiled inside NinjaTrader.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 334 tests, all passing on 3 Dec 2026. The no-bridge test (`scripts/ninjatrader-api.js`) is checked against a pretend NinjaTrader API; its first real run is step 6 above. The bridge add-on (`QuantTerminalBridge.cs`, the backup) can only be compiled inside NinjaTrader.

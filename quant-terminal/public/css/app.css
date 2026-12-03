@@ -1131,7 +1131,6 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 }
 @media (max-width: 1420px) {
   #chartType { max-width: 112px; }
-  #layoutSel { max-width: 96px; }
 }
 
 /* Legend arrow: folds the chart's indicator list away and back */
@@ -1206,3 +1205,40 @@ body.is-standby .cloud-tag { bottom: 64px; }
 .tf-pop .tp-btns button:hover { background: var(--hover); border-color: var(--border); }
 .tf-pop .tp-btns button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 .tf-pop .tp-note { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.4; }
+
+/* Icons down the right edge: each opens its side panel, the same one again closes it (charts go
+   full width). On narrow screens the panel opens over the charts. The icons replace the tab row. */
+#sideTabs { display: none; }
+.main.side-closed .side { display: none; }
+.rightbar { width: 44px; border-left: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding-top: 6px; gap: 2px; flex: none; background: var(--bg); }
+.rightbar button { width: 34px; height: 34px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.rightbar button:hover { background: var(--hover); color: var(--text); }
+.rightbar button.on { color: var(--accent); background: var(--accent-soft); }
+.rightbar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 900px) {
+  .main { position: relative; }
+  .main:not(.side-closed) .side { display: flex; position: absolute; top: 0; bottom: 0; right: 37px; z-index: 40; width: min(320px, calc(100vw - 90px)) !important; box-shadow: var(--shadow); }
+  .rightbar { width: 37px; }
+  .rightbar button { width: 30px; height: 30px; }
+}
+
+/* Layout menu: every layout from 1 to 8 charts, then Sync in layout */
+.layout-btn .layout-ico { display: block; }
+.layout-ico rect { fill: none; stroke: currentColor; stroke-width: 1.1; }
+.layout-pop { position: fixed; z-index: 60; width: 336px; max-width: calc(100vw - 16px); max-height: calc(100vh - 70px); overflow-y: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
+.layout-pop .lp-row { display: grid; grid-template-columns: 18px 1fr; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.layout-pop .lp-n { color: var(--muted); }
+.layout-pop .lp-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+.layout-pop .lp-btns button { width: 34px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); cursor: pointer; }
+.layout-pop .lp-btns button:hover { background: var(--hover); }
+.layout-pop .lp-btns button.on { background: var(--text); color: var(--bg); }
+.layout-pop .lp-sync { padding-top: 6px; }
+.layout-pop .lp-head { color: var(--muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; margin: 4px 0 6px; }
+.layout-pop .lp-toggle { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; cursor: pointer; font-size: 13px; }
+.layout-pop .lp-info { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: 4px; border-radius: 50%; background: var(--hover); color: var(--muted); font-size: 10px; font-style: normal; font-weight: 600; cursor: help; }
+.layout-pop .lp-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.layout-pop .lp-toggle b { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--border); transition: background 0.15s; flex: none; }
+.layout-pop .lp-toggle b::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
+.layout-pop .lp-toggle input:checked + b { background: var(--text); }
+.layout-pop .lp-toggle input:checked + b::after { transform: translateX(16px); background: var(--bg); }
+.layout-pop .lp-toggle input:focus-visible + b { outline: 2px solid var(--accent); outline-offset: 2px; }

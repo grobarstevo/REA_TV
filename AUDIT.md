@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **332 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **334 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -85,6 +85,14 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Fixed on the delayed data**: weekly charts showed monthly candles; November was missing from monthly charts; daily candles in summer time (March to early November) were dated a day early; and after 6pm New York, the day that had just finished was missing.
 24. **Older bars show the right hour on the time axis.** Each intraday bar now shows the clock time it had on its own date. Before, every bar used today's offset, so bars from before the 1 November clock change showed an hour off: in Chicago time, October's 5pm session opens showed as 4pm. Next March's change would have done the same to everything before it.
 25. **The watchlist holds only what your NinjaTrader data streams live**: NQ, ES, GC, CL, SI and YM futures, in your TradingView order. Stocks, crypto, forex, spot gold (XAUUSD) and ZB (30-year Treasury bond futures) are off it. Anything else can still be charted by typing its name, on delayed data.
+26. **Full-width charts in one click**: the icons down the right edge (watchlist, alerts, calendar, news, order book) open their panel; click the lit icon again and the panel folds away so the charts fill the screen. Click any icon to bring it back. It remembers which way you left it. On a phone-sized screen the panel opens over the charts and starts folded.
+27. **Up to 8 charts, laid out like TradingView**: the layout button in the top bar (a small picture of the layout you're on) lists every layout from 1 to 8 charts (31 in all: side by side, stacked, one big with others around it...). Under them, **Sync in layout** has TradingView's switches, set to its defaults:
+    - **Symbol: on.** Change the symbol on one chart and every chart follows.
+    - **Interval: off.** Each chart keeps its own timeframe (3m, 5m, 15m for confirmation).
+    - **Crosshair: on.** The crosshair on one chart shows the same moment on the others.
+    - **Time: off.** When on, scrolling one chart moves the others to the same moment, each at its own zoom.
+    - **Date range: off.** When on, every chart shows exactly the same stretch of time.
+    Your switches are saved with your settings. The old 16-chart layout is now the 8-chart one.
 
 ## Still to do, most important first
 

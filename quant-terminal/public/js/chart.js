@@ -221,12 +221,27 @@ export class ChartPane {
       timeScale: {
         borderColor: css("--border"),
         rightOffset: 8,
+        // zoom out further than the library's half a pixel a bar, so a 3-minute chart can show
+        // the same stretch of time as a 15-minute one (Date range sync)
+        minBarSpacing: 0.15,
         timeVisible: true,
         secondsVisible: false,
       },
       localization: { priceFormatter: (p) => fmtPrice(p) },
     });
     this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));
+    // Time and Date range sync: only moves you make yourself on this chart are passed on
+    const touched = () => (this.userAt = performance.now());
+    this.chartEl.addEventListener("wheel", touched, { passive: true });
+    this.chartEl.addEventListener("pointerdown", touched);
+    this.chartEl.addEventListener("pointermove", (e) => e.buttons && touched());
+    this.chartEl.addEventListener("touchmove", touched, { passive: true });
+    this.chartEl.addEventListener("pointerenter", () => (this.pointerInside = true));
+    this.chartEl.addEventListener("pointerleave", () => {
+      this.pointerInside = false;
+      if (this.app.settings.syncCrosshair) this.app.clearSyncedCrosshair(this);
+    });
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => this.app.onPaneScroll?.(this, r));
     this.chart.subscribeClick((p) => {
       if (this.app.tool === "cursor") this.onClick(p);
     });
@@ -874,7 +889,8 @@ export class ChartPane {
         ? Math.max(0, Math.min(this.shown.length - 1, Math.round(p.logical)))
         : null;
     this.updateLegend(i);
-    if (this.app.settings.syncCrosshair && p.time && p.point)
+    // only the chart under the mouse passes its crosshair on, so the others can't bounce it back
+    if (this.app.settings.syncCrosshair && this.pointerInside && p.time && p.point)
       this.app.syncCrosshair(this, p);
   }
 

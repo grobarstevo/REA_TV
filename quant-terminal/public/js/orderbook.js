@@ -29,7 +29,8 @@ export function renderOrderBook(el, app) {
   </div>`;
   const root = el.firstElementChild;
   const $ = (s) => root.querySelector(s);
-  const alive = () => root.isConnected && id === seq;
+  // stops when another tab replaces it, or the side panel is closed (it starts again on opening)
+  const alive = () => root.isConnected && root.offsetParent !== null && id === seq;
 
   const show = (r) => {
     const dec = decimals(r.tickSize);

@@ -11,6 +11,7 @@ import { parseTf, normTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
+import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
@@ -43,20 +44,15 @@ function popUnder(pop, btn, close) {
     document.removeEventListener("keydown", away, true);
   };
 }
-const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, "3b": 3, 4: 4, 6: 6, 8: 8, 16: 16 };
-// Each layout's grid (columns, rows), and the chart that spans two cells: [its place, "row" or "col"].
-const GRID = {
-  1: ["1fr", "1fr"],
-  "2v": ["1fr 1fr", "1fr"],
-  "2h": ["1fr", "1fr 1fr"],
-  3: ["2fr 1fr", "1fr 1fr"], // one big chart on the left, two on the right
-  "3b": ["1fr 1fr", "1fr 1fr"], // two on top, one wide chart below
-  4: ["1fr 1fr", "1fr 1fr"],
-  6: ["1fr 1fr 1fr", "1fr 1fr"],
-  8: ["1fr 1fr 1fr 1fr", "1fr 1fr"],
-  16: ["repeat(4, 1fr)", "repeat(4, 1fr)"],
-};
-const SPANS = { 3: [0, "row"], "3b": [2, "col"] };
+// Sync in layout, like TradingView's: what one chart passes to the others. Symbol and crosshair
+// are on to start with, as on my TradingView.
+const SYNC = [
+  ["syncSymbol", "Symbol", "Change the symbol on one chart and every chart in the layout follows."],
+  ["syncInterval", "Interval", "Change the timeframe on one chart and every chart follows. Off keeps each chart on its own timeframe, for multi-timeframe confirmation."],
+  ["syncCrosshair", "Crosshair", "The crosshair moves on every chart at once, at the same moment in time."],
+  ["syncTime", "Time", "Scroll or zoom one chart through history and the others scroll to the same moment. Each keeps its own zoom."],
+  ["syncRange", "Date range", "Every chart shows the same stretch of time, from the same start to the same end, whatever its timeframe."],
+];
 
 // My TradingView favourites (2 Dec 2026), each chart's indicators in the order on my charts.
 // NQ and GC: 3 minutes top left, 5 minutes top right, 15 minutes across the bottom.
@@ -157,7 +153,12 @@ class App {
       bars: 3000,
       utc: false,
       stayInDrawMode: false,
-      syncCrosshair: false,
+      // sync in layout: as on my TradingView (symbol and crosshair on)
+      syncSymbol: true,
+      syncInterval: false,
+      syncCrosshair: true,
+      syncTime: false,
+      syncRange: false,
       look: { ...MY_LOOK }, // my TradingView candles
       ...this.state.settings,
     };
@@ -445,9 +446,9 @@ class App {
 
   // ---------- layout ----------
   setLayout(layout, save = true) {
-    if (!LAYOUTS[layout]) layout = "1";
-    const count = LAYOUTS[layout];
-    this.state.layout = String(layout);
+    const L = layoutOf(layout);
+    const count = L.count;
+    this.state.layout = L.id;
     const grid = $("#grid");
     grid.dataset.count = count;
     const cfgs = this.panes.length
@@ -477,22 +478,19 @@ class App {
     this.setActive(
       this.panes[Math.min(this.state.active ?? 0, count - 1)] || this.panes[0],
     );
-    $("#layoutSel").value = this.state.layout;
+    this.paintLayoutBtn();
     if (save) this.persist();
   }
 
   // The charts into the layout's grid, in their order (the first one is top left).
   placePanes() {
     const grid = $("#grid");
-    const [cols, rows] = GRID[this.state.layout] || GRID[1];
-    grid.style.gridTemplateColumns = cols;
-    grid.style.gridTemplateRows = rows;
+    const css = gridCss(layoutOf(this.state.layout));
+    grid.style.gridTemplateColumns = css.columns;
+    grid.style.gridTemplateRows = css.rows;
+    grid.style.gridTemplateAreas = css.areas;
     grid.append(...this.panes.map((p) => p.el)); // moving a chart keeps it as it is
-    const [at, dir] = SPANS[this.state.layout] || [];
-    this.panes.forEach((p, i) => {
-      p.el.style.gridRow = i === at && dir === "row" ? "span 2" : "";
-      p.el.style.gridColumn = i === at && dir === "col" ? "span 2" : "";
-    });
+    this.panes.forEach((p, i) => (p.el.style.gridArea = String.fromCharCode(97 + i)));
   }
 
   // A handle at the top of each chart: drag it onto another chart and the two swap places, so a
@@ -611,11 +609,9 @@ class App {
         },
         "Compare with…",
       );
-    $("#layoutSel").onchange = (e) => this.setLayout(e.target.value);
-    $("#syncSymbol").checked = !!this.settings.syncSymbol;
-    $("#syncSymbol").onchange = (e) => {
-      this.settings.syncSymbol = e.target.checked;
-      this.persist();
+    $("#layoutBtn").onclick = (e) => {
+      e.stopPropagation();
+      this.toggleLayoutMenu();
     };
     $("#replayBtn").onclick = () => {
       if (this.active.replay) return this.active.stopReplay();
@@ -666,8 +662,12 @@ class App {
   }
 
   setTf(tf) {
-    this.active.cfg.tf = tf;
-    this.active.load();
+    // Interval sync on: every chart in the layout takes the timeframe
+    for (const p of this.settings.syncInterval ? this.panes : [this.active]) {
+      if (p.cfg.tf === tf && p !== this.active) continue;
+      p.cfg.tf = tf;
+      p.load();
+    }
     this.syncToolbar();
     this.persist();
   }
@@ -1160,6 +1160,83 @@ class App {
     document.querySelector(".tf-pop")?.remove();
     this.tfPopOff?.();
     this.tfPopOff = null;
+  }
+
+  // ---------- layout menu: every layout from 1 to 8 charts, and what the charts share ----------
+  paintLayoutBtn() {
+    const L = layoutOf(this.state.layout);
+    const b = $("#layoutBtn");
+    if (!b) return;
+    b.innerHTML = layoutIcon(L);
+    b.title = `Chart layout: ${L.name}. Click for every layout and the sync settings`;
+  }
+
+  toggleLayoutMenu() {
+    if (document.querySelector(".layout-pop")) return this.closeLayoutMenu();
+    const pop = document.createElement("div");
+    pop.className = "layout-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Chart layout");
+    const render = () => {
+      const cur = layoutOf(this.state.layout).id;
+      const rows = [];
+      for (let n = 1; n <= 8; n++) {
+        const ls = LAYOUTS.filter((l) => l.count === n);
+        rows.push(`<div class="lp-row"><span class="lp-n">${n}</span><div class="lp-btns">${ls
+          .map((l) => `<button type="button" data-layout="${l.id}" class="${l.id === cur ? "on" : ""}" title="${esc(l.name)}">${layoutIcon(l)}</button>`)
+          .join("")}</div></div>`);
+      }
+      pop.innerHTML = `${rows.join("")}<div class="lp-sync"><div class="lp-head">Sync in layout</div>${SYNC.map(
+        ([k, label, tip]) => `<label class="lp-toggle"><span>${label} <i class="lp-info" title="${esc(tip)}">i</i></span><input type="checkbox" data-sync="${k}" ${this.settings[k] ? "checked" : ""}><b aria-hidden="true"></b></label>`,
+      ).join("")}</div>`;
+    };
+    render();
+    pop.onclick = (e) => {
+      const id = e.target.closest("[data-layout]")?.dataset.layout;
+      if (!id) return;
+      this.setLayout(id);
+      render();
+    };
+    pop.onchange = (e) => {
+      const k = e.target.dataset.sync;
+      if (!k) return;
+      this.settings[k] = e.target.checked;
+      if (k === "syncCrosshair" && !e.target.checked) this.panes.forEach((p) => p.chart.clearCrosshairPosition());
+      this.persist();
+    };
+    document.body.appendChild(pop);
+    this.layoutPopOff = popUnder(pop, $("#layoutBtn"), () => this.closeLayoutMenu());
+  }
+
+  closeLayoutMenu() {
+    document.querySelector(".layout-pop")?.remove();
+    this.layoutPopOff?.();
+    this.layoutPopOff = null;
+  }
+
+  // Time and Date range sync: when you scroll or zoom one chart yourself, the others follow. Time
+  // lines up the right edge on the same moment and keeps each chart's zoom; Date range shows the
+  // same stretch of time on every chart. Charts moved this way don't pass it on.
+  onPaneScroll(src, r) {
+    const s = this.settings;
+    if (!r || (!s.syncTime && !s.syncRange) || this.panes.length < 2 || !src.shown.length) return;
+    if (performance.now() - (src.userAt || -1e9) > 800) return; // new bars and loading move charts too
+    const left = src.timeOfLogical(r.from),
+      right = src.timeOfLogical(r.to);
+    for (const p of this.panes) {
+      if (p === src || !p.shown.length || p.replay) continue;
+      const ts = p.chart.timeScale();
+      const to = p.logicalOf(right);
+      if (s.syncRange) ts.setVisibleLogicalRange({ from: p.logicalOf(left), to });
+      else {
+        const cur = ts.getVisibleLogicalRange();
+        if (cur) ts.setVisibleLogicalRange({ from: to - (cur.to - cur.from), to });
+      }
+    }
+  }
+
+  clearSyncedCrosshair(src) {
+    for (const pane of this.panes) if (pane !== src) pane.chart.clearCrosshairPosition();
   }
 
   syncCrosshair(src, p) {

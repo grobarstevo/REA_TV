@@ -221,6 +221,46 @@ export function initPanels(app) {
     const t = e.target.dataset.tab;
     if (t) showSide(t);
   };
+  // The icons down the right edge, as on TradingView: one opens its panel, the same one again
+  // closes it and the charts take the full width. Remembered on this device; on a narrow screen
+  // the panel opens over the charts and starts closed.
+  const mainEl = $(".main");
+  const SIDE_KEY = "qt-side";
+  const narrow = () => matchMedia("(max-width: 900px)").matches;
+  const sideOpen = () => !mainEl.classList.contains("side-closed");
+  const paintRightbar = () =>
+    document.querySelectorAll("#rightbar [data-side]").forEach((b) => {
+      const on = sideOpen() && b.dataset.side === sideTab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+  function setSideOpen(open) {
+    mainEl.classList.toggle("side-closed", !open);
+    paintRightbar();
+    if (!narrow())
+      try {
+        localStorage.setItem(SIDE_KEY, open ? "open" : "closed");
+      } catch {
+        /* private window */
+      }
+  }
+  $("#rightbar").onclick = (e) => {
+    const t = e.target.closest("[data-side]")?.dataset.side;
+    if (!t) return;
+    if (sideOpen() && t === sideTab) return setSideOpen(false);
+    mainEl.classList.remove("side-closed"); // visible before it draws, so the book starts
+    showSide(t);
+    setSideOpen(true);
+  };
+  {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(SIDE_KEY);
+    } catch {
+      /* private window */
+    }
+    mainEl.classList.toggle("side-closed", narrow() || saved === "closed");
+  }
   $("#bottomTabs").onclick = (e) => {
     const t = e.target.closest("[data-tab]")?.dataset.tab;
     if (t) showBottom(t, true);
@@ -235,6 +275,7 @@ export function initPanels(app) {
     document
       .querySelectorAll("#sideTabs button")
       .forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    paintRightbar();
     renderSide();
   }
   function showBottom(t, toggle = false) {
@@ -411,7 +452,7 @@ export function initPanels(app) {
       Object.assign(quotes, q);
       for (const [s, v] of Object.entries(q))
         if (v.price) app.onPrice(s, v.price);
-      if (sideTab === "watchlist") drawRows();
+      if (sideTab === "watchlist" && sideOpen()) drawRows();
     } catch {
       /* offline */
     }
@@ -1770,12 +1811,12 @@ export function initPanels(app) {
   P.openAlertDialog = openAlertDialog;
   let lastSymbol = null;
   P.onActiveChange = () => {
-    if (sideTab === "watchlist") drawRows();
+    if (sideTab === "watchlist" && sideOpen()) drawRows();
     const sym = app.active?.cfg.symbol;
     if (sym !== lastSymbol) {
       lastSymbol = sym;
-      if (sideTab === "news") renderNews(side, app);
-      if (sideTab === "book") renderOrderBook(side, app);
+      if (sideTab === "news" && sideOpen()) renderNews(side, app);
+      if (sideTab === "book" && sideOpen()) renderOrderBook(side, app);
       if (!bottomEl.classList.contains("collapsed") && bottomTab === "seasonals") renderSeasonals(bottom, app);
       if (!bottomEl.classList.contains("collapsed") && bottomTab === "financials") renderFinancials(bottom, app);
     }

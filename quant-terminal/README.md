@@ -31,7 +31,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
 | Spreads and ratios | Type `BTCUSDT/ETHUSDT`, `AAPL - MSFT` or `SPY*2` to chart one symbol against another |
 | Any timeframe | Quick buttons from 1m to 1M, and the arrow beside them lists every one in order: seconds (1 to 60), minutes (1 to 60), day, week, month and year. Type others like 7m, 2h, 3D, 2W, or in words ("15 min", "week"). Second charts on Binance crypto, and on futures with NinjaTrader |
-| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with symbol sync and crosshair sync |
+| Up to 8 charts at once | 31 layouts from 1 to 8 charts, with TradingView's Sync in layout: symbol, interval, crosshair, time and date range |
 | 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
 | Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) without look-ahead |
 | Volume profile | Visible-range, session and fixed range (anchored) profiles with point of control and value area |
@@ -45,7 +45,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | Calendars | Economic events by impact, plus US earnings and dividends for the next five trading days |
 | News and financials | Headlines for crypto and US stocks; income statement, balance sheet, cash flow, ratios and key stats for US companies; market cap, supply, volume and all-time high for coins |
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
-| Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes |
+| Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes, and the right-edge icons fold the side panel away for full-width charts |
 
 ## Where the data comes from
 

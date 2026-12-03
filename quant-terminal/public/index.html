@@ -70,20 +70,7 @@
         ><span>Compare</span>
       </button>
       <div class="sep"></div>
-      <select id="layoutSel" class="tb" title="Chart layout">
-        <option value="1">1 chart</option>
-        <option value="2v">2 side by side</option>
-        <option value="2h">2 stacked</option>
-        <option value="3">3 charts: 1 big, 2 right</option>
-        <option value="3b">3 charts: 2 top, 1 below</option>
-        <option value="4">4 charts</option>
-        <option value="6">6 charts</option>
-        <option value="8">8 charts</option>
-        <option value="16">16 charts</option>
-      </select>
-      <label class="tb check" title="Change the symbol on every chart at once"
-        ><input type="checkbox" id="syncSymbol" /> Sync</label
-      >
+      <button id="layoutBtn" class="tb icon layout-btn" title="Chart layout and sync"></button>
       <button id="replayBtn" class="tb" title="Bar replay">
         <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" /></svg
         ><span>Replay</span>
@@ -149,6 +136,23 @@
         </div>
         <div class="tab-body" id="sideBody"></div>
       </aside>
+      <nav class="rightbar" id="rightbar" aria-label="Side panel: click an icon to open it, again to close it">
+        <button data-side="watchlist" title="Watchlist">
+          <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6" /></svg>
+        </button>
+        <button data-side="alerts" title="Alerts">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7" /><path d="M12 9.5V13l2.5 2M5 4.5 3 6.5M19 4.5l2 2" /></svg>
+        </button>
+        <button data-side="calendar" title="Calendar: earnings, dividends and economic events">
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></svg>
+        </button>
+        <button data-side="news" title="News">
+          <svg viewBox="0 0 24 24"><path d="M5 5h11v14H6.5A1.5 1.5 0 0 1 5 17.5z" /><path d="M16 9h3v8.5a1.5 1.5 0 0 1-3 0M8 9h5M8 12.5h5M8 16h3" /></svg>
+        </button>
+        <button data-side="book" title="Order book (Level 2)">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16M4 19h16" /><path d="M12 8v8" /><path d="M5 9h5M7 12h3M6 15h4M14 9h3M14 12h6M14 15h4" /></svg>
+        </button>
+      </nav>
     </div>
 
     <div id="modal" class="modal hidden">
