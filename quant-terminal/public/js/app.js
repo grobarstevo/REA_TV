@@ -133,6 +133,9 @@ function myViews() {
     Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS])] },
   };
 }
+// Where someone you let in starts: one NQ chart, no indicators, to make their own.
+const plainViews = () => ({ Main: { layout: "1", active: 0, panes: [{ symbol: "CME:NQ1!", tf: "5m", type: "candles", indicators: [] }] } });
+
 // The view open before this one, on this device: the toolbar's ⇄ button and Tab go back to it.
 const lastView = {
   get() {
@@ -179,6 +182,7 @@ const TV_WATCHLIST = [
   "YAHOO:^FTSE", "FX:USDJPY", "FX:EURUSD", "FX:USDCAD",
 ];
 const DEFAULT_WATCHLISTS = { Main: TV_WATCHLIST };
+const STARTER_LIST = ["CME:NQ1!", "CME:ES1!", "CME:GC1!", "CME:CL1!", "CME:SI1!", "CME:YM1!"];
 
 class App {
   constructor() {
@@ -201,14 +205,18 @@ class App {
     } catch {
       /* first run */
     }
-    const views = myViews();
+    // Your setup is yours: someone you let in starts plain (one chart, no indicators, the main
+    // futures) and makes their own views.
+    const guest = !this.me.owner;
+    const views = guest ? plainViews() : myViews();
+    const first = Object.keys(views)[0];
     this.state = {
-      layout: views.NQ.layout,
-      panes: views.NQ.panes,
-      active: views.NQ.active,
+      layout: views[first].layout,
+      panes: views[first].panes,
+      active: views[first].active,
       views,
-      activeView: "NQ",
-      watchlists: DEFAULT_WATCHLISTS,
+      activeView: first,
+      watchlists: guest ? { Main: STARTER_LIST } : DEFAULT_WATCHLISTS,
       activeWatchlist: "Main",
       drawings: {},
       settings: {},
@@ -228,7 +236,7 @@ class App {
       syncCrosshair: true,
       syncTime: false,
       syncRange: false,
-      look: { ...MY_LOOK }, // my TradingView candles
+      look: guest ? {} : { ...MY_LOOK }, // my TradingView candles (the plain look for anyone else)
       ...this.state.settings,
     };
     // Volume bars start hidden (Dec 2026), on copies that saved their settings before too. Show
@@ -236,7 +244,7 @@ class App {
     if (!this.settings.volumeHidden1) Object.assign(this.settings, { volume: false, volumeHidden1: true });
     // Main becomes my whole TradingView watchlist (Dec 2026), in its order; anything I'd added
     // to Main myself stays, after it.
-    if (!this.settings.tvList1) {
+    if (!this.settings.tvList1 && !guest) {
       const main = this.state.watchlists?.Main || [];
       this.state.watchlists = { ...this.state.watchlists, Main: [...TV_WATCHLIST, ...main.filter((x) => !TV_WATCHLIST.includes(x))] };
       this.settings.tvList1 = true;
@@ -1246,6 +1254,7 @@ class App {
       <label class="field">Time axis<select id="sUtc">${CHART_ZONES.map(([v, label]) => `<option value="${v}" ${(s.tz ?? (s.utc ? "UTC" : "")) === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Bar close countdown<select id="sCountdown"><option value="1" ${s.countdown !== false ? "selected" : ""}>Show</option><option value="0" ${s.countdown === false ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">Clock on the charts (bottom left)<select id="sClock"><option value="1" ${s.clock !== false ? "selected" : ""}>Show</option><option value="0" ${s.clock === false ? "selected" : ""}>Hide</option></select></label>
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
     </div><h4>Chart look</h4><div class="form-grid">
@@ -1261,7 +1270,7 @@ class App {
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
     </div><h4>Alerts to my phone</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
-    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button></p>
+    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button> <button class="btn small" id="sBeep" type="button">Play the alert sound</button></p>
     ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
     </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>` : ""}
@@ -1270,6 +1279,10 @@ class App {
     );
     card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
+    card.querySelector("#sBeep").onclick = () => {
+      this.beepedAt = 0;
+      this.beep();
+    };
     card.querySelector("#sNotifyTest").onclick = () =>
       api
         .post("/api/webhook-test", { url: $("#sNotify").value.trim() })
@@ -1303,6 +1316,7 @@ class App {
         stayInDrawMode: $("#sStay").value === "1",
         syncCrosshair: $("#sSync").value === "1",
         countdown: $("#sCountdown").value === "1",
+        clock: $("#sClock").value === "1",
       });
       const hook = $("#sNotify").value.trim();
       if (hook !== (notify.webhook || ""))
@@ -1869,6 +1883,7 @@ class App {
   }
 
   listenAlerts() {
+    this.unlockSound();
     const es = new EventSource("/api/events");
     es.addEventListener("alert", (m) => {
       const e = JSON.parse(m.data);
@@ -1883,20 +1898,50 @@ class App {
     });
   }
 
+  // An alert's sound: three short soft beeps, enough to catch your attention across the room
+  // without being a siren. Alerts that fire together beep once.
   beep() {
+    const now = Date.now();
+    if (now - (this.beepedAt || 0) < 1500) return;
+    this.beepedAt = now;
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const o = ctx.createOscillator(),
-        g = ctx.createGain();
-      o.connect(g);
-      g.connect(ctx.destination);
-      o.frequency.value = 880;
-      g.gain.value = 0.08;
-      o.start();
-      o.stop(ctx.currentTime + 0.25);
+      const ctx = this.audioCtx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const t0 = ctx.currentTime + 0.05;
+      for (let i = 0; i < 3; i++) {
+        const at = t0 + i * 0.26,
+          o = ctx.createOscillator(),
+          g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(0.14, at + 0.015); // soft start and end: no click
+        g.gain.setValueAtTime(0.14, at + 0.12);
+        g.gain.linearRampToValueAtTime(0, at + 0.15);
+        o.connect(g).connect(ctx.destination);
+        o.start(at);
+        o.stop(at + 0.16);
+      }
     } catch {
       /* no audio */
     }
+  }
+
+  audioCtx() {
+    return (this.audio ||= new (window.AudioContext || window.webkitAudioContext)());
+  }
+
+  // Browsers only let a page make sound after you've tapped or clicked it once: get that out of
+  // the way on your first tap, so the first alert isn't silent.
+  unlockSound() {
+    const go = () => {
+      try {
+        this.audioCtx().resume().catch(() => {});
+      } catch {
+        /* no audio */
+      }
+    };
+    for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, go, { once: true, capture: true });
   }
 
   async checkHealth() {

@@ -41,7 +41,7 @@ Every alert reaches the phone through Discord: Settings > **Alerts to my phone**
 
 ### Letting someone else in
 
-Settings > **People and sign-in**: set my own name and password, then add the person. They get their own charts and alerts, with futures about 10 minutes delayed and no order book (my NinjaTrader data is licensed to me).
+Settings > **People and sign-in**: set my own name and password, then add the person. They get their own charts and alerts, with futures about 10 minutes delayed and no order book (my NinjaTrader data is licensed to me). They start plain (one NQ chart, no indicators) and set up their own; my views, watchlist and alerts stay mine.
 
 1. In Tailscale's admin page (https://login.tailscale.com/admin/machines), click **…** next to my PC, then **Share…**, and send them the invite. Only the PC: never the cloud copy, which has no sign-in.
 2. They install Tailscale, sign in with their own account and accept.

@@ -106,7 +106,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Ctrl+drag moves the chart any way**, up and down in price as well, even with a drawing tool picked. Double-click the price scale to fit the candles again; a new symbol or timeframe fits them by itself.
 31. **Sign-in, and letting someone else in** (3 Dec 2026). Settings > **People and sign-in**:
     - **Nobody signs in until you add someone.** First you set your own name and password, then add a person with their own (or press **Make one**). The device you add them from stays signed in; every other device signs in once and stays signed in.
-    - **Each person gets their own** views, watchlists, drawings, settings and alerts, starting from a copy of NQ, GC and Mobile. Their changes save by themselves; they don't get the Save button or the sync folder.
+    - **Each person gets their own** views, watchlists, drawings, settings and alerts, starting plain (see 34). Their changes save by themselves; they don't get the Save button or the sync folder.
     - **They never get your live data**: futures are about 10 minutes delayed for them and there's no order book, even while your bridge is on (the top button says **DELAYED** for them). Your NinjaTrader data is licensed to you.
     - **They can't reach** your files and imports, your sync folder, your cloud copy, the people list, or new custom indicators (those run on your PC; they can use yours). Their alert links go only to Discord, Telegram or Slack.
     - **How they get in**: share this PC with them in Tailscale (admin page, **…** next to the PC, **Share…**), they accept with their own Tailscale account, then open the same `https://…ts.net` address and sign in. Share only the PC, not the cloud copy (it has no sign-in).
@@ -138,6 +138,11 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
       - The candle glides smoothly on 1 or 2 charts, at 20 frames a second on 3 or 4, and steps straight to the price on 5 or more.
       - A device that falls behind draws live candles less often (up to every 4 s) until it catches up. A tab you aren't looking at does no drawing.
     - Measured after, 8 charts with 9 indicators each, prices twice a second: 42 to 46 frames a second, worst freeze about 0.1 s, on this computer; 28 to 37 frames a second on a CPU slowed 4 times (was 2). The phone's own Mobile view (1 chart): 45 frames a second (was 22). Opening the page with 8 charts: about 1 s, or 3 to 4 s at phone speed, all charts and indicators in the same moment.
+
+34. **Your list from 3 Dec 2026, evening:**
+    - **Your setup stays yours.** Everything you have now (views, indicators, watchlist, candle colours, alerts) is the owner's workspace, and setting your own name and password doesn't change it. Someone you let in starts plain: one NQ 5m chart with no indicators, a "Main" view, the six main futures in their watchlist and the standard candle colours, and makes their own from there. They don't get your watchlist, views or alerts, and updates never touch their charts either.
+    - **Alerts beep three times** when they pop up: three short soft beeps, enough to hear across the room. Alerts that fire at the same moment beep once. Settings > Alerts to my phone > **Play the alert sound** to hear it. Browsers only allow sound after you've tapped or clicked the page once, so it's switched on at your first tap. A phone only beeps while Quant Terminal is open on screen; Discord is what reaches it otherwise.
+    - **A live clock in the bottom-left corner of every chart**: the time where you are (your device's time zone, with its short name, like 9:42:07 PM EST), white and bold, over the indicators. An indicator's table in that corner moves up above it. Settings > **Clock on the charts** hides it.
 
 ## Still to do, most important first
 

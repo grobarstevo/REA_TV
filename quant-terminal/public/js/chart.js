@@ -148,6 +148,10 @@ function mapToChart(res, hb, htf, cb, ctf, anchor = null) {
   return out;
 }
 
+// The live clock's format, made once: 9:42:07 PM EST (or 21:42:07 GMT+1, as this device writes times).
+let clockFmt = null;
+const clockFormat = () => (clockFmt ||= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short" }));
+
 export class ChartPane {
   constructor(app, el, cfg) {
     this.app = app;
@@ -170,19 +174,22 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="live-clock"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     // tables in the top-left corner (a watermark, say) sit just under the legend, whatever its height
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.placeTopLeftPanels()).observe(this.legendEl);
     this.countdownEl = el.querySelector(".bar-countdown");
     this.clockEl = el.querySelector(".clock-panel");
+    this.liveClockEl = el.querySelector(".live-clock");
     this.msgEl = el.querySelector(".pane-msg");
     this.createChart();
     this.countdownTimer = setInterval(() => {
       this.updateCountdown();
       this.updateClock();
+      this.updateLiveClock();
     }, 500);
+    this.updateLiveClock();
     el.addEventListener("mousedown", () => app.setActive(this), true);
   }
 
@@ -1716,6 +1723,18 @@ export class ChartPane {
     const text = parts.join("  |  ");
     el.style.display = "block";
     el.classList.toggle("down", pct != null && pct < 0);
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  // ---------- the live clock ----------
+  // Bottom left of every chart, over the indicators: the time where you are (this device's time
+  // zone), white and bold. Settings > Clock on the charts hides it.
+  updateLiveClock() {
+    const el = this.liveClockEl;
+    const on = this.app.settings?.clock !== false;
+    this.el.classList.toggle("has-clock", on);
+    if (!on) return;
+    const text = clockFormat().format(new Date());
     if (el.textContent !== text) el.textContent = text;
   }
 
