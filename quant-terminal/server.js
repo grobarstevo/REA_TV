@@ -20,6 +20,7 @@ import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
 import * as people from "./lib/people.js";
+import * as update from "./lib/update.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
 import { sessionOf } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
@@ -34,6 +35,7 @@ const VERSION = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ).version;
 const HOST = process.env.HOST || "127.0.0.1";
+const STARTED = new Date().toISOString(); // tells the Updates page the app restarted
 const START_PORT = Number(process.env.PORT) || 3777;
 
 const MIME = {
@@ -265,9 +267,9 @@ function openToAll(p) {
   return ["/api/login", "/api/me", "/api/health"].includes(p) || p.startsWith("/api/peer/");
 }
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
-// custom indicator code (it runs on this PC), and stopping the app.
+// custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -295,6 +297,8 @@ async function route(req, res, url, p, q, user) {
         app: "quant-terminal",
         root: ROOT,
         version: VERSION,
+        commit: (await commitNow())?.short || null,
+        started: STARTED,
         node: process.version,
         platform: process.platform,
         providers: data.health,
@@ -649,6 +653,15 @@ async function route(req, res, url, p, q, user) {
       fs.rmSync(path.join(CUSTOM, file), { force: true });
       return send(res, 200, { ok: true });
     }
+    // Settings > Updates: what's new on GitHub, update to it, or go back a version. Both restart
+    // the app on the same port (scripts/restart.js), so the page reloads on its own.
+    if (p === "/api/update" && req.method === "GET") return send(res, 200, await update.check());
+    if ((p === "/api/update" || p === "/api/update/undo") && req.method === "POST") {
+      const done = p === "/api/update" ? await update.apply() : await update.undo();
+      send(res, 200, { ok: true, ...done, restarting: true });
+      update.restart(req.socket.localPort);
+      return;
+    }
     if (p === "/api/shutdown" && req.method === "POST") {
       // Lets the installer stop a running copy before updating it, on any OS.
       send(res, 200, { ok: true });
@@ -662,6 +675,10 @@ async function route(req, res, url, p, q, user) {
     return send(res, code, { error: e.message });
   }
 }
+
+// The version this copy runs (its git commit), looked up once.
+let commitP = null;
+const commitNow = () => (commitP ??= update.current());
 
 // ---------- start ----------
 function openBrowser(url) {

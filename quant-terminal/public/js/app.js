@@ -235,6 +235,7 @@ class App {
     this.buildToolbar();
     this.setTool("cursor");
     this.initViews();
+    this.startLoadMeter();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.bindKeys();
@@ -593,10 +594,14 @@ class App {
       const el = document.createElement("div");
       el.className = "pane";
       grid.appendChild(el);
+      // a new chart starts as a copy of the one you're on, indicators included (as on
+      // TradingView), on another timeframe
+      const from = this.active?.cfg || cfgs[0] || {};
       const base = cfgs[i] || {
-        ...structuredClone(cfgs[0] || {}),
+        ...structuredClone(from),
         tf: tfs[i % tfs.length],
-        indicators: [],
+        indicators: (from.indicators || []).map((x) => ({ ...structuredClone(x), uid: newUid() })),
+        legendCollapsed: false,
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
@@ -753,6 +758,56 @@ class App {
     pane.el.classList.add("active");
     this.syncToolbar();
     this.panels?.onActiveChange?.();
+  }
+
+  // A load meter: how much of each second the page was busy (Chrome counts it; elsewhere, a timer
+  // that runs late says the same). When this device falls behind (8 live charts on a phone), live
+  // candles are drawn less often (liveGap, up to every 4 s) until it catches up.
+  startLoadMeter() {
+    let due = performance.now() + 1000,
+      blocked = 0,
+      counted = false;
+    try {
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => (blocked += e.duration))).observe({ type: "longtask" });
+      counted = true;
+    } catch {
+      /* not this browser */
+    }
+    this.liveGap = 0;
+    setInterval(() => {
+      const late = performance.now() - due;
+      due = performance.now() + 1000;
+      const busy = counted ? blocked / 1000 : late > 150 ? 1 : late < 40 ? 0 : 0.3;
+      blocked = 0;
+      if (document.hidden) return;
+      if (busy > 0.5) this.liveGap = Math.min(4000, Math.max(500, this.liveGap * 2));
+      else if (busy < 0.2 && this.liveGap) this.liveGap = this.liveGap > 500 ? this.liveGap / 2 : 0;
+    }, 1000);
+  }
+
+  // Charts redo their indicators one at a time, a frame apart, so 8 live charts never freeze the
+  // screen together. A tab you can't see waits, and catches up when you look at it again.
+  queueRefresh(pane) {
+    (this.refreshQ ||= new Set()).add(pane);
+    if (this.refreshTimer || document.hidden) return;
+    const step = () => {
+      const next = this.refreshQ.values().next().value;
+      if (!next || document.hidden) return (this.refreshTimer = null);
+      this.refreshQ.delete(next);
+      next.refreshNow();
+      this.refreshTimer = setTimeout(step, 16);
+    };
+    this.refreshTimer = setTimeout(step, 0);
+    if (!this.refreshWake) {
+      this.refreshWake = true;
+      document.addEventListener("visibilitychange", () => {
+        const first = !document.hidden && this.refreshQ.values().next().value;
+        if (first) {
+          this.refreshQ.delete(first);
+          this.queueRefresh(first);
+        }
+      });
+    }
   }
 
   onPaneLoaded(pane) {
@@ -1163,12 +1218,15 @@ class App {
     const peopleBit = owner
       ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
       : "";
+    const updates = owner
+      ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>`
+      : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
     const L = this.candleLook();
     const card = this.modal(
       "Settings",
-      `${account}<div class="form-grid">
+      `${account}${updates}<div class="form-grid">
       <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${s.bars}"></label>
       <label class="field">Time axis<select id="sUtc">${CHART_ZONES.map(([v, label]) => `<option value="${v}" ${(s.tz ?? (s.utc ? "UTC" : "")) === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
       <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>

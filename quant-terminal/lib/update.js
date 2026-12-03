@@ -1,0 +1,202 @@
+// Updating Quant Terminal from GitHub, from any device: Settings > Updates (yours alone).
+//
+// It only ever moves this PC's copy forward to what's on GitHub (a fast-forward), never over
+// changes made here. Before switching, the new version must load (every server file, and every
+// changed script the page runs); if it doesn't, nothing changes. Then scripts/restart.js starts the
+// new version on the same port, and if that doesn't answer, goes back to the one before and starts
+// that. "Go back" puts the version before the last update back.
+//
+// It needs this copy to be a git copy (git clone) with git on the PC, and GitHub to let git in
+// without asking (the sign-in Git remembered when the copy was made). Each check says plainly what's
+// missing if not.
+
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import * as store from "./store.js";
+
+export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" };
+const fail = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+function run(cmd, args, { cwd = ROOT, timeout = 60000, env = ENV } = {}) {
+  return new Promise((resolve, reject) =>
+    execFile(cmd, args, { cwd, timeout, env, windowsHide: true, maxBuffer: 4e6 }, (err, stdout, stderr) =>
+      err ? reject(Object.assign(err, { out: `${stderr || ""}${stdout || ""}`.trim() })) : resolve(String(stdout).trim()),
+    ),
+  );
+}
+const git = (args, opts) => run("git", args, opts);
+
+// Plain words for what git said.
+function why(e) {
+  const out = String(e.out || e.message || "");
+  if (e.code === "ENOENT") return "Git isn't installed on this PC, so it can't update itself. Once, at the PC, ask Claude Code: \"install Git and make my REA_TV folder a git copy of my GitHub repository, so Quant Terminal can update itself\".";
+  if (/not a git repository/i.test(out)) return "This copy was installed without git (a ZIP download), so it can't update itself. Once, at the PC, ask Claude Code: \"make my REA_TV folder a git copy of my GitHub repository, so Quant Terminal can update itself\". Your charts and settings in the data folder stay as they are.";
+  if (/terminal prompts disabled|could not read Username|Authentication failed|403|401|Permission denied|Repository not found|correct access rights|does not appear to be a git repository/i.test(out))
+    return "GitHub wants a sign-in, and it can't ask for one from here. Once, at the PC, ask Claude Code: \"make Git remember my GitHub sign-in for REA_TV so Quant Terminal can update itself\".";
+  if (/Could not resolve host|unable to access|timed out|Connection/i.test(out) || e.killed) return "GitHub didn't answer from the PC. Check the PC's internet connection and try again.";
+  if (/would be overwritten|Please commit your changes|untracked working tree files/i.test(out))
+    return `Some files changed on this PC would be overwritten by the update, so nothing changed. Once, at the PC, ask Claude Code to save those changes to GitHub first. (${out.split("\n").filter((l) => /^\s+\S/.test(l)).map((l) => l.trim()).slice(0, 5).join(", ")})`;
+  if (/Not possible to fast-forward|diverged/i.test(out)) return "This PC has changes saved in git that aren't on GitHub, so it won't overwrite them. Once, at the PC, ask Claude Code to put this PC's changes on GitHub.";
+  return out.split("\n").slice(-3).join(" ") || "Git didn't say why.";
+}
+
+// What this copy is on now: { sha, short, date, subject }, or null without git.
+export async function current(root = ROOT) {
+  try {
+    const [sha, date, subject] = (await git(["log", "-1", "--format=%H%n%cI%n%s"], { cwd: root, timeout: 10000 })).split("\n");
+    return { sha, short: sha.slice(0, 7), date, subject };
+  } catch {
+    return null;
+  }
+}
+
+// Where updates come from: this branch's GitHub copy (origin/<branch>), or GitHub's main branch.
+async function upstream(root) {
+  try {
+    return await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], { cwd: root, timeout: 10000 });
+  } catch {
+    const head = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: root, timeout: 10000 }).catch(() => "");
+    if (head) return head;
+    throw fail("This copy doesn't know which GitHub branch to follow. Once, at the PC, ask Claude Code to set it to follow my repository's default branch.");
+  }
+}
+
+// Ask GitHub what's new. { ok, current, behind, commits: [subjects], ahead, changed: [files], canUpdate, reason }
+export async function check(root = ROOT) {
+  try {
+    await git(["rev-parse", "--is-inside-work-tree"], { cwd: root, timeout: 10000 });
+    const up = await upstream(root);
+    const [remote] = up.split("/");
+    await git(["fetch", "--quiet", remote], { cwd: root, timeout: 90000 });
+    const now = await current(root);
+    const behind = Number(await git(["rev-list", "--count", `HEAD..${up}`], { cwd: root }));
+    const ahead = Number(await git(["rev-list", "--count", `${up}..HEAD`], { cwd: root }));
+    const commits = behind ? (await git(["log", "--format=%s", "-n", "30", `HEAD..${up}`], { cwd: root })).split("\n").filter(Boolean) : [];
+    const changed = (await git(["status", "--porcelain", "--untracked-files=no"], { cwd: root })).split("\n").filter(Boolean).map((l) => l.slice(3));
+    const latest = behind ? await git(["log", "-1", "--format=%H%n%h%n%cI", up], { cwd: root }).then((t) => t.split("\n")) : null;
+    const failed = store.read("update", {})?.failed;
+    const reason =
+      ahead && behind
+        ? why({ out: "diverged" })
+        : latest && failed && latest[0] === failed
+          ? `The newest version on GitHub (${latest[1]}) didn't start on this PC, so it went back to this one. It's offered again once a fixed version is on GitHub.`
+          : "";
+    return {
+      ok: true,
+      current: now,
+      from: up,
+      behind,
+      ahead,
+      commits,
+      latest: latest ? { short: latest[1], date: latest[2] } : null,
+      changed,
+      canUpdate: behind > 0 && !reason,
+      reason,
+      previous: store.read("update", {})?.previous || null,
+      lastNote: lastNote(),
+    };
+  } catch (e) {
+    return { ok: false, canUpdate: false, reason: e.status ? e.message : why(e), current: await current(root), previous: store.read("update", {})?.previous || null, lastNote: lastNote() };
+  }
+}
+
+// What the last restart did (scripts/restart.js writes it): "Started the new version…", or that it
+// went back because the new one wouldn't start.
+function lastNote() {
+  try {
+    const line = fs.readFileSync(path.join(store.DATA_DIR, "update.log"), "utf8").trim().split("\n").pop();
+    const m = /^(\S+) (.+)$/.exec(line || "");
+    return m ? { at: m[1], text: m[2] } : null;
+  } catch {
+    return null;
+  }
+}
+
+// The new version has to load before it's switched to: the server and every file it brings in,
+// and every changed script the page runs (a mistake there would leave no button to fix it with).
+export async function startupCheck(root = ROOT, changedFiles = []) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-check-"));
+  const env = { ...process.env, QT_DATA_DIR: tmp, QT_OFFLINE: "1", QT_NO_OPEN: "1" };
+  try {
+    const server = pathToFileURL(path.join(root, "server.js")).href;
+    await run(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(server)}); process.exit(0);`], { cwd: root, env, timeout: 60000 });
+    for (const f of changedFiles.filter((x) => /\.m?js$/.test(x) && fs.existsSync(path.join(root, x))))
+      await run(process.execPath, ["--check", path.join(root, f)], { cwd: root, env, timeout: 30000 });
+  } catch (e) {
+    throw fail(`The new version didn't pass its start-up check, so nothing changed: ${String(e.out || e.message).split("\n").find((l) => /Error|error/.test(l)) || String(e.out || e.message).slice(0, 300)}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// One update (or going back) at a time.
+let busy = false;
+const once = (fn) => async (...args) => {
+  if (busy) throw fail("An update is already running. Give it a minute.", 409);
+  busy = true;
+  try {
+    return await fn(...args);
+  } finally {
+    busy = false;
+  }
+};
+
+// Move to what's on GitHub. Returns { from, to, commits }; throws with plain words if it can't.
+export const apply = once(async (root = ROOT) => {
+  const st = await check(root);
+  if (!st.ok || !st.canUpdate) throw fail(st.reason || "You're already up to date.", st.ok ? 409 : 400);
+  const before = st.current.sha;
+  try {
+    await git(["merge", "--ff-only", "--quiet", st.from], { cwd: root });
+  } catch (e) {
+    throw fail(why(e));
+  }
+  const after = await current(root);
+  // where this copy lives inside the repository (quant-terminal/), to name its changed files
+  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root }).catch(() => "")).trim();
+  const files = (await git(["diff", "--name-only", before, after.sha, "--", "."], { cwd: root }).catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f));
+  try {
+    await startupCheck(root, files);
+  } catch (e) {
+    await git(["reset", "--keep", "--quiet", before], { cwd: root }).catch(() => {});
+    throw e;
+  }
+  store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha });
+  return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits };
+});
+
+// Back to the version before the last update (if this PC's files allow it).
+export const undo = once(async (root = ROOT) => {
+  const prev = store.read("update", {})?.previous;
+  if (!prev) throw fail("There's no earlier version to go back to.");
+  const now = await current(root);
+  try {
+    await git(["reset", "--keep", "--quiet", prev], { cwd: root });
+  } catch (e) {
+    throw fail(why(e));
+  }
+  store.write("update", { previous: null, undone: now?.sha || null, at: new Date().toISOString() });
+  return { to: prev.slice(0, 7), sha: prev };
+});
+
+// Start the version now on disk in place of this one, on the same port. scripts/restart.js outlives
+// this process: it waits for the port, starts the new one, and goes back a version if it won't run.
+export function restart(port) {
+  const child = spawn(process.execPath, [path.join(ROOT, "scripts", "restart.js"), String(port), String(process.pid)], {
+    cwd: ROOT,
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    env: process.env,
+  });
+  child.unref();
+  setTimeout(() => process.exit(0), 400);
+}

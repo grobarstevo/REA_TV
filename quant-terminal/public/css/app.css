@@ -1295,3 +1295,4 @@ body.moving-chart, body.moving-chart * { cursor: move !important; user-select: n
 /* alert cards: what it is on top, its buttons underneath (room for the text in a narrow panel) */
 .alert-card .top { flex-direction: column; align-items: stretch; gap: 6px; }
 .alert-card .top > .row-flex { justify-content: flex-start; }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }

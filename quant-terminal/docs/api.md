@@ -15,7 +15,10 @@ The API reads data and runs research. It doesn't place real orders.
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, version, providers, feeds, alerts }`: is it running, which sources answer, which of your own keys are set |
+| `GET /api/health` | `{ ok, version, commit, started, providers, feeds, alerts }`: is it running, which version (git commit) and since when, which sources answer, which of your own keys are set |
+| `GET /api/update` | Owner only. `{ ok, current, behind, commits, latest, canUpdate, reason, previous, lastNote }`: what this copy runs and what's new on GitHub (it fetches first) |
+| `POST /api/update` | Owner only. Moves to what's on GitHub (fast-forward only), checks the new version starts, then restarts on the same port. `{ from, to, sha, restarting }` |
+| `POST /api/update/undo` | Owner only. Back to the version before the last update, then restarts |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |

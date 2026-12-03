@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#131722">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>Updates · Quant Terminal</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #131722; color: #d1d4dc; font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width: 100%; max-width: 520px; margin: 0 auto; padding: 24px 16px 40px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0; color: #fff; }
+  .card { background: #1e222d; border: 1px solid #2a2e39; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .label { font-size: 12px; color: #787b86; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .big { font-size: 17px; color: #fff; }
+  .muted { color: #9598a1; font-size: 13px; }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  button, .btn { display: block; width: 100%; height: 46px; margin-top: 10px; border: 0; border-radius: 8px; background: #2962ff; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; text-align: center; line-height: 46px; text-decoration: none; }
+  button.quiet, .btn.quiet { background: #2a2e39; color: #d1d4dc; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .msg { padding: 12px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 14px; }
+  .msg.bad { background: rgba(247, 82, 95, 0.12); color: #ff8a93; border: 1px solid rgba(247, 82, 95, 0.35); }
+  .msg.good { background: rgba(38, 166, 154, 0.12); color: #4fd1c5; border: 1px solid rgba(38, 166, 154, 0.35); }
+  .msg.wait { background: rgba(41, 98, 255, 0.12); color: #8fb0ff; border: 1px solid rgba(41, 98, 255, 0.35); }
+  [hidden] { display: none !important; }
+  code { font: 13px ui-monospace, Consolas, monospace; color: #b2b5be; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2962ff"/><path d="M7 21l6-7 5 4 7-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Updates</h1>
+  </div>
+
+  <div id="msg" class="msg wait" role="status">Asking GitHub what's new…</div>
+
+  <div class="card">
+    <div class="label">On the PC now</div>
+    <div id="now" class="big">…</div>
+    <div id="nowWhen" class="muted"></div>
+  </div>
+
+  <div id="newCard" class="card" hidden>
+    <div class="label" id="newLabel">New on GitHub</div>
+    <ul id="list"></ul>
+  </div>
+
+  <button id="go" hidden>Update now</button>
+  <button id="again" class="quiet" hidden>Check again</button>
+  <button id="back" class="quiet" hidden>Go back to the version before</button>
+  <a class="btn quiet" href="/">Back to the charts</a>
+
+  <p class="muted" style="margin-top:18px">The PC has to be on. Updating takes about half a minute: it gets the new version from GitHub, checks it starts, then restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to this one by itself. Your charts, views and settings aren't touched.</p>
+</main>
+<script src="/js/update.js"></script>
+</body>
+</html>

@@ -126,6 +126,17 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **Hide the standard candles**: the candle button > untick **Standard candles** (every chart), for when an indicator draws its own.
     - **Your TradingView watchlist**: Main now has all 21 symbols in TradingView's order (NQ, ES, GC, XAUUSD, TSLA, NVDA, AAPL, AMZN, META, PLTR, MSFT, GOOGL, BTC, CL, SI, YM, ZB, FTSE, USDJPY, EURUSD, USDCAD). Anything you'd added to Main stays, after them. BTC is Binance's BTCUSDT, which updates live. The coloured flags weren't copied.
     - **Your 8 UT Bot alerts**: UT Bot (2, 1) Buy and Sell on NQ and gold, 3m and 5m, once per minute, no expiry, to your Discord only (no pop-up or sound unless sending fails). The gold ones were on GCG2026 on TradingView, a contract that expired in February, so they're on GC1! (the front month). Paste your Discord link in Settings > Alerts to my phone. **Pop-ups on/off** on each alert, and the same choice in Create alert.
+33. **Updates from anywhere, and 8 charts that keep up** (3 Dec 2026):
+    - **Settings > Updates** (yours alone): shows what the PC runs and what's new on GitHub, with **Update now**. Works from the phone or laptop while the PC is on. It gets the new version, checks it starts (every server file and every changed page script) before switching, and restarts Quant Terminal on the same address. If the new version still won't start, the PC goes back to the one before by itself within seconds and says so, and that version isn't offered again until a fixed one is on GitHub. **Go back to the version before** undoes the last update. Charts, views, settings and alerts in the `data` folder aren't touched.
+    - It only ever moves the PC forward to what's on GitHub. Files changed on the PC are never overwritten (it stops and says which). It needs the PC's copy to be a git copy with Git able to reach GitHub without asking; if not (a ZIP install, no Git, no saved sign-in), the page says exactly what to ask Claude Code at the PC, once.
+    - Tried here on copies of the app with a stand-in GitHub, through the page on an emulated Pixel 7: an update (about 2 s to the new version answering), a version that crashes on start (back to the one before in about 3 s), the fix being offered again, and going back.
+    - **New charts copy the indicators** of the chart you're on (as on TradingView), so going from 3 charts to 8 gives all 8 every indicator.
+    - **8 live charts were too heavy.** With prices twice a second, every chart redrew all its indicators every 1.5 s and animated its candle about 20 frames per tick. On 8 charts with all 9 indicators, measured here: 13 frames a second, the page busy 80% of the time, freezes of half a second (2.5 s on a phone-speed CPU). Now:
+      - The price formatter was rebuilt on every call (a sixth of all the work); it's made once now.
+      - Charts redo their indicators in turn, never all at once, at once when a bar closes, otherwise every 1.5 s, or less often if that would take more than about a quarter of the device.
+      - The candle glides smoothly on 1 or 2 charts, at 20 frames a second on 3 or 4, and steps straight to the price on 5 or more.
+      - A device that falls behind draws live candles less often (up to every 4 s) until it catches up. A tab you aren't looking at does no drawing.
+    - Measured after, 8 charts with 9 indicators each, prices twice a second: 42 to 46 frames a second, worst freeze about 0.1 s, on this computer; 28 to 37 frames a second on a CPU slowed 4 times (was 2). The phone's own Mobile view (1 chart): 45 frames a second (was 22). Opening the page with 8 charts: about 1 s, or 3 to 4 s at phone speed.
 
 ## Still to do, most important first
 
@@ -165,6 +176,7 @@ My personal NinjaTrader account has Level 2 CME data. The bridge is a small add-
 7. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
 8. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
 9. Try NQ on 10 seconds, 3 minutes, 1 day, 1 week, 1 month and 1 year from the timeframe arrow, against NinjaTrader's charts.
+10. On the phone: Settings > **Updates** says **You're up to date**. If it says the copy can't update itself (a ZIP install, or Git can't sign in to GitHub), do what it says once, at the PC.
 
 ## Safe by design
 

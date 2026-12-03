@@ -49,6 +49,15 @@ Settings > **People and sign-in**: set my own name and password, then add the pe
 
 Once anyone is added, my own phone and laptop sign in once too, with my name and password.
 
+### Updating from the phone
+
+Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.
+
+- It gets the new version, checks it starts, then restarts Quant Terminal on the PC. The page waits and says when the new version is running (a few seconds to half a minute). Then reload the charts.
+- If the new version won't start, the PC goes back to the one before by itself and the page says so. **Go back to the version before** undoes the last update by hand.
+- It never overwrites files changed on the PC; it stops and says which.
+- **Once, at the PC, first:** the PC needs this version before the button exists. In Claude Code at the PC: "update Quant Terminal from GitHub and restart it", then Ctrl+F5 in the browser. If the Updates page later says the copy can't update itself (a ZIP install, or Git can't sign in to GitHub), it says what to ask Claude Code at the PC, once.
+
 ## The phone screens (next project, after the PC works)
 
 Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the left edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:

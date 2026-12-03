@@ -1390,7 +1390,8 @@ export class ChartPane {
 
   merge(newBars) {
     if (!this.bars.length || this.replay) return;
-    let changed = false;
+    let changed = false,
+      newBar = false;
     for (const b of newBars) {
       const last = this.bars.at(-1);
       if (b.time === last.time) {
@@ -1398,53 +1399,91 @@ export class ChartPane {
         changed = true;
       } else if (b.time > last.time) {
         this.bars.push(b);
-        changed = true;
+        changed = newBar = true;
       }
     }
     if (!changed) return;
     const last = this.bars.at(-1);
     this.app.onPrice(this.cfg.symbol, last.close);
-    const simple = [
-      "candles",
-      "hollow",
-      "bars",
-      "line",
-      "linemarkers",
-      "step",
-      "area",
-      "baseline",
-      "columns",
-    ].includes(this.cfg.type);
+    const simple = this.isSimple();
+    const now = Date.now();
     if (simple) {
       this.shown = this.bars;
       if (this.times.at(-1) !== this.toChart(last.time))
         this.times.push(this.toChart(last.time));
-      this.glide(this.pointFor(last));
-      this.volume?.update(this.volPoint(last));
+      this.drawLast(newBar);
     }
-    const now = Date.now();
     if (now - (this.mtfCheckedAt || 0) > 60000) {
       this.mtfCheckedAt = now;
       for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > 60000) this.loadMtf(tf);
     }
-    if (!simple || now - (this.lastFull || 0) > 1500) {
+    // The indicators are worked out again as prices come in: at once when a new bar opens, otherwise
+    // every 1.5 s, or less often when that would keep this device busy (8 charts on a phone).
+    // Charts take turns (app.queueRefresh), so they never all redraw at once, and a tab you can't
+    // see waits until you look at it.
+    if (!simple || newBar || now - (this.lastFull || 0) > this.refreshEvery()) {
       this.lastFull = now;
-      if (simple) {
-        this.renderIndicators();
-        this.updateLegend();
-      } else this.render(false);
+      this.app.queueRefresh(this);
     }
+  }
+
+  // Draw the latest candle. A device that's falling behind (app.liveGap) draws it less often, but
+  // always draws a new bar at once and the latest price in the end.
+  drawLast(now = false) {
+    clearTimeout(this.drawTimer);
+    const gap = this.app.liveGap || 0,
+      wait = gap - (Date.now() - (this.drawnAt || 0));
+    if (!now && wait > 0) return (this.drawTimer = setTimeout(() => this.drawLast(true), wait));
+    if (this.dead || !this.bars.length) return;
+    this.drawnAt = Date.now();
+    const last = this.bars.at(-1);
+    try {
+      this.glide(this.pointFor(last));
+      this.volume?.update(this.volPoint(last));
+    } catch {
+      /* the chart was rebuilt meanwhile */
+    }
+  }
+
+  // Chart types whose latest bar is the latest candle (not Heikin Ashi, Renko and the like).
+  isSimple() {
+    return ["candles", "hollow", "bars", "line", "linemarkers", "step", "area", "baseline", "columns"].includes(this.cfg.type);
+  }
+
+  // How often the indicators may be redone while prices come in: 1.5 s, or longer when this
+  // device needs it, so all the charts' indicators together use at most about a quarter of it.
+  refreshEvery() {
+    const charts = this.app.panes?.length || 1;
+    return Math.min(15000, Math.max(1500, (this.refreshMs || 0) * charts * 4));
+  }
+
+  // Redo the indicators (or the whole chart, for Heikin Ashi and the like) with the latest prices.
+  refreshNow() {
+    if (this.dead || !this.bars.length) return;
+    const t = performance.now();
+    this.lastFull = Date.now();
+    if (this.isSimple()) {
+      this.renderIndicators();
+      this.updateLegend();
+    } else this.render(false);
+    const ms = performance.now() - t;
+    this.refreshMs = this.refreshMs ? this.refreshMs * 0.7 + ms * 0.3 : ms;
   }
 
   // The latest candle glides to each new price over a third of a second instead of jumping, so
   // the chart moves the way prices do. Only the drawing glides: the bar, the indicators and the
   // alerts have the new price at once.
+  // Every glide frame redraws the chart, so it's smooth on 1 or 2 charts, lighter (20 frames a
+  // second) on 3 or 4, and with more charts, or on a device that's slow to redraw, the candle
+  // steps straight to the new price, as TradingView's multi-chart layouts do.
   glide(to) {
     cancelAnimationFrame(this.glideFrame);
     const key = "close" in to ? "close" : "value";
     const from = this.glideAt;
     const same = from && from.time === to.time && Number.isFinite(from[key]) && Number.isFinite(to[key]);
-    if (!same || from[key] === to[key] || document.hidden || this.replay) {
+    const charts = this.app.panes?.length || 1;
+    const gap = charts <= 2 ? 0 : charts <= 4 && !(this.refreshMs > 200) ? 50 : -1;
+    if (!same || gap < 0 || from[key] === to[key] || document.hidden || this.replay) {
       this.main.update(to);
       this.glideAt = to;
       return;
@@ -1453,8 +1492,11 @@ export class ChartPane {
       MS = 320,
       a = from[key],
       b = to[key];
+    let drawn = 0;
     const step = (now) => {
       const t = Math.min(1, (now - start) / MS);
+      if (t < 1 && now - drawn < gap) return (this.glideFrame = requestAnimationFrame(step));
+      drawn = now;
       const v = a + (b - a) * (1 - (1 - t) ** 3); // eases out
       const p = t >= 1 ? to : key === "close" ? { ...to, close: v, high: Math.max(from.high, v), low: Math.min(from.low, v) } : { ...to, value: v };
       try {
@@ -1689,6 +1731,8 @@ export class ChartPane {
   }
 
   destroy() {
+    this.dead = true;
+    clearTimeout(this.drawTimer);
     this.stopLive();
     clearInterval(this.replayTimer);
     clearInterval(this.countdownTimer);

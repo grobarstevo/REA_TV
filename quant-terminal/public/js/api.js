@@ -54,15 +54,17 @@ export function download(name, content, type = "text/csv") {
   }, 1000);
 }
 
+// One number format per number of decimals, made once: making one is slow, and the charts format
+// prices all the time (price scale, labels, legends).
+const priceFormats = new Map();
 export function fmtPrice(v) {
   if (v == null || !Number.isFinite(v)) return "—";
   const a = Math.abs(v);
   if (a >= 1e6) return fmtNum(v);
   const d = a >= 1000 ? 2 : a >= 1 ? (a >= 100 ? 2 : 4) : a >= 0.01 ? 6 : 8;
-  return v.toLocaleString(undefined, {
-    minimumFractionDigits: Math.min(d, 2),
-    maximumFractionDigits: d,
-  });
+  let f = priceFormats.get(d);
+  if (!f) priceFormats.set(d, (f = new Intl.NumberFormat(undefined, { minimumFractionDigits: Math.min(d, 2), maximumFractionDigits: d })));
+  return f.format(v);
 }
 
 export function fmtNum(v, d = 2) {
