@@ -1,4 +1,5 @@
 // Timeframes, resampling and chart-type transforms. Shared by the browser and the server.
+import { sessionStart } from "./sessions.js";
 
 const UNIT_SEC = { s: 1, m: 60, h: 3600, D: 86400, W: 604800, M: 2592000 };
 
@@ -19,8 +20,10 @@ export function parseTf(tf) {
 
 export const isIntraday = (tf) => parseTf(tf).seconds < 86400;
 
-// Start of the bucket a bar at time t (UTC seconds) belongs to.
-export function bucketStart(t, tf) {
+// Start of the bucket a bar at time t (UTC seconds) belongs to. With a session anchor
+// (BAR_ANCHORS in sessions.js), bars smaller than a day count from that session's open, as on
+// TradingView: a CME 4-hour candle opens at 6pm, 10pm, 2am, 6am, 10am or 2pm New York.
+export function bucketStart(t, tf, anchor = null) {
   const { n, unit } = parseTf(tf);
   if (unit === "M") {
     const d = new Date(t * 1000);
@@ -35,15 +38,19 @@ export function bucketStart(t, tf) {
     return (monday - (week % n) * 7) * 86400;
   }
   const size = n * UNIT_SEC[unit];
+  if (anchor && unit !== "D") {
+    const s = sessionStart(t, anchor);
+    return s + Math.floor((t - s) / size) * size;
+  }
   return Math.floor(t / size) * size;
 }
 
-// Merge bars into a larger timeframe. Bars must be sorted ascending.
-export function resample(bars, tf) {
+// Merge bars into a larger timeframe. Bars must be sorted ascending. `anchor`: see bucketStart.
+export function resample(bars, tf, anchor = null) {
   const out = [];
   let cur = null;
   for (const b of bars) {
-    const start = bucketStart(b.time, tf);
+    const start = bucketStart(b.time, tf, anchor);
     if (!cur || cur.time !== start) {
       cur = {
         time: start,

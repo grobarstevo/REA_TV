@@ -52,4 +52,4 @@ Install Claude Code from https://claude.com/claude-code, open it in a terminal i
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 310 tests, all passing on 3 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 321 tests, all passing on 3 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.

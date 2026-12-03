@@ -61,11 +61,11 @@ My TradingView favourites are built in as three tabs, each chart with its indica
 |---|---|---|
 | **NQ** (opens first) | NQ1! 3m top left | UT Bot 2/1, UT Bot 2/300, ORB, Smart Money Concepts, Session Volume Profile (for SVP HD), MSB-OB |
 | | NQ1! 5m top right | UT Bot 2/1, UT Bot 2/300, SATS, MSB-OB, Smart Money Concepts, ORB, Pivots |
-| | NQ1! 15m across the bottom | PO3, UT Bot 2/1, UT Bot 2/300, ORB, MSB-OB, Pivots, Smart Money Concepts, SATS, clock panel |
+| | NQ1! 15m across the bottom | PO3, UT Bot 2/1, UT Bot 2/300, ORB, MSB-OB, Pivots, Smart Money Concepts, SATS |
 | **GC** | GC1! 3m, 5m and 15m | The same as NQ, chart for chart |
-| **Mobile** (a phone opens on it) | NQ1! 5m | PO3, UT Bot 2/1, UT Bot 2/300, MSB-OB, Support and Resistance with Breaks, ORB, SATS, Pivots, clock panel |
+| **Mobile** (a phone opens on it) | NQ1! 5m | PO3, UT Bot 2/1, UT Bot 2/300, MSB-OB, Support and Resistance with Breaks, ORB, SATS, Pivots |
 
-The clock panel isn't in my TradingView screenshots; it's on the 15-minute chart and the Mobile chart, and can come off in a click. My GC 5-minute chart in TradingView had its ORB set to 9:30-9:44 Chicago; here every ORB is the NY open's first 15 minutes (8:30-8:44 Chicago), as I asked.
+The Clock + Bar Countdown panel is in Indicators but on none of these charts, as in TradingView. Every ORB, GC's included, is the NY open's first 15 minutes (8:30-8:44 Chicago).
 
 SATS learns from its own trades (Auto-Calibration) and grades signals against the last 100, so, as its author warns, how much history is loaded can change what it shows. Quant loads 3,000 bars; TradingView may load more. Signals near the start of the chart are the likeliest to differ.
 

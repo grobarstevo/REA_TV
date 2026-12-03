@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **310 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **321 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -61,12 +61,21 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - Your data feed keys never leave the computer they're on.
 12. **Phone and laptop through Tailscale**: the app answers your own devices at your private Tailscale address (and nothing else), installs from Chrome as an app with its own icon, and shows a plain "Can't reach your PC" page when the PC is off. The phone screens come next ([PHONE.md](PHONE.md)).
 13. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
-14. **Bar close countdown** under the last price on the price scale, like TradingView (minute and hour charts; hidden when the market's closed). Settings can hide it.
+14. **Bar close countdown** under the last price on the price scale, like TradingView (minute and hour charts; hidden when the market's closed). It counts to the real close: the 2pm New York 4-hour candle on futures ends at 5pm, not 6pm. On light candles its text turns dark so it stays readable. Settings can hide it.
 15. **Alerts to your phone, always**: one Discord (or Telegram) link in Settings gets every alert, as messages from "Quant Terminal".
 16. **Always-on cloud copy, ready to set up** ([CLOUD.md](CLOUD.md)): the PC and the Google Cloud copy keep each other up to date, its alerts take over only while the PC is off, and the phone switches to it by itself when the PC can't be reached (with a "Delayed · cloud copy" tag on the charts) and back when the PC is on again. Tested in a phone-sized browser: off, over, and back. Tested with two real copies: changes cross both ways, alerts hand over and back, and nothing gets in without their shared key.
 17. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
 18. **Your TradingView indicators, with your settings as the defaults** ([pine/README.md](pine/README.md)): PO3, UT Bot 2/1 and 2/300, ORB, Pivots, Clock + Bar Countdown, MSB-OB, Support and Resistance with Breaks, SATS and Smart Money Concepts. Each one follows its Pine script bar by bar, and its alerts are there to set (UT BOT Buy/Sell, MSB, Support/Resistance Broken, SATS Buy/Sell by grade, TP1-TP3, SL, Smart Money BOS/CHoCH, order block breakouts, equal highs/lows, FVGs...). Your NQ, GC and Mobile tabs open with them, chart by chart as in your TradingView screenshots. Indicator settings now have headings, like TradingView's.
 19. **Every other script in your Drive folder, rewritten too** (14 more, in the Indicators list under Custom): ADX & DI, Chandelier Exit, Supertrend, Simple Moving Averages, Linear Regression Candles, CM MACD, STC, Stochastic OTT, Ripster EMA Clouds, Rolling POC, Key Levels Spaceman, Dynamic S/R MTF, Edo Liquidity Zones and the Custom Watermark, each with your settings as the defaults. What couldn't come across is listed in [pine/README.md](pine/README.md) (the watermark's company and earnings rows, mainly).
+20. **4-hour candles start where TradingView's do**, for every market:
+    - **CME futures** (NQ, ES, YM, GC, SI, CL, ZB): 6pm, 10pm, 2am, 6am, 10am and 2pm New York (5pm, 9pm, 1am, 5am, 9am, 1pm Chicago). The 2pm one is 3 hours, to the 5pm close. 2-hour and 3-hour candles also count from 6pm.
+    - **Forex and spot gold** (EURUSD, USDJPY, USDCAD, XAUUSD): 5pm, 9pm, 1am, 5am, 9am, 1pm New York.
+    - **US stocks**: 9:30 and 1:30 (hourly at 9:30, 10:30...).
+    - **FTSE and other exchanges**: their own open (8am London).
+    - **Crypto**: midnight UTC (0, 4, 8, 12, 16, 20).
+    - Before, every 4-hour candle started on UTC's clock, so futures candles began at 7pm New York in winter. NinjaTrader's own 4-hour bars are fixed too: its last bar of the day (2pm to 5pm) came through starting at 1pm. Checked against real Yahoo data for NQ, GC, EURUSD, AAPL, FTSE and BTC.
+21. **Candle colours in one click**: the two-candle button next to the chart type opens presets and your own colours, and every chart changes at once (saved and synced). The default is your TradingView look: light cyan up (#80deea), light coral down (#f77c80), wicks a shade apart. The presets are Mine, Soft green/red, Sky/peach, Mint/lavender, Calm grey and Classic. Wicks and borders can be switched on or off there too. Settings has the same colours.
+22. **Clock + Bar Countdown is off your charts**, as in TradingView. It's still in Indicators. Every ORB, GC's included, is the NY open's first 15 minutes (8:30 to 8:44 Chicago).
 
 ## Still to do, most important first
 
@@ -102,6 +111,7 @@ First, a two-minute test with my account: ask the API for NQ's live price. If it
 12. Set up the always-on Google Cloud copy ([CLOUD.md](CLOUD.md)) and add your Discord link in Settings > Alerts to my phone.
 13. Test live data through my NinjaTrader account's API (see "Next idea" above).
 14. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
+15. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
 
 ## Safe by design
 

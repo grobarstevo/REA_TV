@@ -1177,3 +1177,18 @@ body.is-standby .cloud-tag { display: block; }
 .ind-panel.plain { background: none; border: 0; }
 .ind-panel.plain td { border: 0; padding: 0 2px; }
 body.is-standby .cloud-tag { bottom: 64px; }
+
+/* Candle colours: the two-candle button on the toolbar and its box */
+#candleBtn .candle-ico { stroke-width: 1.4; }
+.candle-pop { position: fixed; z-index: 60; width: 300px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
+.candle-pop .cp-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+.candle-pop .muted { color: var(--muted); font-weight: 400; font-size: 11px; }
+.candle-pop .cp-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.candle-pop .cp-presets button { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid transparent; border-radius: 6px; background: var(--bg); cursor: pointer; text-align: left; min-height: 34px; }
+.candle-pop .cp-presets button:hover { border-color: var(--border); background: var(--hover); }
+.candle-pop .cp-presets button.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.candle-pop .cp-presets svg { width: 22px; height: 22px; stroke-width: 1.4; }
+.candle-pop .cp-own, .candle-pop .cp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.candle-pop .cp-own > .muted { width: 100%; }
+.candle-pop label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.candle-pop input[type="color"] { width: 30px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }

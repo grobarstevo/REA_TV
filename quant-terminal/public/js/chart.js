@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf, zoneOffsetSeconds } from "../lib/sessions.js";
+import { sessionOf, zoneOffsetSeconds, anchorOf, barEnd } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -16,7 +16,7 @@ import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { PowerOfThree } from "./po3.js";
 import { IndicatorShapes, IndicatorFills } from "./shapes.js";
-import { chartLook } from "../lib/look.js";
+import { chartLook, textOn } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
 
@@ -119,13 +119,20 @@ function histData(vals, colors, timeAt, n) {
 // Higher-timeframe values onto chart bars. A chart bar sees a higher-timeframe bar only once that
 // bar has finished, except inside the newest one, where it shows the still-forming value (as
 // TradingView does in real time).
-function mapToChart(res, hb, htf, cb, ctf) {
+// When higher-timeframe bar j closes: when the next one opens, or sooner if the session closes
+// first (CME's 2pm New York 4-hour bar closes at 5pm).
+function htfEnd(hb, j, hSec, anchor) {
+  const next = j + 1 < hb.length ? hb[j + 1].time : Infinity;
+  return Math.min(next, barEnd(hb[j].time, hSec, anchor));
+}
+
+function mapToChart(res, hb, htf, cb, ctf, anchor = null) {
   const hSec = parseTf(htf).seconds, cSec = parseTf(ctf).seconds;
-  const end = (j) => (j + 1 < hb.length ? hb[j + 1].time : hb[j].time + hSec);
+  const end = (j) => htfEnd(hb, j, hSec, anchor);
   const idx = new Array(cb.length).fill(-1);
   let j = -1;
   for (let i = 0; i < cb.length; i++) {
-    const cEnd = cb[i].time + cSec;
+    const cEnd = barEnd(cb[i].time, cSec, anchor);
     while (j + 1 < hb.length && end(j + 1) <= cEnd) j++;
     idx[i] = j + 1 === hb.length - 1 && cb[i].time >= hb[hb.length - 1].time ? hb.length - 1 : j;
   }
@@ -311,8 +318,8 @@ export class ChartPane {
         downColor: down,
         borderUpColor: up,
         borderDownColor: down,
-        wickUpColor: up,
-        wickDownColor: down,
+        wickUpColor: L.wickUp,
+        wickDownColor: L.wickDown,
         borderVisible: true,
       });
     else
@@ -321,11 +328,11 @@ export class ChartPane {
         upColor: up,
         downColor: down,
         borderVisible: L.borders,
-        borderUpColor: up,
-        borderDownColor: down,
+        borderUpColor: L.borderUp,
+        borderDownColor: L.borderDown,
         wickVisible: L.wicks,
-        wickUpColor: up,
-        wickDownColor: down,
+        wickUpColor: L.wickUp,
+        wickDownColor: L.wickDown,
       });
     this.main.attachPrimitive(this.drawings);
     this.markers = LW.createSeriesMarkers(this.main, []);
@@ -636,12 +643,13 @@ export class ChartPane {
       let hb = h.bars;
       if (this.replay && bars.length) {
         // replay: only higher-timeframe bars that had finished by the replayed bar
-        const cEnd = bars.at(-1).time + parseTf(this.cfg.tf).seconds, hs = parseTf(ind.tf).seconds;
-        hb = hb.filter((x, j) => (j + 1 < hb.length ? hb[j + 1].time : x.time + hs) <= cEnd);
+        const anchor = anchorOf(this.cfg.symbol);
+        const cEnd = barEnd(bars.at(-1).time, parseTf(this.cfg.tf).seconds, anchor), hs = parseTf(ind.tf).seconds;
+        hb = hb.filter((x, j) => htfEnd(hb, j, hs, anchor) <= cEnd);
       }
       if (!hb.length) return {};
       const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf);
+      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, anchorOf(this.cfg.symbol));
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
@@ -1322,9 +1330,9 @@ export class ChartPane {
 
   // Follow another chart's replay: show only the bars that had finished by `endTime`.
   replayTo(endTime) {
-    const sec = parseTf(this.cfg.tf).seconds;
+    const sec = parseTf(this.cfg.tf).seconds, anchor = anchorOf(this.cfg.symbol);
     let i = this.bars.length - 1;
-    while (i > 0 && this.bars[i].time + sec > endTime) i--;
+    while (i > 0 && barEnd(this.bars[i].time, sec, anchor) > endTime) i--;
     if (!this.replay) {
       this.stopLive();
       this.replay = { index: i, playing: false, speed: 2, follower: true };
@@ -1429,7 +1437,7 @@ export class ChartPane {
     let left = "";
     try {
       const step = parseTf(this.cfg.tf).seconds;
-      const s = Math.ceil(this.bars.at(-1).time + step - Date.now() / 1000);
+      const s = Math.ceil(barEnd(this.bars.at(-1).time, step, anchorOf(this.cfg.symbol)) - Date.now() / 1000);
       if (step < 86400 && s > 0 && s <= step && !this.replay) {
         const two = (n) => String(n).padStart(2, "0");
         left = s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
@@ -1466,7 +1474,8 @@ export class ChartPane {
     }
     if (step >= 86400) return hide();
     const last = this.bars.at(-1);
-    const left = Math.ceil(last.time + step - Date.now() / 1000);
+    // to the bar's close: the session's close when that's sooner (the 2pm 4-hour bar on CME ends at 5pm)
+    const left = Math.ceil(barEnd(last.time, step, anchorOf(this.cfg.symbol)) - Date.now() / 1000);
     if (!(left > 0 && left <= step)) return hide();
     const shownLast = this.shown.at(-1);
     const price = shownLast.close ?? shownLast.value;
@@ -1486,6 +1495,7 @@ export class ChartPane {
     el.style.top = `${Math.round(y + 8)}px`; // flush under the price label (about 18 px tall)
     el.style.width = `${width - 2}px`;
     el.style.background = up ? L.up : L.down;
+    el.style.color = textOn(up ? L.up : L.down); // dark text on light candles
     if (el.textContent !== text) el.textContent = text;
   }
 

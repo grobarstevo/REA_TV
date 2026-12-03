@@ -26,6 +26,7 @@ import {
   MAX_BARS,
 } from "../public/lib/series.js";
 import * as feeds from "./feeds.js";
+import { BAR_ANCHORS } from "../public/lib/sessions.js";
 import * as imports from "./imports.js";
 import { parseContract } from "../public/lib/contracts.js";
 
@@ -770,7 +771,9 @@ const YAHOO_NATIVE = {
 };
 export const yahooAvailable = () => Date.now() > yahooDownUntil;
 
-async function yahooCandles(symbol, tf, limit, { fresh = false } = {}) {
+// anchor: where bars smaller than a day start (BAR_ANCHORS in public/lib/sessions.js). Left out, it's
+// the exchange's own session open from Yahoo, like 8am London for the FTSE 100.
+async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
   if (!yahooAvailable())
     throw new Error(
       "Yahoo is rate limiting this connection (retrying in a few minutes)",
@@ -797,7 +800,18 @@ async function yahooCandles(symbol, tf, limit, { fresh = false } = {}) {
   const lastBar = j.chart.result[0].timestamp?.at(-1);
   if (fresh && isIntraday(tf) && traded && lastBar && traded - lastBar > 3600)
     throw new Error("Yahoo's chart stopped updating while the price kept moving");
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  if (base === tf) return out.slice(-limit);
+  return resample(out, tf, anchor !== undefined ? anchor : yahooAnchor(j.chart.result[0].meta)).slice(-limit);
+}
+
+// An exchange's session open and close from Yahoo's chart details, as a bar anchor.
+export function yahooAnchor(meta) {
+  const reg = meta?.currentTradingPeriod?.regular;
+  const zone = meta?.exchangeTimezoneName;
+  if (!zone || !Number.isFinite(reg?.start)) return null;
+  const off = Number(reg.gmtoffset ?? meta.gmtoffset) || 0;
+  const clock = (t) => (((t + off) % 86400) + 86400) % 86400;
+  return { zone, start: clock(reg.start), close: Number.isFinite(reg.end) ? clock(reg.end) : null };
 }
 
 export function parseYahoo(j, tf) {
@@ -982,7 +996,7 @@ async function nasdaqCandles(ticker, tf, limit) {
       const t = Math.floor(nyWallToUtc(p.x) / 1000 / 60) * 60;
       return { time: t, open: p.y, high: p.y, low: p.y, close: p.y, volume: 0 };
     });
-    return resample(dedupe(minute), tf).slice(-limit);
+    return resample(dedupe(minute), tf, BAR_ANCHORS.us).slice(-limit);
   }
   const to = new Date();
   const from = new Date(Date.now() - 3653 * 86400e3); // Nasdaq serves up to ~10 years
@@ -1282,7 +1296,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       chain = [["Deriv", () => derivCandles(t, tf, limit)]];
     } else if (sym.exchange === "FX" && METALS[t]) {
       const m = METALS[t];
-      chain = feeds.fxChain(t, tf, limit).concat([["Yahoo", () => yahooCandles(m.yahoo, tf, limit, { fresh: true })]]);
+      chain = feeds.fxChain(t, tf, limit).concat([["Yahoo", () => yahooCandles(m.yahoo, tf, limit, { fresh: true, anchor: BAR_ANCHORS.fx })]]);
       if (m.token)
         chain.push(
           ["Binance", () => binanceCandles(`${m.token}USDT`, tf, limit)],
@@ -1290,7 +1304,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
         );
     } else if (sym.exchange === "FX") {
       chain = feeds.fxChain(t, tf, limit).concat([
-        ["Yahoo", () => yahooCandles(`${t}=X`, tf, limit)],
+        ["Yahoo", () => yahooCandles(`${t}=X`, tf, limit, { anchor: BAR_ANCHORS.fx })],
         ["Kraken", () => krakenCandles(t, tf, limit)],
       ]);
     } else if (sym.exchange === "OANDA") {
@@ -1301,21 +1315,21 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
       const { root, contract } = cmeParts(sym);
       chain = contract
         ? feeds.futuresChain(root, tf, limit, { instrument: contract.ninja, polygonContract: contract.short }).concat([
-            ["Yahoo (delayed)", () => yahooCandles(yahooContract(contract), tf, limit)],
+            ["Yahoo (delayed)", () => yahooCandles(yahooContract(contract), tf, limit, { anchor: BAR_ANCHORS.cme })],
           ])
         : feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
-            ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit)],
+            ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit, { anchor: BAR_ANCHORS.cme })],
           ]);
     } else if (sym.exchange === "US") {
       // Your own keys (data/feeds.json) go first; the public sources stay behind them.
       chain = feeds.stockChain(t, tf, limit).concat(isIntraday(tf)
         ? [
-            ["Yahoo", () => yahooCandles(t, tf, limit)],
+            ["Yahoo", () => yahooCandles(t, tf, limit, { anchor: BAR_ANCHORS.us })],
             ["Nasdaq", () => nasdaqCandles(t, tf, limit)],
           ]
         : [
             ["Nasdaq", () => nasdaqCandles(t, tf, limit)],
-            ["Yahoo", () => yahooCandles(t, tf, limit)],
+            ["Yahoo", () => yahooCandles(t, tf, limit, { anchor: BAR_ANCHORS.us })],
           ]);
     } else {
       chain = [["Yahoo", () => yahooCandles(t, tf, limit)]];

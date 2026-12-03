@@ -584,7 +584,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 		}
 
 		// NinjaTrader stamps a bar with its closing time in your NinjaTrader time zone. Quant Terminal
-		// wants the opening time in UTC, and daily bars on the trading date at UTC midnight.
+		// wants the opening time in UTC, and daily bars on the trading date at UTC midnight. A bar the
+		// session cut short (the 4-hour bar from 1pm Chicago, closed at 4pm) comes out an hour early
+		// here; Quant Terminal puts it back by its close (lib/feeds.js, ninjaTraderCandles).
 		private QtBar Make(DateTime time, double open, double high, double low, double close, long volume)
 		{
 			QtBar b = new QtBar();

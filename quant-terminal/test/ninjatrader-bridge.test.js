@@ -66,3 +66,17 @@ test("the bridge refuses web pages, other host names and anything but GET", asyn
   });
   assert.match(viaOtherName, /^HTTP\/1\.1 403/);
 });
+
+test("4-hour CME candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, like TradingView", async () => {
+  // The bridge sends NinjaTrader's bars as their close less 4 hours, so the session's last bar,
+  // cut short at the 5pm close, arrives as 1pm; it belongs at 2pm.
+  const r = await P.getCandles("NQ1!", "4h", 60);
+  const ny = (t) => new Date(t * 1000).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" });
+  const hours = new Set(r.candles.map((b) => Number(ny(b.time))));
+  assert.deepEqual([...hours].sort((a, b) => a - b), [2, 6, 10, 14, 18, 22]);
+  for (let i = 1; i < r.candles.length; i++) assert.ok(r.candles[i].time > r.candles[i - 1].time);
+  // daily bars carry the trading date: the evening session counts as the next day, weekends skipped
+  const daily = await P.getCandles("NQ1!", "1D", 10);
+  assert.equal(daily.candles.length, 10);
+  for (const b of daily.candles) assert.ok(b.time % 86400 === 0 && ![0, 6].includes(new Date(b.time * 1000).getUTCDay()));
+});

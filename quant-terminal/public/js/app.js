@@ -8,9 +8,9 @@ import {
   compute,
 } from "../lib/indicators.js";
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
-import { LOOK_DEFAULTS } from "../lib/look.js";
+import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { CHART_ZONES } from "../lib/sessions.js";
+import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
@@ -48,21 +48,20 @@ function myViews() {
     MSB = ["custom:msb-ob"],
     SATS = ["custom:sats"],
     PIVOTS = ["pivots", { period: "auto" }],
-    SR = ["custom:sr-breaks"],
-    CLOCK = ["clockbar"]; // my Clock + Bar Countdown + % Change panel
+    SR = ["custom:sr-breaks"]; // (my Clock + Bar Countdown panel is in Indicators, on no chart)
   const three = (symbol) => ({
     layout: "3b",
     active: 2,
     panes: [
       chart(symbol, "3m", [UT1, UT300, ORB, SMC, SVP, MSB]),
       chart(symbol, "5m", [UT1, UT300, SATS, MSB, SMC, ORB, PIVOTS]),
-      chart(symbol, "15m", [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS, CLOCK]),
+      chart(symbol, "15m", [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS]),
     ],
   });
   return {
     NQ: three("CME:NQ1!"),
     GC: three("CME:GC1!"),
-    Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS, CLOCK])] },
+    Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS])] },
   };
 }
 // Which tab this device shows: kept on the device, so the phone can stay on Mobile while the PC
@@ -150,6 +149,7 @@ class App {
       utc: false,
       stayInDrawMode: false,
       syncCrosshair: false,
+      look: { ...MY_LOOK }, // my TradingView candles
       ...this.state.settings,
     };
     this.state.settings = this.settings;
@@ -583,6 +583,11 @@ class App {
       this.active.render(true);
       this.persist();
     };
+    $("#candleBtn").onclick = (e) => {
+      e.stopPropagation();
+      this.toggleCandleColors();
+    };
+    this.paintCandleBtn();
     $("#symbolBtn").onclick = () => this.openSymbolSearch();
     $("#indicatorsBtn").onclick = () => this.openIndicatorPicker();
     $("#compareBtn").onclick = () =>
@@ -941,6 +946,7 @@ class App {
     }
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
+    const L = this.candleLook();
     const card = this.modal(
       "Settings",
       `<div class="form-grid">
@@ -951,8 +957,10 @@ class App {
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
     </div><h4>Chart look</h4><div class="form-grid">
-      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || "#089981"}"></label>
-      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || "#f23645"}"></label>
+      <label class="field">Up candles<input id="lUp" type="color" value="${L.up}"></label>
+      <label class="field">Down candles<input id="lDown" type="color" value="${L.down}"></label>
+      <label class="field">Up wicks<input id="lWickUp" type="color" value="${L.wickUp}"></label>
+      <label class="field">Down wicks<input id="lWickDown" type="color" value="${L.wickDown}"></label>
       <label class="field">Background<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>Follow the theme</option><option value="1" ${look.bg ? "selected" : ""}>My colour</option></select></label>
       <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || "#131722"}"></label>
       <label class="field">Grid lines<select id="lGrid">${[["both", "Both"], ["vert", "Vertical only"], ["horz", "Horizontal only"], ["none", "None"]].map(([v, t]) => `<option value="${v}" ${look.grid === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -965,7 +973,7 @@ class App {
     <h4>Sync</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
     </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>`,
-      { foot: '<button class="btn" data-reset>Default look</button><button class="btn primary" data-ok>Save</button>' },
+      { foot: '<button class="btn" data-reset>My default look</button><button class="btn primary" data-ok>Save</button>' },
     );
     card.querySelector("#sNotifyTest").onclick = () =>
       api
@@ -973,16 +981,19 @@ class App {
         .then(() => this.toast("Test sent. Check your phone."))
         .catch((e) => this.toast(e.message, "err"));
     card.querySelector("[data-reset]").onclick = () => {
-      delete s.look;
+      s.look = { ...MY_LOOK };
       this.closeModal();
       this.persist();
+      this.paintCandleBtn();
       this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });
     };
     card.querySelector("[data-ok]").onclick = () => {
-      const lookChanged = (v, def) => (v.toLowerCase() === def ? "" : v);
       s.look = {
-        up: lookChanged($("#lUp").value, "#089981"),
-        down: lookChanged($("#lDown").value, "#f23645"),
+        ...s.look,
+        up: $("#lUp").value,
+        down: $("#lDown").value,
+        wickUp: $("#lWickUp").value,
+        wickDown: $("#lWickDown").value,
         bg: $("#lBgOn").value === "1" ? $("#lBg").value : "",
         grid: $("#lGrid").value,
         borders: $("#lBorders").value === "1",
@@ -1012,8 +1023,111 @@ class App {
           .catch((e) => this.toast(e.message, "err"));
       this.closeModal();
       this.persist();
+      this.paintCandleBtn();
       this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true }); });
     };
+  }
+
+  // ---------- candle colours (the two-candle button on the toolbar) ----------
+  // One click on a preset, or your own colours, and every chart changes at once. Saved with your
+  // settings, so it syncs like everything else.
+  candleLook() {
+    const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    return chartLook(this.settings.look, { up: css("--up"), down: css("--down"), bg: css("--bg") });
+  }
+
+  paintCandleBtn() {
+    const btn = $("#candleBtn");
+    if (!btn) return;
+    const L = this.candleLook();
+    const set = (sel, prop, v) => btn.querySelector(sel)?.style.setProperty(prop, v);
+    set(".b-up", "fill", L.up);
+    set(".b-up", "stroke", L.up);
+    set(".w-up", "stroke", L.wickUp);
+    set(".b-down", "fill", L.down);
+    set(".b-down", "stroke", L.down);
+    set(".w-down", "stroke", L.wickDown);
+  }
+
+  // rebuild: redraw the box too (not while a colour picker is open in it, which that would close)
+  setCandleLook(change, rebuild = true) {
+    this.settings.look = { ...LOOK_DEFAULTS, ...this.settings.look, ...change };
+    this.paintCandleBtn();
+    this.persist();
+    if (rebuild) this.renderCandlePop?.();
+    else this.markCandlePreset?.();
+    // colour pickers fire on every move: redraw the charts once per frame
+    if (this.lookFrame) return;
+    this.lookFrame = requestAnimationFrame(() => {
+      this.lookFrame = null;
+      this.panes.forEach((p) => p.applyTheme());
+    });
+  }
+
+  toggleCandleColors() {
+    const old = document.querySelector(".candle-pop");
+    if (old) return this.closeCandleColors();
+    const pop = document.createElement("div");
+    pop.className = "candle-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Candle colours");
+    document.body.appendChild(pop);
+    const mini = (p) =>
+      `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v18" style="stroke:${p.wickUp}"/><rect x="5.5" y="7" width="5" height="10" rx="1" style="fill:${p.up};stroke:${p.up}"/><path d="M16 4v16" style="stroke:${p.wickDown}"/><rect x="13.5" y="9" width="5" height="8" rx="1" style="fill:${p.down};stroke:${p.down}"/></svg>`;
+    const presetNow = () => {
+      const L = this.candleLook();
+      return presetOf({ up: L.up, down: L.down, wickUp: L.wickUp, wickDown: L.wickDown });
+    };
+    this.markCandlePreset = () => {
+      const current = presetNow();
+      pop.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("on", +b.dataset.preset === current));
+    };
+    this.renderCandlePop = () => {
+      const L = this.candleLook();
+      const look = this.settings.look || {};
+      const current = presetNow();
+      pop.innerHTML = `<div class="cp-head">Candle colours<span class="muted">every chart</span></div>
+        <div class="cp-presets">${CANDLE_PRESETS.map((p, i) => `<button type="button" data-preset="${i}" class="${i === current ? "on" : ""}" title="${esc(p.name)}">${mini(p)}<span>${esc(p.name)}</span></button>`).join("")}</div>
+        <div class="cp-own"><span class="muted">Your own</span>
+          <label>Up<input type="color" data-k="up" value="${L.up}"></label>
+          <label>wick<input type="color" data-k="wickUp" value="${L.wickUp}"></label>
+          <label>Down<input type="color" data-k="down" value="${L.down}"></label>
+          <label>wick<input type="color" data-k="wickDown" value="${L.wickDown}"></label>
+        </div>
+        <div class="cp-row"><label><input type="checkbox" data-t="wicks" ${L.wicks ? "checked" : ""}> Wicks</label><label><input type="checkbox" data-t="borders" ${L.borders ? "checked" : ""}> Borders</label>${look.borders ? `<label>Up border<input type="color" data-k="borderUp" value="${L.borderUp}"></label><label>Down<input type="color" data-k="borderDown" value="${L.borderDown}"></label>` : ""}</div>`;
+      pop.querySelectorAll("[data-preset]").forEach((b) => {
+        b.onclick = () => {
+          const { name, ...colours } = CANDLE_PRESETS[+b.dataset.preset];
+          this.setCandleLook({ ...colours, borderUp: "", borderDown: "" });
+        };
+      });
+      pop.querySelectorAll("input[data-k]").forEach((inp) => {
+        inp.oninput = () => this.setCandleLook({ [inp.dataset.k]: inp.value }, false);
+      });
+      pop.querySelectorAll("input[data-t]").forEach((inp) => {
+        inp.onchange = () => this.setCandleLook({ [inp.dataset.t]: inp.checked });
+      });
+    };
+    this.renderCandlePop();
+    // under the button, kept on screen
+    const r = $("#candleBtn").getBoundingClientRect();
+    const w = pop.offsetWidth;
+    pop.style.top = `${Math.round(r.bottom + 6)}px`;
+    pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8)))}px`;
+    this.candlePopAway = (e) => {
+      if (e.type === "keydown" ? e.key === "Escape" : !pop.contains(e.target) && !e.target.closest?.("#candleBtn")) this.closeCandleColors();
+    };
+    setTimeout(() => {
+      document.addEventListener("pointerdown", this.candlePopAway, true);
+      document.addEventListener("keydown", this.candlePopAway, true);
+    });
+  }
+
+  closeCandleColors() {
+    document.querySelector(".candle-pop")?.remove();
+    this.renderCandlePop = this.markCandlePreset = null;
+    document.removeEventListener("pointerdown", this.candlePopAway, true);
+    document.removeEventListener("keydown", this.candlePopAway, true);
   }
 
   syncCrosshair(src, p) {
@@ -1151,7 +1265,7 @@ class App {
   // ---------- replay across charts ----------
   syncReplayFrom(pane, bar) {
     if (!bar) return;
-    const end = bar.time + parseTf(pane.cfg.tf).seconds;
+    const end = barEnd(bar.time, parseTf(pane.cfg.tf).seconds, anchorOf(pane.cfg.symbol));
     for (const p of this.panes) if (p !== pane && p.bars.length && !(p.replay && !p.replay.follower)) p.replayTo(end);
   }
   onReplayStart(pane) {

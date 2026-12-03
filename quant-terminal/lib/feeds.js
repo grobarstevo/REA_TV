@@ -35,6 +35,7 @@ import {
   nativeBase,
   isIntraday,
 } from "../public/lib/series.js";
+import { BAR_ANCHORS } from "../public/lib/sessions.js";
 
 export const FEEDS_FILE = path.join(DATA_DIR, "feeds.json");
 const TIMEOUT_MS = Number(process.env.QT_TIMEOUT_MS) || 10000;
@@ -185,11 +186,13 @@ function startFor(base, want, earliest) {
 // Daily bars carry the trading date as UTC midnight, like every other source in the app.
 const dayOf = (sec) => Math.floor(sec / 86400) * 86400;
 
-function finish(bars, base, tf, limit) {
+// Sorted, without repeats, and merged up to the chart's timeframe from the market's session open
+// (anchor: BAR_ANCHORS in public/lib/sessions.js).
+function finish(bars, base, tf, limit, anchor = null) {
   const asc = bars.sort((a, b) => a.time - b.time);
   const out = [];
   for (const b of asc) if (!out.length || b.time > out.at(-1).time) out.push(b);
-  return base === tf ? out.slice(-limit) : resample(out, tf).slice(-limit);
+  return base === tf ? out.slice(-limit) : resample(out, tf, anchor).slice(-limit);
 }
 
 // ---------- Alpaca (US stocks) ----------
@@ -245,7 +248,7 @@ export async function alpacaCandles(ticker, tf, limit) {
     token = j?.next_page_token;
     if (!token) break;
   }
-  return finish(out, base, tf, limit);
+  return finish(out, base, tf, limit, BAR_ANCHORS.us);
 }
 
 // ---------- Polygon / Massive (US stocks) ----------
@@ -303,7 +306,7 @@ export async function polygonCandles(ticker, tf, limit) {
       return true;
     },
   );
-  return finish(out, base, tf, limit);
+  return finish(out, base, tf, limit, BAR_ANCHORS.us);
 }
 
 // Sources to try before the public ones for a US stock, in this order.
@@ -360,7 +363,7 @@ export async function polygonFuturesCandles(contract, tf, limit) {
       return true;
     },
   );
-  return finish(out, base, tf, limit);
+  return finish(out, base, tf, limit, BAR_ANCHORS.cme);
 }
 
 // Sources to try before Yahoo's delayed chart for a CME future: your NinjaTrader first, then your
@@ -417,11 +420,18 @@ const ntTarget = (root, instrument = null) => {
 
 // Bars straight from NinjaTrader at the chart's own size (seconds, minutes, hours, days). Weekly,
 // monthly and multi-day charts are built from its daily bars, the same way as every other source.
+//
+// NinjaTrader starts time bars at the session open (6pm New York) and stamps each with its close,
+// which the add-on turns into a start time by taking off the bar's size. That's right except for
+// a bar the session cut short: the 4-hour bar from 2pm New York closes at 5pm, after 3 hours, and
+// would come out as starting at 1pm. So each bar is placed by its close (less a second) on the
+// TradingView grid from the session open instead: 6pm, 10pm, 2am, 6am, 10am, 2pm for 4 hours.
 export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
   const { n, unit } = parseTf(tf);
   const native =
     unit === "s" ? ["second", n] : unit === "m" ? ["minute", n] : unit === "h" ? ["minute", n * 60] : unit === "D" && n === 1 ? ["day", 1] : null;
   const [type, value] = native || ["day", 1];
+  const step = type === "second" ? value : type === "minute" ? value * 60 : 0; // an intraday bar's size
   const perBar = native ? 1 : unit === "W" ? 5 * n : unit === "M" ? 23 * n : n; // trading days in one bar
   const count = Math.min(limit * perBar + (native ? 0 : perBar + 5), 50000);
   const j = await ntGet("/bars", { ...ntTarget(root, instrument), type, value, count, merge: ntCfg().merge }, NT_BARS_TIMEOUT_MS);
@@ -431,9 +441,10 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
     if (!Array.isArray(r) || r.length < 5) continue;
     const [t, o, h, l, c, v] = r.map(Number);
     if (![t, o, h, l, c].every(Number.isFinite)) continue;
-    out.push({ time: t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
+    out.push({ time: step ? t + step - 1 : t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
   }
-  return finish(out, native ? tf : "1D", tf, limit);
+  // intraday: by the close, onto the session grid ("x" makes finish() always place them)
+  return step ? finish(out, "x", tf, limit, BAR_ANCHORS.cme) : finish(out, native ? tf : "1D", tf, limit);
 }
 
 // Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked
@@ -490,7 +501,7 @@ export async function oandaCandles(instrument, tf, limit) {
     if (!Number.isFinite(t) || !c.mid) continue;
     out.push({ time: t, open: +c.mid.o, high: +c.mid.h, low: +c.mid.l, close: +c.mid.c, volume: c.volume || 0 });
   }
-  return finish(out, base, tf, limit);
+  return finish(out, base, tf, limit, BAR_ANCHORS.fx);
 }
 
 // Your OANDA key in front of the public sources for a forex pair or metal: EURUSD is EUR_USD there.

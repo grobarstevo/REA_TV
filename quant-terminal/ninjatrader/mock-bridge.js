@@ -6,6 +6,7 @@
 //
 // Don't run it while NinjaTrader's add-on is on: they share the port, so only one can run.
 import http from "node:http";
+import { BAR_ANCHORS, nyOffsetSeconds, sessionStart } from "../public/lib/sessions.js";
 
 const PORT = Number(process.env.QT_NT_PORT) || 8789;
 
@@ -35,34 +36,55 @@ function price(root, t) {
 const roundTo = (p, tick) => Math.round(p / tick) * tick;
 const clean = (p) => Number(p.toFixed(6));
 
-function bar(root, start, step, now) {
+// One bar from `from` to `to` (seconds), sent with the time `stamp`.
+function bar(root, stamp, from, to, now) {
   const tick = MARKETS[root][1];
-  const end = Math.min(start + step, now + 1);
+  const end = Math.min(to, now + 1);
   const samples = 16;
   let o, h = -Infinity, l = Infinity, c;
   for (let k = 0; k < samples; k++) {
-    const t = start + ((end - start) * k) / (samples - 1);
+    const t = from + ((end - from) * k) / (samples - 1);
     const p = roundTo(price(root, Math.min(t, now)), tick);
     if (k === 0) o = p;
     h = Math.max(h, p);
     l = Math.min(l, p);
     c = p;
   }
-  const volume = Math.round(50 + hash(start + root.length) * 400 * Math.sqrt(step / 60));
-  return [start, clean(o), clean(h), clean(l), clean(c), volume];
+  const volume = Math.round(50 + hash(from + root.length) * 400 * Math.sqrt((to - from) / 60));
+  return [stamp, clean(o), clean(h), clean(l), clean(c), volume];
 }
 
-// The whole of Saturday is closed, like CME's weekend.
-const closed = (t) => new Date(t * 1000).getUTCDay() === 6;
+// CME's hours, as NinjaTrader's trading hours template has them: 6pm to 5pm New York, Sunday
+// evening to Friday afternoon (holidays left out). A session starting Friday or Saturday evening
+// doesn't trade.
+const CME = BAR_ANCHORS.cme;
+const SESSION = 23 * 3600;
+const trades = (s) => new Date((s + nyOffsetSeconds(s)) * 1000).getUTCDay() <= 4;
 
+// Bars as the add-on sends them. NinjaTrader starts time bars at the session open and stamps each
+// with its close; the session's last bar is cut short at 5pm New York (13:00 to 16:00 Chicago on a
+// 4-hour chart) and still stamped with its close. The add-on sends the close less the bar's size.
+// Daily bars carry the trading date (the date the session closes) at UTC midnight.
 function bars(root, type, value, count) {
   const now = Math.floor(Date.now() / 1000);
-  const step = type === "day" ? 86400 : value * (type === "minute" ? 60 : 1);
-  let start = Math.floor(now / step) * step;
-  const out = [];
-  while (out.length < count && start > now - step * count * 2) {
-    if (!closed(start)) out.push(bar(root, start, step, now));
-    start -= step;
+  const step = type === "day" ? 0 : value * (type === "minute" ? 60 : 1);
+  const out = []; // newest first
+  let s = sessionStart(now, CME);
+  for (let guard = 0; out.length < count && guard < 15000; guard++, s = sessionStart(s - 1, CME)) {
+    if (s > now || !trades(s)) continue;
+    const close = s + SESSION;
+    if (!step) {
+      const d = new Date((close + nyOffsetSeconds(close)) * 1000);
+      out.push(bar(root, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000, s, close, now));
+      continue;
+    }
+    const total = Math.ceil((Math.min(close, now + 1) - s) / step);
+    const first = Math.max(0, total - (count - out.length));
+    for (let k = total - 1; k >= first; k--) {
+      const from = s + k * step;
+      const to = Math.min(from + step, close);
+      out.push(bar(root, to - step, from, to, now));
+    }
   }
   return out.reverse();
 }

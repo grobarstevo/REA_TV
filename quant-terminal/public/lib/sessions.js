@@ -71,3 +71,70 @@ export const SESSIONS = {
 export function sessionOf(symbol) {
   return /(^|[\s:])CME:/.test(String(symbol || "")) ? "cme" : null;
 }
+
+// ---------- where bars start ----------
+// Bars smaller than a day start from the market's session open, as on TradingView, rather than from
+// midnight UTC. `start` and `close` are New York (or `zone`) clock times in seconds after midnight.
+//   CME futures (NQ, ES, GC, CL, ZB...): 6pm to 5pm New York (5pm to 4pm Chicago). 4-hour candles
+//     open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York; the 2pm one is 3 hours, to the 5pm close.
+//   Forex and spot metals: from 5pm New York (5pm, 9pm, 1am, 5am, 9am, 1pm).
+//   US stocks: the 9:30 to 4pm session (9:30 and 1:30, the second one 2.5 hours).
+//   Crypto and the rest: midnight UTC (0, 4, 8, 12, 16, 20 UTC).
+export const BAR_ANCHORS = {
+  cme: { zone: "America/New_York", start: 18 * 3600, close: 17 * 3600 },
+  fx: { zone: "America/New_York", start: 17 * 3600, close: 17 * 3600 },
+  us: { zone: "America/New_York", start: 9.5 * 3600, close: 16 * 3600 },
+};
+
+// The anchor for a chart symbol ("CME:NQ1!", "FX:EURUSD", "US:TSLA"), or null for midnight UTC.
+export function anchorOf(symbol) {
+  const s = String(symbol || "");
+  if (sessionOf(s) === "cme") return BAR_ANCHORS.cme;
+  if (/^(FX|OANDA):/.test(s)) return BAR_ANCHORS.fx;
+  if (/^US:/.test(s)) return BAR_ANCHORS.us;
+  return null;
+}
+
+// UTC offset of a time zone at time t (seconds), worked out once per zone and hour.
+const zoneFmt = new Map();
+const zoneHour = new Map();
+export function offsetIn(zone, t) {
+  if (!zone || zone === "UTC") return 0;
+  if (zone === "America/New_York") return nyOffsetSeconds(t);
+  const hour = Math.floor(t / 3600);
+  const key = `${zone}|${hour}`;
+  let off = zoneHour.get(key);
+  if (off !== undefined) return off;
+  try {
+    let fmt = zoneFmt.get(zone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+      });
+      zoneFmt.set(zone, fmt);
+    }
+    const p = Object.fromEntries(fmt.formatToParts(new Date(hour * 3600e3)).map((x) => [x.type, x.value]));
+    off = (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) / 1000) - hour * 3600;
+  } catch {
+    off = 0;
+  }
+  if (zoneHour.size > 20000) zoneHour.clear();
+  zoneHour.set(key, off);
+  return off;
+}
+
+// The start of the session a time belongs to (UTC seconds).
+export function sessionStart(t, anchor) {
+  const off = offsetIn(anchor.zone, t);
+  return Math.floor((t + off - anchor.start) / 86400) * 86400 + anchor.start - off;
+}
+
+// When a bar that opened at `time` closes: `seconds` later, or at the session's close if that comes
+// first (CME's 2pm New York 4-hour candle closes at 5pm). Bars of a day or more aren't cut.
+export function barEnd(time, seconds, anchor) {
+  const end = time + seconds;
+  if (!anchor || anchor.close == null || seconds >= 86400) return end;
+  const s = sessionStart(time, anchor);
+  const close = s + ((((anchor.close - anchor.start) % 86400) + 86400) % 86400 || 86400);
+  return close > time ? Math.min(end, close) : end;
+}
