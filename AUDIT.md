@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **321 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **325 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -76,6 +76,13 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - Before, every 4-hour candle started on UTC's clock, so futures candles began at 7pm New York in winter. NinjaTrader's own 4-hour bars are fixed too: its last bar of the day (2pm to 5pm) came through starting at 1pm. Checked against real Yahoo data for NQ, GC, EURUSD, AAPL, FTSE and BTC.
 21. **Candle colours in one click**: the two-candle button next to the chart type opens presets and your own colours, and every chart changes at once (saved and synced). The default is your TradingView look: light cyan up (#80deea), light coral down (#f77c80), wicks a shade apart. The presets are Mine, Soft green/red, Sky/peach, Mint/lavender, Calm grey and Classic. Wicks and borders can be switched on or off there too. Settings has the same colours.
 22. **Clock + Bar Countdown is off your charts**, as in TradingView. It's still in Indicators. Every ORB, GC's included, is the NY open's first 15 minutes (8:30 to 8:44 Chicago).
+23. **Every timeframe from NinjaTrader's list, on any chart**:
+    - **Quick buttons**: 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W and 1M.
+    - **The arrow next to them** opens the full list, in order: Second (1, 2, 3, 4, 5, 10, 15, 30, 60), Minute (1, 2, 3, 4, 5, 10, 15, 30, 60), Day, Week, Month and Year. The one the chart is on is highlighted.
+    - **The box after it** takes any timeframe, in words too: "15 min", "30 sec", "2 hours", "week", "year", or just "5" for 5 minutes.
+    - **Year charts are new.** Each candle runs January to December.
+    - **Second charts on futures** come from NinjaTrader, so they need BRIDGE ON. Without it the chart says so instead of showing nothing.
+    - **Fixed on the delayed data**: weekly charts showed monthly candles; November was missing from monthly charts; daily candles in summer time (March to early November) were dated a day early; and after 6pm New York, the day that had just finished was missing.
 
 ## Still to do, most important first
 
@@ -112,6 +119,7 @@ First, a two-minute test with my account: ask the API for NQ's live price. If it
 13. Test live data through my NinjaTrader account's API (see "Next idea" above).
 14. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
 15. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
+16. With BRIDGE ON, try NQ on 10 seconds, 3 minutes, 1 day, 1 week, 1 month and 1 year from the timeframe arrow. Each should match NinjaTrader's chart.
 
 ## Safe by design
 

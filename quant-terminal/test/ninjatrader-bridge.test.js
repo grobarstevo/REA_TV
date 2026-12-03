@@ -80,3 +80,14 @@ test("4-hour CME candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, lik
   assert.equal(daily.candles.length, 10);
   for (const b of daily.candles) assert.ok(b.time % 86400 === 0 && ![0, 6].includes(new Date(b.time * 1000).getUTCDay()));
 });
+
+test("every timeframe in the menu loads from the bridge: seconds, minutes, day, week, month, year", async () => {
+  for (const tf of ["1s", "10s", "30s", "1m", "2m", "3m", "10m", "30m", "1h", "1D", "1W", "1M", "1Y"]) {
+    const r = await P.getCandles("NQ1!", tf, 10);
+    assert.equal(r.provider, "NinjaTrader", tf);
+    assert.ok(r.candles.length > 0, tf);
+    for (let i = 1; i < r.candles.length; i++) assert.ok(r.candles[i].time > r.candles[i - 1].time, `${tf} times increase`);
+  }
+  // yearly bars start on 1 January
+  for (const b of (await P.getCandles("NQ1!", "1Y", 10)).candles) assert.equal(new Date(b.time * 1000).toISOString().slice(5, 10), "01-01");
+});

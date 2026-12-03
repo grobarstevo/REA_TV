@@ -301,3 +301,9 @@ test("Yahoo's forming intraday bar keeps its bar's open time, so live updates la
   const h = P.parseYahoo(hourly, "1h");
   assert.deepEqual(h.map((b) => [b.time, b.close]), [[start, 1], [start + 3600, 3]]);
 });
+
+test("second charts on futures without NinjaTrader say where they come from", async () => {
+  mode = { "*": 503 };
+  await assert.rejects(P.getCandles("NQ1!", "10s", 100), (e) => e.status === 400 && /Second charts on futures need NinjaTrader/.test(e.message));
+  mode = {};
+});

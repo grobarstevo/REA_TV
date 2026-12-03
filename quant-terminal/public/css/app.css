@@ -1192,3 +1192,17 @@ body.is-standby .cloud-tag { bottom: 64px; }
 .candle-pop .cp-own > .muted { width: 100%; }
 .candle-pop label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .candle-pop input[type="color"] { width: 30px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; cursor: pointer; }
+
+/* Timeframe menu: every bar type, under the arrow after the quick timeframe buttons */
+.tf-menu-btn { width: 22px; min-width: 22px; padding: 0; }
+.tf-menu-btn svg { width: 14px; height: 14px; }
+.tf-pop { position: fixed; z-index: 60; width: 366px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
+.tf-pop .tp-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.tf-pop .muted { color: var(--muted); font-weight: 400; font-size: 11px; }
+.tf-pop .tp-row { display: grid; grid-template-columns: 52px 1fr; align-items: start; gap: 6px; padding: 5px 0; border-top: 1px solid var(--border); }
+.tf-pop .tp-name { color: var(--muted); line-height: 26px; }
+.tf-pop .tp-btns { display: flex; flex-wrap: wrap; gap: 3px; }
+.tf-pop .tp-btns button { min-width: 28px; height: 26px; padding: 0 5px; border: 1px solid transparent; border-radius: 4px; background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
+.tf-pop .tp-btns button:hover { background: var(--hover); border-color: var(--border); }
+.tf-pop .tp-btns button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.tf-pop .tp-note { margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.4; }

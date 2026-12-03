@@ -7,13 +7,42 @@ import {
   registerIndicator,
   compute,
 } from "../lib/indicators.js";
-import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
+import { parseTf, normTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 
 const $ = (s, el = document) => el.querySelector(s);
-const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
+const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
+// The timeframe menu (the arrow after the quick buttons), in order: NinjaTrader's seconds and
+// minutes, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes the
+// 1-hour chart.
+const TF_MENU = [
+  ["Second", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}s`), n, `${n} second${n > 1 ? "s" : ""}`])],
+  ["Minute", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}m`), n, `${n} minute${n > 1 ? "s" : ""}`])],
+  ["Day", [["1D", 1, "1 day"]]],
+  ["Week", [["1W", 1, "1 week"]]],
+  ["Month", [["1M", 1, "1 month"]]],
+  ["Year", [["1Y", 1, "1 year"]]],
+];
+
+// A small menu under its toolbar button, kept on screen. Closes on a click outside it or Escape;
+// returns the function that stops listening for those.
+function popUnder(pop, btn, close) {
+  const r = btn.getBoundingClientRect();
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
+  const away = (e) => {
+    if (e.type === "keydown" ? e.key === "Escape" : !pop.contains(e.target) && !btn.contains(e.target)) close();
+  };
+  // opened by a click, so the press that opened it is already over
+  document.addEventListener("pointerdown", away, true);
+  document.addEventListener("keydown", away, true);
+  return () => {
+    document.removeEventListener("pointerdown", away, true);
+    document.removeEventListener("keydown", away, true);
+  };
+}
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, "3b": 3, 4: 4, 6: 6, 8: 8, 16: 16 };
 // Each layout's grid (columns, rows), and the chart that spans two cells: [its place, "row" or "col"].
 const GRID = {
@@ -562,10 +591,8 @@ class App {
     };
     $("#tfCustom").onkeydown = (e) => {
       if (e.key !== "Enter") return;
-      const v = e.target.value
-        .trim()
-        .replace(/^(\d+)d$/i, "$1D")
-        .replace(/^(\d+)w$/i, "$1W");
+      // typed in plain words too: "15 min", "30 sec", "2 hours", "week", "year"
+      const v = normTf(e.target.value);
       try {
         parseTf(v);
         this.setTf(v);
@@ -582,6 +609,10 @@ class App {
       this.active.cfg.type = e.target.value;
       this.active.render(true);
       this.persist();
+    };
+    $("#tfMenuBtn").onclick = (e) => {
+      e.stopPropagation();
+      this.toggleTfMenu();
     };
     $("#candleBtn").onclick = (e) => {
       e.stopPropagation();
@@ -1109,25 +1140,46 @@ class App {
       });
     };
     this.renderCandlePop();
-    // under the button, kept on screen
-    const r = $("#candleBtn").getBoundingClientRect();
-    const w = pop.offsetWidth;
-    pop.style.top = `${Math.round(r.bottom + 6)}px`;
-    pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8)))}px`;
-    this.candlePopAway = (e) => {
-      if (e.type === "keydown" ? e.key === "Escape" : !pop.contains(e.target) && !e.target.closest?.("#candleBtn")) this.closeCandleColors();
-    };
-    setTimeout(() => {
-      document.addEventListener("pointerdown", this.candlePopAway, true);
-      document.addEventListener("keydown", this.candlePopAway, true);
-    });
+    this.candlePopOff = popUnder(pop, $("#candleBtn"), () => this.closeCandleColors());
   }
 
   closeCandleColors() {
     document.querySelector(".candle-pop")?.remove();
     this.renderCandlePop = this.markCandlePreset = null;
-    document.removeEventListener("pointerdown", this.candlePopAway, true);
-    document.removeEventListener("keydown", this.candlePopAway, true);
+    this.candlePopOff?.();
+    this.candlePopOff = null;
+  }
+
+  // Every timeframe in one menu, for the chart you're on: seconds, minutes, day, week, month, year.
+  toggleTfMenu() {
+    if (document.querySelector(".tf-pop")) return this.closeTfMenu();
+    const p = this.active;
+    if (!p) return;
+    const pop = document.createElement("div");
+    pop.className = "tf-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Timeframes");
+    const btn = (tf, text, title) =>
+      `<button type="button" data-tf="${tf}" class="${tf === p.cfg.tf ? "on" : ""}" title="${esc(title)}">${esc(text)}</button>`;
+    pop.innerHTML = `<div class="tp-head">Timeframe<span class="muted">this chart</span></div>
+      ${TF_MENU.map(([name, items]) => `<div class="tp-row"><span class="tp-name">${name}</span><div class="tp-btns">${items
+        .map(([tf, n, title]) => btn(tf, n, `${title} (${tf})`))
+        .join("")}</div></div>`).join("")}
+      <p class="tp-note">Second charts on futures come from NinjaTrader (BRIDGE ON). Or type any timeframe in the box and press Enter: 7m, 2h, 4h, 3D, 2W.</p>`;
+    pop.onclick = (e) => {
+      const tf = e.target.closest("[data-tf]")?.dataset.tf;
+      if (!tf) return;
+      this.closeTfMenu();
+      this.setTf(tf);
+    };
+    document.body.appendChild(pop);
+    this.tfPopOff = popUnder(pop, $("#tfMenuBtn"), () => this.closeTfMenu());
+  }
+
+  closeTfMenu() {
+    document.querySelector(".tf-pop")?.remove();
+    this.tfPopOff?.();
+    this.tfPopOff = null;
   }
 
   syncCrosshair(src, p) {

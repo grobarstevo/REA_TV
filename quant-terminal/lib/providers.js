@@ -26,7 +26,7 @@ import {
   MAX_BARS,
 } from "../public/lib/series.js";
 import * as feeds from "./feeds.js";
-import { BAR_ANCHORS } from "../public/lib/sessions.js";
+import { BAR_ANCHORS, SESSIONS, offsetIn, sessionStart } from "../public/lib/sessions.js";
 import * as imports from "./imports.js";
 import { parseContract } from "../public/lib/contracts.js";
 
@@ -766,8 +766,8 @@ const YAHOO_NATIVE = {
   "30m": ["30m", "60d"],
   "1h": ["60m", "730d"],
   "1D": ["1d", "20y"],
-  "1W": ["1wk", "max"],
-  "1M": ["1mo", "max"],
+  // No weekly or monthly: asked for all history, Yahoo quietly sends monthly bars for "1wk" (seen
+  // on NQ=F, 3 Dec 2026) and its monthly list skipped November. Both are built from the daily bars.
 };
 export const yahooAvailable = () => Date.now() > yahooDownUntil;
 
@@ -792,8 +792,10 @@ async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
     mark("yahoo", false, e);
     throw e;
   }
-  const out = parseYahoo(j, base);
+  const cme = anchor === BAR_ANCHORS.cme;
+  let out = parseYahoo(j, base, { cme });
   mark("yahoo", true);
+  if (cme && base === "1D") out = await cmeLastSession(symbol, out);
   // On US Thanksgiving 2026 Yahoo's GC=F bars stopped at 04:58 UTC while its last trade kept
   // moving, so gold sat 9 hours behind. A closed market has its last trade inside its last bar.
   const traded = j.chart.result[0].meta?.regularMarketTime;
@@ -814,14 +816,22 @@ export function yahooAnchor(meta) {
   return { zone, start: clock(reg.start), close: Number.isFinite(reg.end) ? clock(reg.end) : null };
 }
 
-export function parseYahoo(j, tf) {
+// Daily bars carry their trading date at UTC midnight. Yahoo stamps them at midnight (or the open)
+// in the exchange's time zone, so each is dated with that zone's offset on its own day: with
+// today's offset, every summer day came out a day early. A CME future's day is its 6pm-to-5pm
+// session (cme: true), so the evening session Yahoo is still building takes the next day's date.
+export function parseYahoo(j, tf, { cme = false } = {}) {
   const r = j?.chart?.result?.[0];
   if (!r)
     throw new Error(
       j?.chart?.error?.description || "Yahoo returned no data for that symbol",
     );
   const q = r.indicators?.quote?.[0] || {};
-  const off = r.meta?.gmtoffset || 0;
+  const zone = r.meta?.exchangeTimezoneName;
+  const gmt = r.meta?.gmtoffset || 0;
+  const dayOf = cme
+    ? (t) => Math.floor(SESSIONS.cme(t) / 86400) * 86400
+    : (t) => Math.floor((t + (zone ? offsetIn(zone, t) : gmt)) / 86400) * 86400;
   const daily = !isIntraday(tf);
   // Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
   // on the grid of the session start (US hourly bars open at :30).
@@ -830,9 +840,7 @@ export function parseYahoo(j, tf) {
   const out = [];
   (r.timestamp || []).forEach((t, i) => {
     if (q.close?.[i] == null || q.open?.[i] == null) return;
-    const time = daily
-      ? Math.floor((t + off) / 86400) * 86400
-      : t - ((((t - anchor) % secs) + secs) % secs);
+    const time = daily ? dayOf(t) : t - ((((t - anchor) % secs) + secs) % secs);
     out.push({
       time,
       open: q.open[i],
@@ -843,6 +851,36 @@ export function parseYahoo(j, tf) {
     });
   });
   return dedupe(out);
+}
+
+// From 6pm New York until midnight, Yahoo's daily list already holds the new evening session
+// (dated the next day by parseYahoo) but not the session that closed at 5pm. That one is rebuilt
+// from Yahoo's hourly bars, so the daily chart, weekly bar and daily levels don't lose a day.
+async function cmeLastSession(symbol, daily) {
+  const now = Math.floor(Date.now() / 1000);
+  const dayOf = (t) => Math.floor(SESSIONS.cme(t) / 86400) * 86400;
+  const open = sessionStart(sessionStart(now, BAR_ANCHORS.cme) - 1, BAR_ANCHORS.cme); // the session before this one
+  const want = dayOf(open + 3600);
+  if (!daily.length || daily.at(-1).time !== dayOf(now) || daily.some((b) => b.time === want)) return daily;
+  try {
+    const j = await getJson(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=60m&range=5d&includePrePost=false`,
+      YAHOO,
+    );
+    const hours = parseYahoo(j, "1h").filter((b) => b.time >= open && b.time < open + 23 * 3600);
+    if (!hours.length) return daily;
+    const bar = {
+      time: want,
+      open: hours[0].open,
+      high: Math.max(...hours.map((b) => b.high)),
+      low: Math.min(...hours.map((b) => b.low)),
+      close: hours.at(-1).close,
+      volume: hours.reduce((v, b) => v + (b.volume || 0), 0),
+    };
+    return [...daily.filter((b) => b.time < want), bar, ...daily.filter((b) => b.time > want)];
+  } catch {
+    return daily; // the daily bars alone are still right, one day short
+  }
 }
 
 // ---------- India: NSE large caps (Nifty 100) through Yahoo ----------
@@ -1237,6 +1275,8 @@ async function spreadCandles(sym, tf, limit) {
   };
 }
 
+const BRIDGE_WHERE = "with BRIDGE ON (on the PC, or on your phone while the PC is on)";
+
 export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
   try {
     parseTf(tf);
@@ -1334,7 +1374,15 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
     } else {
       chain = [["Yahoo", () => yahooCandles(t, tf, limit)]];
     }
-    const res = await tryChain(chain);
+    let res;
+    try {
+      res = await tryChain(chain);
+    } catch (e) {
+      // the delayed futures data starts at 1 minute: say where second charts come from
+      if (parseTf(tf).seconds < 60 && cmeParts(sym))
+        throw badInput(`Second charts on futures need NinjaTrader, so they show ${BRIDGE_WHERE}. The delayed data starts at 1 minute.`);
+      throw e;
+    }
     // Plain words on the chart; the technical reason stays in the server log and /api/health.
     const keyFails = res.fallbacks.filter((f) => feeds.isKeyProvider(f));
     for (const f of keyFails) {

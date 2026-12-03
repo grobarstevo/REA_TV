@@ -7,15 +7,50 @@ const UNIT_SEC = { s: 1, m: 60, h: 3600, D: 86400, W: 604800, M: 2592000 };
 // Most bars one chart loads. Binance, Bybit and BloFin page back this far; the chart draws only what's on screen.
 export const MAX_BARS = 50000;
 
+// Y is years, as 12-month bars: "1Y" -> { n: 12, unit: 'M', ... }.
 export function parseTf(tf) {
-  const m = /^(\d+)?([smhDWM])$/.exec(String(tf).trim());
+  const s = String(tf).trim();
+  const y = /^(\d+)?Y$/.exec(s);
+  if (y) {
+    const n = Number(y[1] || 1) * 12;
+    if (n < 1) throw new Error(`Bad timeframe "${tf}"`);
+    return { n, unit: "M", seconds: n * UNIT_SEC.M };
+  }
+  const m = /^(\d+)?([smhDWM])$/.exec(s);
   if (!m)
     throw new Error(
-      `Bad timeframe "${tf}". Use forms like 1s, 5m, 4h, 1D, 1W, 1M.`,
+      `Bad timeframe "${tf}". Use forms like 1s, 5m, 4h, 1D, 1W, 1M, 1Y.`,
     );
   const n = Number(m[1] || 1);
   if (n < 1) throw new Error(`Bad timeframe "${tf}"`);
   return { n, unit: m[2], seconds: n * UNIT_SEC[m[2]] };
+}
+
+// A timeframe as typed, in the app's short form: "15 min" → "15m", "30 sec" → "30s",
+// "2 hours" → "2h", "day" → "1D", "1 week" → "1W", "month" → "1M", "1y" → "1Y", a plain "5" →
+// "5m" (as on TradingView). 60 seconds become 1m and whole hours of minutes (60m, 240m) become
+// hours, as NinjaTrader's 60-minute chart is the 1-hour chart. On its own, a capital M is a month
+// and a small m a minute. Anything it can't read comes back as typed, so the error can name it.
+const WORDS = [
+  [/^(s|secs?|seconds?)$/i, "s"],
+  [/^(mins?|minutes?)$/i, "m"],
+  [/^(h|hrs?|hours?)$/i, "h"],
+  [/^(d|days?)$/i, "D"],
+  [/^(w|wks?|weeks?)$/i, "W"],
+  [/^(mo|mos|mons?|months?)$/i, "M"],
+  [/^(y|yrs?|years?)$/i, "Y"],
+];
+export function normTf(text) {
+  const raw = String(text ?? "").trim();
+  const m = /^(\d+)?\s*([a-z]*)$/i.exec(raw);
+  if (!m || (!m[1] && !m[2])) return raw;
+  let n = Number(m[1] || 1);
+  const word = m[2];
+  let unit = !word ? "m" : word === "M" ? "M" : word === "m" ? "m" : WORDS.find(([re]) => re.test(word))?.[1];
+  if (!unit || n < 1) return raw;
+  if (unit === "s" && n % 60 === 0) [n, unit] = [n / 60, "m"];
+  if (unit === "m" && n % 60 === 0 && n < 1440) [n, unit] = [n / 60, "h"];
+  return `${n}${unit}`;
 }
 
 export const isIntraday = (tf) => parseTf(tf).seconds < 86400;

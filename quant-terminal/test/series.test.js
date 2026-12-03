@@ -112,3 +112,33 @@ test('seasonals: each year chains from the last close of the year before', () =>
   assert.ok(Math.abs(compounded - y.total) < 1e-6);
   assert.equal(s.average.length, 366);
 });
+
+// ---------- every timeframe in the menu: NinjaTrader's seconds and minutes, day to year ----------
+import { normTf } from '../public/lib/series.js';
+
+test('years are 12-month bars that start on 1 January', () => {
+  assert.equal(parseTf('1Y').unit, 'M');
+  assert.equal(parseTf('1Y').n, 12);
+  assert.equal(parseTf('2Y').n, 24);
+  assert.equal(bucketStart(Date.UTC(2025, 6, 9) / 1000, '1Y'), Date.UTC(2025, 0, 1) / 1000);
+  const years = resample(bars, '1Y');
+  assert.ok(years.length >= 2);
+  for (const y of years) assert.equal(new Date(y.time * 1000).getUTCMonth(), 0);
+  assert.throws(() => parseTf('0Y'));
+});
+
+test('every value in the timeframe menu works, picked or typed in words', () => {
+  const values = [1, 2, 3, 4, 5, 10, 15, 30, 60];
+  for (const u of ['s', 'm']) for (const n of values) assert.doesNotThrow(() => parseTf(normTf(`${n}${u}`)), `${n}${u}`);
+  assert.equal(normTf('60s'), '1m');
+  assert.equal(normTf('60m'), '1h');
+  for (const tf of ['1D', '1W', '1M', '1Y']) assert.doesNotThrow(() => parseTf(tf));
+  const typed = {
+    '15 min': '15m', '15m': '15m', '5': '5m', '60': '1h', '240': '4h', '120m': '2h', '90m': '90m', '30 sec': '30s', '30s': '30s',
+    '2 hours': '2h', '4H': '4h', day: '1D', '1d': '1D', '3d': '3D', week: '1W', '2w': '2W', month: '1M', '1M': '1M', '2 months': '2M',
+    year: '1Y', '1y': '1Y', '1 year': '1Y',
+  };
+  for (const [t, want] of Object.entries(typed)) assert.equal(normTf(t), want, t);
+  assert.equal(normTf('banana'), 'banana'); // left as typed, so the error names it
+  assert.throws(() => parseTf(normTf('100 tick')));
+});
