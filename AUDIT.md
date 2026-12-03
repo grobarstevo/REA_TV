@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **327 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **332 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -88,37 +88,45 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## Still to do, most important first
 
-Quant is for charting only: no order placing is planned (3 Dec 2026).
+Quant is for charting only: no orders and no paper trading (3 Dec 2026). The Paper trading tab is hidden.
 
-1. **Compile the NinjaTrader add-on and check it** (tomorrow, checklist below). It was written without NinjaTrader to test against, so expect a small fix or two.
+1. **Live data without the bridge** (tomorrow, checklist below): test my NinjaTrader account's API with `node scripts/ninjatrader-api.js test`. If it gives live prices, build Quant Terminal's live feed on it, for the PC first.
 2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
 
-## Next idea: live data straight from my NinjaTrader account (no PC needed)
+## The plan for live data: straight from my NinjaTrader account, no bridge
 
-My NinjaTrader brokerage account already has approved API access and CME data. Quant Terminal could sign in through NinjaTrader's official API (the same way LockoutSync does, with my API key, never my password in chat) and stream live prices, the order book and chart bars from NinjaTrader's servers. It would work on the PC and on the cloud copy, so the phone gets live data with the PC off. The bridge stays as a backup.
+My NinjaTrader account has API access and Level 2 CME data. Quant Terminal can sign in through NinjaTrader's official API (as LockoutSync does) and stream live prices, the order book and chart bars from NinjaTrader's servers. Nothing to compile, NinjaTrader doesn't need to be open, and the same feed works on the Google Cloud copy (my paid account), so the phone gets live data with the PC off.
 
-First, a two-minute test with my account: ask the API for NQ's live price. If it answers, build it. If it says market data isn't allowed for API apps, ask NinjaTrader to switch that on.
+**The test first.** `node scripts/ninjatrader-api.js test` signs in once and checks the three things the app needs: a live NQ price, the order book (Level 2) and one-minute chart bars, then says in plain words what worked. I run it myself in a terminal window and type my username, password and API key there, never in a chat. It never retries a wrong password (a few wrong tries lock API sign-ins for about an hour).
 
-**Careful:** NinjaTrader allows one market-data connection and two logins at a time by default, and a new one disconnects the oldest. So the cloud copy only uses my account while the PC is off; with the PC on, the bridge carries the data. Notes for building it: [docs/ninjatrader-api-notes.md](docs/ninjatrader-api-notes.md).
+**What could stop it:**
+- **Market data for API apps may need switching on.** The sign-in reply says whether this login has market data. If not, ask NinjaTrader support.
+- **Connection limits.** By default NinjaTrader allows one market-data connection and two sign-ins at a time, and a new one disconnects the oldest. So the test is done while not trading, noting whether NinjaTrader or LockoutSync drops. If they clash, ask NinjaTrader for one more market-data connection on the account.
+
+**The bridge is the backup.** It's finished and stays in the project (`ninjatrader/`), unused unless the API can't give live data. Notes for building the API feed: [docs/ninjatrader-api-notes.md](docs/ninjatrader-api-notes.md).
 
 ## Tomorrow's checklist
 
-1. Install with the message in [README.md](README.md).
-2. Compile the add-on in NinjaTrader. Paste any red errors to Claude.
-3. `node scripts/ninjatrader.js check` says **READY**, and the top-right button turns green: **BRIDGE ON**.
-4. Open `NQ1!` on 1 minute. The last price matches NinjaTrader's chart, and the note under the chart names the same contract as NinjaTrader.
-5. Click ES, GC, CL, SI and YM in the watchlist. Each should be live from NinjaTrader too. If one says delayed, your data package doesn't cover its exchange (GC and SI are COMEX, CL is NYMEX, YM is CBOT); tell Claude and it comes off the list.
-6. Add VWAP on NQ 5 minutes. It matches NinjaTrader's VWAP.
-7. Open NQ on the daily chart. It goes back years.
-8. Open the **Book** tab. It matches NinjaTrader's SuperDOM.
-9. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
-10. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
-11. Set up Tailscale ([PHONE.md](PHONE.md)) and open Quant Terminal on your phone.
-12. Set up the always-on Google Cloud copy ([CLOUD.md](CLOUD.md)) and add your Discord link in Settings > Alerts to my phone.
-13. Test live data through my NinjaTrader account's API (see "Next idea" above).
-14. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
-15. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
-16. With BRIDGE ON, try NQ on 10 seconds, 3 minutes, 1 day, 1 week, 1 month and 1 year from the timeframe arrow. Each should match NinjaTrader's chart.
+1. Install with the message in [README.md](README.md). Charts start on delayed data.
+2. **The no-bridge test**, while not trading: open a second terminal window in `REA_TV/quant-terminal`, run `node scripts/ninjatrader-api.js test` and type your NinjaTrader username, password and API key there. Paste the result lines to Claude (they hold no passwords or keys), and say whether NinjaTrader or LockoutSync disconnected.
+3. **If it says LIVE DATA WORKS:** Claude builds the live feed from the API. Then check:
+   - `NQ1!` on 1 minute: the last price matches NinjaTrader's chart.
+   - ES, GC, CL, SI and YM are live too. If one isn't, your data package doesn't cover its exchange (GC and SI are COMEX, CL is NYMEX, YM is CBOT), and it comes off the watchlist.
+   - The **Book** tab matches NinjaTrader's SuperDOM.
+   - NQ on the daily chart goes back years.
+4. **If it doesn't:** paste the lines to Claude. Either NinjaTrader switches API market data on, or the bridge is the backup (see "If the API can't give live data" below).
+5. Press **Save** above the charts. It finds your OneDrive folder by itself and says which one it used.
+6. Link your phone through Tailscale ([PHONE.md](PHONE.md)). It's already on the PC and the phone.
+7. The always-on copy on your paid Google Cloud account ([CLOUD.md](CLOUD.md)), with the API feed so it's live too. Add your Discord link in Settings > Alerts to my phone.
+8. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
+9. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
+10. Try NQ on 10 seconds, 3 minutes, 1 day, 1 week, 1 month and 1 year from the timeframe arrow, against NinjaTrader's charts.
+
+### If the API can't give live data: the bridge
+
+1. Compile the add-on in NinjaTrader (`node scripts/ninjatrader.js setup`, then New > NinjaScript Editor, F5). Paste any red errors to Claude.
+2. `node scripts/ninjatrader.js check` says **READY**, and the top-right button turns green: **BRIDGE ON**.
+3. Close NinjaTrader for a moment. The button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
 
 ## Safe by design
 

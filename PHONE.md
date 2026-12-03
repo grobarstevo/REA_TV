@@ -49,7 +49,7 @@ Today the phone shows the desktop screen squeezed down: the chart works, but the
 | **Chart** | One full-screen chart. Symbol and price at the top (tap to change symbol), timeframes in a row I can swipe, indicators, drawing tools in a pop-up, the BRIDGE dot, and a full-width chart when the phone is turned sideways |
 | **Alerts** | My alerts like TradingView's list (name, symbol and timeframe, Active, last fired), the Log, and Create alert |
 | **Book** | The order book for the chart's future |
-| **Menu** | My views, paper trading, Save and sync, settings |
+| **Menu** | My views, Save and sync, settings |
 
 The same app serves both: a phone gets the phone screens and the PC keeps the desktop, from the same settings and data. My views, drawings and alerts are shared between them.
 

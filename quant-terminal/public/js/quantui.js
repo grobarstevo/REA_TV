@@ -34,7 +34,7 @@ function render(q) {
     q.passed === total ? "up" : q.passed >= total / 2 ? "warn" : "down";
   const verdict =
     q.passed === total
-      ? "It holds up on every check here. Paper trade it next before any real money."
+      ? "It holds up on every check here. Watch it on live charts next, before any real money."
       : q.passed === 0
         ? "It failed every check. The backtest result is most likely luck or tuned to the past."
         : "Some checks failed. Part of this result may be luck or tuned to the past.";

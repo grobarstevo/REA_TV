@@ -1,8 +1,8 @@
 # Quant Terminal
 
-A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks, bar replay and paper trading. No account, no subscription, no ads, no limit on indicators per chart.
+A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks and bar replay. Charts only: it places no orders. No account, no subscription, no ads, no limit on indicators per chart.
 
-It's one small Node.js app with no dependencies. Your watchlists, drawings, alerts and paper account are plain files in the `data` folder, on your machine.
+It's one small Node.js app with no dependencies. Your watchlists, drawings and alerts are plain files in the `data` folder, on your machine.
 
 ## Install
 
@@ -39,10 +39,9 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | 13 drawing tools | Trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, rectangle, fib retracement, measure, long and short position, text. Drag a drawing to move it or drag its points to resize it; hold Shift for 45° steps and Ctrl (Cmd on Mac) to snap to a candle's open, high, low or close |
 | Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. They behave like TradingView's: no expiry, Only once, Once per bar, Once per bar close and Once per minute, price alerts that catch spikes between checks, and {{ticker}}/{{close}} message placeholders. Checked every 15 seconds on your machine, every 3 seconds for CME futures on your NinjaTrader feed. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
 | Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
-| Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Paper trade while it plays, in a separate practice account |
+| Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. |
 | Screener | Crypto (Binance USDT pairs), US stocks, US ETFs and India's 100 largest NSE stocks, with a technical filter such as RSI below 30 |
 | Heatmap | The 200 largest US companies by sector, or the 100 most traded crypto pairs |
-| Paper trading | Market, limit and stop orders, bracket stop and target, positions and P&L |
 | Calendars | Economic events by impact, plus US earnings and dividends for the next five trading days |
 | News and financials | Headlines for crypto and US stocks; income statement, balance sheet, cash flow, ratios and key stats for US companies; market cap, supply, volume and all-time high for coins |
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
@@ -169,7 +168,7 @@ Add `--listen` to either one to print alerts as they fire.
 ## Limits
 
 - It runs on your computer. Close the laptop and alerts stop.
-- No broker connection. Paper trading only, on purpose.
+- No broker connection and no orders: charts only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - No social feed, no mobile app, no cloud sync.
 

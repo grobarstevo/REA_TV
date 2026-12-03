@@ -7,7 +7,8 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 | Folder | What it is |
 |---|---|
 | `quant-terminal/` | The app. The official 1.0.0 release (first commit, unchanged), plus my additions in later commits |
-| `quant-terminal/ninjatrader/` | The NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
+| `quant-terminal/scripts/ninjatrader-api.js` | The no-bridge test: does my NinjaTrader account's API give live CME prices, the order book and chart bars? |
+| `quant-terminal/ninjatrader/` | The backup: a NinjaTrader 8 add-on that sends live CME prices and the order book to the app. [Setup steps](quant-terminal/ninjatrader/README.md) |
 | `pine/` | My TradingView indicators: which are rewritten for the app, with my settings, and which are next. [Status](pine/README.md) |
 | `PHONE.md` | Using it from my phone and laptop through Tailscale, and the plan for the phone screens |
 | `CLOUD.md` | The always-on copy on Google Cloud's free server, for when my PC is off (delayed data) |
@@ -30,7 +31,7 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **Always-on cloud copy** (Google Cloud free tier): my phone switches to it by itself with delayed data while the PC is off (and back when the PC is on), and the cloud copy's alerts take over then, so every alert reaches my phone once. See [CLOUD.md](CLOUD.md).
 - **My TradingView indicators, rewritten with my settings**: PO3, UT Bot 2/1 and 2/300, ORB (always the NY open's first 15 minutes), Pivots Traditional Auto, the Clock + Bar Countdown panel, MSB-OB, Support and Resistance with Breaks, SATS (BUY/SELL scores and the ENTRY/SL/TP1-TP3 lines) and Smart Money Concepts (BOS/CHoCH, Strong/Weak High/Low, EQH/EQL, order blocks, fair value gaps). My NQ, GC and Mobile tabs open with them, chart by chart as on my TradingView, and their alerts (UT BOT Buy/Sell, MSB, SATS Buy/Sell/TP/SL, BOS/CHoCH, FVG...) can be set like TradingView's. See [pine/README.md](pine/README.md).
 - **Clean charts**: notes about the data (delayed, which contract) show when hovering a chart's name, not on the chart.
-- **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. Paper trading uses contracts at their real dollar value per point. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
+- **Futures done right**: the trading day starts at 6pm New York for VWAP, pivots and previous-day levels. The tester uses futures-sized costs and reports points and dollars per contract. Alerts on CME futures are checked every 3 seconds. The chart can show New York or Chicago time.
 
 See [AUDIT.md](AUDIT.md) for the full audit, scores and tomorrow's checklist.
 
@@ -39,17 +40,18 @@ See [AUDIT.md](AUDIT.md) for the full audit, scores and tomorrow's checklist.
 Install Claude Code from https://claude.com/claude-code, open it in a terminal in the folder where you want this (for example Documents), and paste this:
 
 > Install my trading setup from my private GitHub repository grobarstevo/REA_TV (its default branch). Talk to me in plain words, one short step at a time, and run the commands yourself.
-> 1. Check Node.js is 18 or newer (`node -v`). If not, ask me, then install it with `winget install --id OpenJS.NodeJS.LTS -e`.
-> 2. Get the repository into a folder called REA_TV here (git clone, or GitHub's Download ZIP if git isn't installed). Use the `quant-terminal` folder from my repository, not a fresh download from lewiswjackson.com, because mine has the NinjaTrader additions.
+> Never ask me for passwords or API keys in this chat. Nothing in these steps needs them from you.
+> 1. Check Node.js is 22 or newer (`node -v`). If not, ask me, then install it with `winget install --id OpenJS.NodeJS.LTS -e`.
+> 2. Get the repository into a folder called REA_TV here (git clone, or GitHub's Download ZIP if git isn't installed). Use the `quant-terminal` folder from my repository, not a fresh download from lewiswjackson.com, because mine has my additions.
 > 3. In `REA_TV/quant-terminal`, run `node scripts/check.js` and fix anything that fails.
-> 4. My watchlist and first chart (NQ1! on 5 minutes) are already built in, so skip setup.js.
-> 5. Run `node scripts/ninjatrader.js setup`. Then tell me to open NinjaTrader 8, log in to my data, and compile the add-on (New > NinjaScript Editor, press F5). If it shows errors, ask me to paste them and fix QuantTerminalBridge.cs.
-> 6. Run `node scripts/ninjatrader.js check` until it says READY.
-> 7. Run `node scripts/launch.js`, give me the address, and show me the Book tab on NQ1!.
-> 8. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
-> 9. Once everything above works, set up Tailscale with me (PHONE.md): ask me to install it and sign in, then run `node scripts/remote.js setup` and give me the phone address.
-> 10. Then the always-on Google Cloud copy with me (CLOUD.md), step by step, and add my Discord link in Settings > Alerts to my phone.
+> 4. My watchlist and charts are already built in, so skip setup.js.
+> 5. Run `node scripts/launch.js` and give me the address. Charts start on delayed data.
+> 6. Live data without the bridge: tell me to open a second terminal window in `REA_TV/quant-terminal`, while I'm not trading, and run `node scripts/ninjatrader-api.js test` myself. I type my NinjaTrader login and API key there, not here. I'll paste you its result lines (they hold no passwords). Don't change the app's code for it: if it says LIVE DATA WORKS, the live feed gets built in my GitHub project next, and I'll come back to it.
+> 7. Press Save above the charts once, so my setup syncs to my OneDrive folder, and tell me which folder it used.
+> 8. Set up Tailscale with me (PHONE.md). It's already installed on my PC and phone: run `node scripts/remote.js setup` and give me the phone address.
+> 9. Only when I ask: the always-on Google Cloud copy (CLOUD.md), on my paid Google Cloud account, and my Discord link in Settings > Alerts to my phone.
+> 10. Backup, only if I ask: the NinjaTrader bridge (AUDIT.md, "If the API can't give live data").
 
 ## Checks
 
-From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 327 tests, all passing on 3 Dec 2026. The add-on itself (`QuantTerminalBridge.cs`) can only be compiled inside NinjaTrader, so its first real test is step 5 above.
+From `quant-terminal/`, `npm test` runs the app's own tests plus mine: 332 tests, all passing on 3 Dec 2026. The no-bridge test (`scripts/ninjatrader-api.js`) is checked against a pretend NinjaTrader API; its first real run is step 6 above. The bridge add-on (`QuantTerminalBridge.cs`, the backup) can only be compiled inside NinjaTrader.
