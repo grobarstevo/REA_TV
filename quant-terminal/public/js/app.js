@@ -201,6 +201,9 @@ class App {
     // the delayed futures data only; the server holds to that whatever the page shows.
     this.me = await api.get("/api/me").catch(() => ({ owner: true }));
     document.body.classList.toggle("is-guest", !this.me.owner);
+    // no recovery code yet (signed in before codes existed): a nudge to make one
+    if (this.me.signInNeeded && this.me.hasRecovery === false)
+      setTimeout(() => this.toast("Make your recovery code in Settings > You, so a forgotten password is never a problem."), 2500);
     let state = {};
     try {
       state = await api.get("/api/state");
@@ -321,18 +324,21 @@ class App {
     } catch {
       s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
     }
-    const state = s.guest ? "guest" : s.standby ? "cloud" : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const state = s.guest ? "guest" : s.standby ? (s.connected && !s.demo ? "cloudLive" : "cloud") : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
-      live: ["on", "BRIDGE ON", "Live data · Bridge connected. Futures are live from NinjaTrader."],
+      live: ["on", "BRIDGE ON", `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
+      cloudLive: ["on", "BRIDGE ON", `Your always-on cloud copy: your PC can't be reached, so futures are live from NinjaTrader${via}. This switches back to your PC by itself when it's on again.`],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
       down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
       cloud: ["off", "BRIDGE OFF", "Your always-on cloud copy: your PC can't be reached, so futures are about 10 minutes delayed. This switches back to your PC by itself when it's on again."],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual."],
     }[state];
-    document.body.classList.toggle("is-standby", state === "cloud");
-    if (state === "cloud") this.watchForPc();
+    document.body.classList.toggle("is-standby", state === "cloud" || state === "cloudLive");
+    document.body.classList.toggle("is-standby-live", state === "cloudLive");
+    if (state === "cloud" || state === "cloudLive") this.watchForPc();
     const btn = $("#bridgeBtn");
     btn.className = `bridge-pill ${cls}`;
     btn.querySelector("b").textContent = main;
@@ -1238,13 +1244,15 @@ class App {
     ]);
     const me = this.me || {};
     const account = me.signInNeeded
-      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sMyPw" type="button">Change my password</button> <button class="btn small" id="sSignOut" type="button">Sign out</button></p>`
+      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sMyPw" type="button">Change my password</button> <button class="btn small" id="sSignOut" type="button">Sign out</button></p>
+        <p class="hint-text">${me.hasRecovery ? "Your recovery code lets you set a new password yourself on the sign-in page if you forget it." : '<b class="err-text">You have no recovery code yet.</b> Make one, so a forgotten password is never a problem.'} <button class="btn small" id="sRecovery" type="button">${me.hasRecovery ? "New recovery code" : "Make my recovery code"}</button></p>`
       : "";
     const peopleBit = owner
       ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
       : "";
     const updates = owner
-      ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>`
+      ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
+        <h4>Live data</h4><p class="hint-text">NinjaTrader on your other computers (the laptop): when this one has no live prices, charts take them from there. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>`
       : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
@@ -1281,7 +1289,9 @@ class App {
     );
     card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
     card.querySelector("#sMyPw")?.addEventListener("click", () => this.changeMyPassword());
+    card.querySelector("#sRecovery")?.addEventListener("click", () => this.makeRecoveryCode());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
+    card.querySelector("#sOtherNt")?.addEventListener("click", () => this.openOtherNinjaTraders());
     card.querySelector("#sBeep").onclick = () => {
       this.beepedAt = 0;
       this.beep();
@@ -1350,7 +1360,7 @@ class App {
         <label class="field" style="grid-column:1/-1">Your password now<input id="mpNow" type="password" autocomplete="current-password"></label>
         <label class="field">New password (8 or more characters)<input id="mpNew" type="password" autocomplete="new-password"></label>
         <label class="field">The new one again<input id="mpAgain" type="password" autocomplete="new-password"></label>
-      </div><p class="hint-text" id="mpMsg">Your other phones and computers will ask for the new one. Forgot the one you use now? ${this.me?.owner ? "At the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>." : "Ask the person who runs this Quant Terminal to set a new one."}</p>`,
+      </div><p class="hint-text" id="mpMsg">Your other phones and computers will ask for the new one. Forgot the one you use now? Sign out, then use <b>Forgot your password?</b> with your recovery code.${this.me?.owner ? " Or at the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>." : ""}</p>`,
       { foot: '<button class="btn" data-close-x>Cancel</button><button class="btn primary" data-ok>Change it</button>' },
     );
     card.querySelector("[data-close-x]").onclick = () => this.closeModal();
@@ -1367,6 +1377,42 @@ class App {
         this.closeModal();
         this.toast("Your password is changed. Use the new one on your other devices.");
       } catch (e) {
+        msg.textContent = e.message || "That didn't work. Try again.";
+      }
+    };
+  }
+
+  // A new recovery code (Settings > You), after your password: shown once, the old one stops working.
+  makeRecoveryCode() {
+    const card = this.modal(
+      this.me?.hasRecovery ? "New recovery code" : "Make my recovery code",
+      `<div class="form-grid">
+        <input type="text" autocomplete="username" value="${esc(this.me?.name || "")}" hidden>
+        <label class="field" style="grid-column:1/-1">Your password<input id="rcPw" type="password" autocomplete="current-password"></label>
+      </div><p class="hint-text" id="rcMsg">If you forget your password, the code lets you set a new one yourself on the sign-in page (<b>Forgot your password?</b>).${this.me?.hasRecovery ? " Your old code stops working." : ""}</p>`,
+      { foot: '<button class="btn" data-close-x>Cancel</button><button class="btn primary" data-ok>Show my code</button>' },
+    );
+    card.querySelector("[data-close-x]").onclick = () => this.closeModal();
+    card.querySelector("#rcPw").focus();
+    card.querySelector("[data-ok]").onclick = async () => {
+      const msg = card.querySelector("#rcMsg");
+      try {
+        const { recoveryCode } = await api.post("/api/me/recovery", { password: card.querySelector("#rcPw").value });
+        this.me = { ...this.me, hasRecovery: true };
+        const done = this.modal(
+          "Your recovery code",
+          `<p class="hint-text">Save it now somewhere safe: a screenshot, your notes or your password manager. It's shown only this once.</p>
+          <div class="recovery-code" tabindex="0">${esc(recoveryCode)}</div>`,
+          { foot: '<button class="btn" data-copy>Copy it</button><button class="btn primary" data-close-x>I\'ve saved it</button>' },
+        );
+        done.querySelector("[data-close-x]").onclick = () => this.closeModal();
+        done.querySelector("[data-copy]").onclick = (e) =>
+          navigator.clipboard
+            .writeText(recoveryCode)
+            .then(() => (e.target.textContent = "Copied"))
+            .catch(() => getSelection().selectAllChildren(done.querySelector(".recovery-code")));
+      } catch (e) {
+        msg.classList.add("err-text");
         msg.textContent = e.message || "That didn't work. Try again.";
       }
     };
@@ -1402,7 +1448,7 @@ class App {
     const rows = d.people.length
       ? d.people
           .map(
-            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· last on ${esc(when(x.lastSeen))}</span></span><span class="row-flex"><button class="btn small" data-pw="${esc(x.id)}" data-name="${esc(x.name)}" type="button">New password</button><button class="btn small danger" data-rm="${esc(x.id)}" data-name="${esc(x.name)}" type="button">Remove</button></span></div></div>`,
+            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· ${x.waiting ? "hasn't chosen their own password yet" : `last on ${esc(when(x.lastSeen))}${x.hasRecovery ? "" : " · no recovery code yet"}`}</span></span><span class="row-flex"><button class="btn small" data-pw="${esc(x.id)}" data-name="${esc(x.name)}" type="button">New password</button><button class="btn small danger" data-rm="${esc(x.id)}" data-name="${esc(x.name)}" type="button">Remove</button></span></div></div>`,
           )
           .join("")
       : '<p class="hint-text">Nobody else yet.</p>';
@@ -1418,7 +1464,7 @@ class App {
       <ol class="hint-text people-steps">
         <li>Share this PC with them in Tailscale: open <code>login.tailscale.com/admin/machines</code>, click <b>…</b> next to this PC, then <b>Share…</b>, and send them the invite. Share only this PC, not your cloud copy.</li>
         <li>They install Tailscale on their phone or computer, sign in with their own account and accept the invite.</li>
-        <li>They open ${where} and sign in with the name and password you gave them. On a phone, Chrome's "Add to Home screen" makes it an app.</li>
+        <li>They open ${where} and sign in with the name and password you gave them. Then they choose their own password and save their recovery code: a forgotten password is theirs to sort out from then on, on the sign-in page. On a phone, Chrome's "Add to Home screen" makes it an app.</li>
       </ol>
       <p class="hint-text">They see futures about 10 minutes delayed and no order book, even while your bridge is on: your NinjaTrader data is licensed to you. Remove someone and they're signed out at once; their saved charts stay in <code>data/people</code> until you delete that folder.</p>`,
       { wide: true },
@@ -1431,10 +1477,7 @@ class App {
         .then(() => again("Saved. Now add someone below."))
         .catch(fail),
     );
-    card.querySelector("[data-ownpw]")?.addEventListener("click", () => {
-      const pw = prompt("Your new password (8 or more characters)");
-      if (pw) api.put("/api/people/owner", { name: d.owner.name, password: pw }).then(() => this.toast("Your password is changed.")).catch(fail);
-    });
+    card.querySelector("[data-ownpw]")?.addEventListener("click", () => this.changeMyPassword());
     card.querySelector("[data-make]")?.addEventListener("click", () => ($("#pPw").value = makePassword()));
     card.querySelector("[data-add]")?.addEventListener("click", () => {
       const name = $("#pName").value.trim(),
@@ -1443,7 +1486,7 @@ class App {
         .post("/api/people", { name, password })
         .then(async () => {
           this.me = await api.get("/api/me").catch(() => ({ ...this.me, signInNeeded: true }));
-          again(`Added <b>${esc(name)}</b>. Send them the address below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It isn't shown again; you can always set a new one.`);
+          again(`Added <b>${esc(name)}</b>. Send them the address below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It works once: at their first sign-in they choose their own password and get a recovery code, so if they forget it they set a new one themselves, without you.`);
         })
         .catch(fail);
     });
@@ -1452,10 +1495,10 @@ class App {
       if (!b) return;
       if (b.dataset.pw) {
         const pw = makePassword();
-        if (!confirm(`Give ${b.dataset.name} a new password? They're signed out everywhere until they use it.`)) return;
+        if (!confirm(`Give ${b.dataset.name} a new password? Only needed if they've lost their recovery code too. They're signed out everywhere until they use it.`)) return;
         api
           .patch(`/api/people/${encodeURIComponent(b.dataset.pw)}`, { password: pw })
-          .then(() => again(`${esc(b.dataset.name)}'s new password: <code>${esc(pw)}</code>. Send it to them; it isn't shown again.`))
+          .then(() => again(`${esc(b.dataset.name)}'s new password: <code>${esc(pw)}</code>. Send it to them; it isn't shown again. It works once: when they sign in with it they choose their own and get a new recovery code.`))
           .catch(fail);
       } else if (b.dataset.rm) {
         if (!confirm(`Remove ${b.dataset.name}? They're signed out at once. Their saved charts stay in the data/people folder.`)) return;
@@ -1464,6 +1507,53 @@ class App {
           .then(() => again(`${esc(b.dataset.name)} can't sign in any more.`))
           .catch(fail);
       }
+    };
+  }
+
+  // ---------- NinjaTrader on your other computers (yours alone) ----------
+  // A computer sharing its NinjaTrader (node scripts/share-ninjatrader.js there) shows a code; pasted
+  // here, this Quant Terminal uses that computer's live prices whenever its own NinjaTrader has none,
+  // and your cloud copy uses them while the PC is off.
+  async openOtherNinjaTraders(note = "") {
+    let list;
+    try {
+      list = await api.get("/api/ninjatrader/others");
+    } catch (e) {
+      return this.toast(e.message, "err");
+    }
+    const rows = list.length
+      ? list
+          .map(
+            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· ${x.answering ? "answering" : `not answering now${x.reason ? `: ${esc(x.reason)}` : ""}`}</span></span><button class="btn small danger" data-rm="${esc(x.url)}" data-name="${esc(x.name)}" type="button">Remove</button></div></div>`,
+          )
+          .join("")
+      : '<p class="hint-text">None yet.</p>';
+    const card = this.modal(
+      "NinjaTrader on your other computers",
+      `${note ? `<div class="people-note">${note}</div>` : ""}${rows}
+      <h4>Add one</h4>
+      <ol class="hint-text people-steps">
+        <li>On that computer (the laptop): NinjaTrader 8 with the Quant Terminal add-on, Tailscale signed in with your account, and Quant Terminal running.</li>
+        <li>There, in a terminal in the quant-terminal folder: <code>node scripts/share-ninjatrader.js</code>. It shows a code starting <code>QTNT-</code>.</li>
+        <li>Paste the code here.</li>
+      </ol>
+      <div class="form-grid"><label class="field" style="grid-column:1/-1">The code<input id="ntCode" autocomplete="off" spellcheck="false" placeholder="QTNT-…"></label></div>
+      <div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>
+      <p class="hint-text">One NinjaTrader login streams to one computer at a time: whichever computer you're logged in on, the charts follow it within about 10 seconds. This computer's own NinjaTrader comes first when it has prices. People you let in still get delayed data only.</p>`,
+      { wide: true },
+    );
+    card.querySelector("[data-add]").onclick = () =>
+      api
+        .post("/api/ninjatrader/others", { code: card.querySelector("#ntCode").value })
+        .then((r) => this.openOtherNinjaTraders(r.answering ? `Added <b>${esc(r.name)}</b>: it's answering.` : `Added <b>${esc(r.name)}</b>. It isn't answering right now (off, asleep, or Quant Terminal not running there); it's used as soon as it does.`))
+        .catch((e) => this.toast(e.message, "err"));
+    card.onclick = (e) => {
+      const b = e.target.closest("button[data-rm]");
+      if (!b || !confirm(`Stop using NinjaTrader on ${b.dataset.name}?`)) return;
+      api
+        .del(`/api/ninjatrader/others?url=${encodeURIComponent(b.dataset.rm)}`)
+        .then(() => this.openOtherNinjaTraders(`Removed ${esc(b.dataset.name)}.`))
+        .catch((x) => this.toast(x.message, "err"));
     };
   }
 

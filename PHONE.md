@@ -45,24 +45,27 @@ Settings > **People and sign-in**: set my own name and password, then add the pe
 
 1. In Tailscale's admin page (https://login.tailscale.com/admin/machines), click **…** next to my PC, then **Share…**, and send them the invite. Only the PC: never the cloud copy, which has no sign-in.
 2. They install Tailscale, sign in with their own account and accept.
-3. They open the same address as mine (`https://my-pc.tail1234.ts.net`) and sign in with the name and password I gave them.
+3. They open the same address as mine (`https://my-pc.tail1234.ts.net`) and sign in with the name and password I gave them. That password works once: the next screen has them choose their own, then shows their **recovery code** (like `7KQM-2XPA-9GHT-4WNE`) to save somewhere safe, such as a photo or a note on their own phone.
 
-Once anyone is added, my own phone and laptop sign in once too, with my name and password.
+Once anyone is added, my own phone and laptop sign in once too, with my name and password. I get a recovery code too, shown once; Settings > You says whether I have one and makes a new one.
 
-Passwords later:
+Passwords later, without me doing anything:
 
-- **They want their own password**: Settings > You > **Change my password**. Their other devices sign in again with it.
-- **They forgot it**: Settings > People and sign-in > **New password** next to their name, and tell them the new one. They can change it to their own after.
-- **I forgot mine**: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
+- **They want a new password**: Settings > You > **Change my password**. Their other devices sign in again with it.
+- **They forgot it**: on the sign-in page, **Forgot your password?** Their name, their recovery code and a new password, and they're in. The code works once and they get a new one on the next screen. Five wrong codes lock that name for 15 minutes, like wrong passwords.
+- **They lost the code too**: Settings > People and sign-in > **New password** next to their name, and tell them the new one. It works once, and they choose their own and get a new code.
+- **I forgot mine**: **Forgot your password?** with my recovery code, the same way. Without the code: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
+- **A lost phone**: change my password (Settings > You). Every other device has to sign in again. A device nobody uses for 90 days is signed out by itself.
 
 ### Updating from the phone
 
 Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.
 
-- It gets the new version, checks it starts, then restarts Quant Terminal on the PC. The page waits and says when the new version is running (a few seconds to half a minute). Then reload the charts.
-- If the new version won't start, the PC goes back to the one before by itself and the page says so. **Go back to the version before** undoes the last update by hand.
+- **Updates install by themselves** (the switch at the top, on unless I turn it off), only while futures are closed so nothing restarts while I trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. I get a Discord message after each one, sent by the new version once it's running (or saying it went back, and why). The cloud copy is brought along in the same hours.
+- **Every update runs the new version's own tests first** (400-odd of them, on a separate copy, about a minute on the PC). If one fails, nothing changes, the page and Discord say which, and the automatic one waits for a newer version. **Install anyway, without the tests** appears then, for when I know why (say, a test that only fails on the PC).
+- Then it checks the new version starts, and restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to the one before by itself and says so. **Go back to the version before** undoes the last update by hand.
 - It never overwrites files changed on the PC; it stops and says which.
-- **Once, at the PC, first:** the PC needs this version before the button exists. In Claude Code at the PC: "update Quant Terminal from GitHub and restart it", then Ctrl+F5 in the browser. If the Updates page later says the copy can't update itself (a ZIP install, or Git can't sign in to GitHub), it says what to ask Claude Code at the PC, once.
+- **If Quant Terminal stops on an error** on the PC, it starts itself again within seconds and tells me on Discord. Three times in ten minutes and it stops trying (the PC's `data/server.log` says why); `node scripts/launch.js` starts it again.
 
 ## The phone screens (next project, after the PC works)
 

@@ -1097,6 +1097,7 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 body:not(.is-guest) .guest-only { display: none !important; }
 .people-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); font-size: 13px; line-height: 1.5; }
 .people-note code, .people-steps code { user-select: all; }
+.recovery-code { margin: 10px 0 4px; padding: 14px 10px; border: 1px dashed var(--accent); border-radius: 8px; text-align: center; font: 600 20px/1.3 ui-monospace, Consolas, monospace; letter-spacing: 0.06em; color: var(--text); user-select: all; overflow-wrap: anywhere; }
 .people-steps { margin: 0; padding-left: 20px; }
 .people-steps li { margin: 4px 0; }
 /* Narrower screens: these four buttons show just their icons (their names stay as tooltips), so the
@@ -1120,6 +1121,9 @@ body:not(.is-guest) .guest-only { display: none !important; }
 /* On the always-on cloud copy: a small tag in each chart's corner */
 .cloud-tag { display: none; position: absolute; bottom: 36px; right: 80px; z-index: 4; padding: 2px 8px; border-radius: 10px; background: rgba(247, 166, 0, 0.16); color: #f7a600; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: help; }
 body.is-standby .cloud-tag { display: block; }
+.cloud-tag.live { background: rgba(38, 166, 154, 0.16); color: #26a69a; }
+body.is-standby .cloud-tag.live, body.is-standby-live .cloud-tag:not(.live) { display: none; }
+body.is-standby.is-standby-live .cloud-tag.live { display: block; }
 
 /* Clock + Bar Countdown + % Change panel, bottom right of the chart (above the cloud-copy tag) */
 .clock-panel { display: none; position: absolute; bottom: 34px; right: 80px; z-index: 4; padding: 4px 10px; border-radius: 4px; background: rgba(8, 153, 129, 0.85); color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }

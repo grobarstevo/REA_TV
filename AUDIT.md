@@ -4,7 +4,7 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 ## How it was checked
 
-- The app's tests plus mine: **353 tests, all passing**. (PTQ's 12 tests were removed along with PTQ.)
+- The app's tests plus mine: **415 tests, all passing** (4 Dec 2026). (PTQ's 12 tests were removed along with PTQ.)
 - The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
 - Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
 - Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
@@ -23,8 +23,42 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 | Alerts | 6 | **9** | Checked live on install day with your indicators |
 | No marketing | 2 | **10** | Done |
 | Your Pine indicators | 0 | **9** | A side-by-side check with TradingView on your PC |
+| Sign-in and passwords (4 Dec) | 7 | **9** | Locks per device rather than per name (needs Tailscale to say which device asks) |
+| Updates (4 Dec) | 6 | **9** | One real automatic update on the PC, with the tests passing on Windows, and the cloud copy following |
+| Laptop NinjaTrader (4 Dec) | 0 | **8** | Checked with the real laptop and NinjaTrader |
+| Safety and staying up (4 Dec) | 7 | **9** | GitHub two-step sign-in confirmed on, and a week of real use |
 
-**Overall: about 9 out of 10 today.** It gets to 10 once the add-on compiles on your PC and your indicators match TradingView side by side.
+**Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
+
+## Full audit, 4 Dec 2026
+
+Everything read again with fresh eyes: the sign-in and who can see what, every request a page or another computer can make, what reaches the disk, updates, the cloud copy, the laptop link, and what happens when something goes wrong. Each fix below has its own test.
+
+**Found and fixed:**
+
+1. **Your own indicators' code could be downloaded without signing in** (`/custom/…`). Now only you and people you let in can load it (they need it to run your indicators).
+2. **No other site can show Quant Terminal inside its own page** any more (that's how click-tricks work), and every answer now carries the standard browser protections (no guessing file types, no telling other sites where you came from).
+3. **Unexpected errors showed details to people you let in**, which could name folders on the PC. They now see "Something went wrong on the PC. Try again."; the details go to the PC's log, and to you.
+4. **Live-update connections had no limit**: one person opening thousands could slow the PC. Now 24 per person (the oldest makes way) and 400 in all.
+5. **A guest's saved workspace could be as big as yours (20 MB)**: now 5 MB for them.
+6. **Sign-in tries had a lock per name but no limit overall**: each try costs the PC real work, so a flood at made-up names could slow it. Now 30 tries a minute in all.
+7. **Sign-ins lasted a year even on a device nobody used**: now a sign-in unused for 90 days ends by itself. A lost phone: change your password and every other device has to sign in again.
+8. **If Quant Terminal stopped on an error on the PC, nothing started it again** (the cloud copy had systemd; the PC had nothing), so charts and alerts were gone until you were back at the PC. Now it starts itself again within seconds and tells you on Discord. Three times in ten minutes and it stops trying, so a fault can't go round and round. Tried here for real: a copy that hit an error 4 seconds in was answering again on the same address 2 seconds later.
+9. **Updates went in at any time of day, with no tests.** See item 36: only while futures are closed, after the new version's own 400-odd tests pass on a separate copy.
+10. **The cloud copy only got updates when someone ran `deploy` at the PC**, and its temp files (with the link's secret) stayed behind if a step failed. Now it follows the PC by itself and goes back by itself if a new version won't start on the server; the temp files are always removed.
+11. **A test I almost shipped wrong**: the first version of the update tests ran the suite with the "offline" switch on, which changes what 38 tests check, so every real update would have been refused. Caught by running the gate against this repository for real before trusting it: now it runs the tests exactly as `npm test` does, and all 375 of that version's tests passed on the side copy in 10 seconds.
+
+**Checked and fine:** passwords and recovery codes are only kept as scrypt hashes, and sign-in cookies only as fingerprints (sha256), so a copied data folder doesn't sign anyone in. Wrong guesses take as long for a name that doesn't exist as for one that does. Every change a page makes needs the app's own header and the right origin. File paths can't climb out of the app's folders. Page code is escaped wherever data is shown, and the page's security policy only runs the app's own script files, so even a slip there couldn't run code. People you let in can't reach your files, keys, sync folder, people list, updates, NinjaTrader or the laptop link (each is tested).
+
+**Risks you're choosing to keep, in plain words:**
+
+- **Your GitHub account is the master key.** Updates install themselves, so whoever can push to this repository's branch can run code on your PC at the next 5 PM break. The tests catch mistakes, not bad intent. Keep GitHub's two-step sign-in on, the repository private, and nobody else added to it.
+- **The lock after 5 wrong passwords is per name**, so someone you let in could lock your name for 15 minutes on purpose. Your devices that are already signed in carry on as normal; only signing in afresh waits.
+- **The cloud copy has no sign-in of its own.** Only your own devices on Tailscale can reach it. Never share it in Tailscale (share only the PC).
+- **The data folder is plain files** (your data keys, the cloud link's secret, the laptop's sharing secret), protected by your Windows sign-in. Anyone signed in to Windows as you can read them.
+- **One NinjaTrader login streams to one computer at a time.** The charts follow whichever has fresh prices; log out on the one you aren't using.
+
+**Still to check, only possible on your machines** (tomorrow's list): the tests on Windows (`npm test` once at the PC), the first automatic update at a 5 PM break, the cloud copy taking it without Tailscale asking to confirm it's you, and the laptop link with real NinjaTrader.
 
 ## Done today
 
@@ -151,6 +185,12 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
     - **A live clock in the bottom-left corner of every chart**: the time where you are (your device's time zone, with its short name, like 9:42:07 PM EST), white and bold, over the indicators. An indicator's table in that corner moves up above it. Settings > **Clock on the charts** hides it.
 35. **The price axis numbers (4 Dec 2026)**: whole numbers, no decimals, in round steps. NQ at an everyday zoom reads 27,550 · 27,600 · 27,650; zoomed out it's 100s, 500s and 1,000s, zoomed in 10s and 5s. Prices under 1 apart get just the decimals they need (CL: 84.5, 85.0). The coloured labels (last price, crosshair, levels like TP and SL) still show the exact price, like 27,504.25. The grid lines follow the new steps. Indicator panels get whole numbers too where their steps are whole. Log and percent (Compare) scales keep their own steps.
 
+36. **Your list from 4 Dec 2026:**
+    - **Forgotten passwords without you.** Someone you let in signs in once with the password you give them, then chooses their own straight away (a password you gave someone is never their everyday one) and gets a **recovery code** like `7KQM-2XPA-9GHT-4WNE`, shown once, to keep somewhere safe. Forgot the password? **Forgot your password?** on the sign-in page: name, recovery code, new password, and they're in, with a new code (the old one is used up). Wrong codes count towards the same 15-minute lock as wrong passwords. You get a code too (Settings > You, which also makes a new one), so you can use the same page; `node scripts/password.js` at the PC is still there for when the code is lost. Settings > People shows who hasn't chosen their own password yet and who has no code. Tried in a browser on a phone-sized screen: first sign-in, choosing, the code page, forgot-password with the code, and a new code from Settings.
+    - **NinjaTrader on the laptop.** When you're logged in to NinjaTrader on the laptop instead of the PC, the laptop shares it over Tailscale (`node scripts/share-ninjatrader.js` there, then paste its `QTNT-` code in Settings > Live data on the PC). The PC uses its own NinjaTrader first and the laptop's whenever that's the one with fresh NQ prices (checked every 10 seconds, at once when one stops answering); the cloud copy uses the laptop while the PC is off, so it can be live too. Only your own devices reach the laptop, every request carries its secret, only the read-only requests go through, and people you let in still get delayed data. Tried with a stand-in laptop: a wrong code refused, the right one added, and the bridge button turning green with *from NinjaTrader on Stevo-Laptop*, on desktop and phone sizes.
+    - **Updates done properly.** Was: every 15 minutes, any time of day, straight from the branch with no tests, through a task set up outside the app (on the PC only). Now, built in (Settings > Updates, **Install updates by themselves**, on): only while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM), the new version's own tests on a separate copy first (a failed test means nothing changes, and it waits for a newer version), the start-up check, a restart that goes back by itself, then a Discord message from the new version once it's running. The cloud copy follows in the same hours, and goes back by itself on the server if a new version won't answer. **Update now** still works any time; **Install anyway, without the tests** appears only after a version failed its tests here. Tried here: a version with a failing test refused (PC untouched, its test copy cleaned away), the cloud server's script both ways (new version answers: kept; doesn't: the one before is put back), and the gate run against this repository for real.
+    - **The full audit**: above, under **Full audit, 4 Dec 2026**.
+
 ## Still to do, most important first
 
 Quant is for charting only: no orders and no paper trading (3 Dec 2026). The Paper trading tab is hidden.
@@ -193,6 +233,6 @@ My personal NinjaTrader account has Level 2 CME data. The bridge is a small add-
 
 ## Safe by design
 
-- Quant Terminal only answers this computer (127.0.0.1).
+- Quant Terminal only answers this computer, and your own devices through Tailscale. Once you add someone, everything except the sign-in page needs a sign-in.
 - The NinjaTrader add-on is read-only. It can't place orders, and it never sees your account or logins.
 - Everything you save stays in the `data` folder on your PC.

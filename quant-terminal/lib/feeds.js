@@ -25,6 +25,11 @@
 //            { "NQ": "NQ 03-27" } picks a contract instead of NinjaTrader's front month.
 //            "merge" joins older contracts onto NQ1!'s history: "plain" (the default, like
 //            TradingView's NQ1!), "adjusted" (NinjaTrader's back-adjusted) or "none".
+//            "others": NinjaTrader on your other computers (the laptop), each sharing its own
+//            through scripts/share-ninjatrader.js over Tailscale: [{ "name": "laptop", "url":
+//            "https://laptop.tail1234.ts.net:8443", "token": "..." }]. Settings > Live data adds
+//            them from the code that script shows. "local": false when this computer has no
+//            NinjaTrader of its own (the cloud copy).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -86,21 +91,37 @@ const oandaCfg = () => {
 };
 const oandaHost = () => (oandaCfg()?.account === "live" ? OANDA.live : OANDA.practice);
 export const hasOanda = () => Boolean(oandaCfg());
-// NinjaTrader's add-on only listens on this computer, so only a 127.0.0.1 or localhost address is used.
+// NinjaTrader's add-on only listens on its own computer, so this computer's is at a 127.0.0.1 or
+// localhost address. Another computer's comes through its share-ninjatrader relay, at a Tailscale
+// address, with that relay's token.
 const NT_URL = "http://127.0.0.1:8789";
+export const OTHER_NT_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d{2,5})?$/;
+const ntMemo = new WeakMap(); // feeds.json as read -> what it says about NinjaTrader
 const ntCfg = () => {
-  const n = feedConfig().ninjatrader;
+  const cfg = feedConfig();
+  const n = cfg.ninjatrader;
   if (!n || n.enabled === false) return null;
+  if (ntMemo.has(cfg)) return ntMemo.get(cfg);
   const o = n === true ? {} : n;
-  const url = String(o.url || NT_URL).replace(/\/+$/, "");
-  if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url)) {
-    console.error(`data/feeds.json: ninjatrader.url must look like ${NT_URL}, so NinjaTrader is off`);
-    return null;
+  let url = o.local === false ? null : String(o.url || NT_URL).replace(/\/+$/, "");
+  if (url && !/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url)) {
+    console.error(`data/feeds.json: ninjatrader.url must look like ${NT_URL}, so this computer's NinjaTrader is off`);
+    url = null;
   }
+  const others = otherList(o.others);
   const contracts = o.contracts && typeof o.contracts === "object" ? o.contracts : {};
   const merge = ["plain", "adjusted", "none"].includes(o.merge) ? o.merge : "plain";
-  return { url, contracts, merge };
+  const value = url || others.length ? { url, others, contracts, merge } : null;
+  ntMemo.set(cfg, value);
+  return value;
 };
+// The other computers' NinjaTrader, as saved: only Tailscale addresses with a proper token.
+function otherList(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((x) => ({ name: String(x?.name || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim().slice(0, 40), url: String(x?.url || "").replace(/\/+$/, "").toLowerCase(), token: String(x?.token || "") }))
+    .filter((x) => (OTHER_NT_URL.test(x.url) || (process.env.QT_NT_ALLOW_LOCAL_OTHERS === "1" && /^http:\/\/127\.0\.0\.1:\d+$/.test(x.url))) && /^[A-Za-z0-9_-]{32,128}$/.test(x.token))
+    .map((x) => ({ ...x, name: x.name || x.url.replace(/^https:\/\//, "").split(".")[0] }));
+}
 export const hasNinjaTrader = () => Boolean(ntCfg());
 // Names only: the keys themselves never leave this module.
 export const configured = () =>
@@ -388,21 +409,35 @@ export function futuresChain(root, tf, limit, { polygon = true, instrument = nul
 const NT_BARS_TIMEOUT_MS = Number(process.env.QT_NT_TIMEOUT_MS) || 35000;
 const NT_LAST = new Map(); // root or named contract -> { name, demo } of the contract NinjaTrader charted last
 
-async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
-  const k = ntCfg();
-  if (!k) throw feedError("NinjaTrader isn't set up in data/feeds.json");
+// Where NinjaTrader can be asked: this computer's first, then your other computers' in the order
+// you added them.
+function ntSources(k = ntCfg()) {
+  if (!k) return [];
+  return [
+    ...(k.url ? [{ name: "this computer", url: k.url, headers: {}, local: true }] : []),
+    ...k.others.map((o) => ({ name: o.name, url: o.url, headers: { "x-qt-bridge": o.token }, local: false })),
+  ];
+}
+
+async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
+  const who = src.local ? "NinjaTrader" : `NinjaTrader on ${src.name}`;
   let res;
   try {
-    res = await fetch(`${k.url}${pathname}?${new URLSearchParams(params)}`, {
-      headers: { Accept: "application/json" },
+    res = await fetch(`${src.url}${pathname}?${new URLSearchParams(params)}`, {
+      headers: { Accept: "application/json", ...src.headers },
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
-    throw feedError(
-      e.name === "TimeoutError"
-        ? "NinjaTrader didn't answer in time"
-        : "NinjaTrader isn't running, or its Quant Terminal add-on is off",
-      e.name === "TimeoutError" ? "timeout" : e.cause?.code,
+    throw Object.assign(
+      feedError(
+        e.name === "TimeoutError"
+          ? `${who} didn't answer in time`
+          : src.local
+            ? "NinjaTrader isn't running, or its Quant Terminal add-on is off"
+            : `${src.name} isn't answering (off, asleep, or not sharing its NinjaTrader)`,
+        e.name === "TimeoutError" ? "timeout" : e.cause?.code,
+      ),
+      { unreachable: true },
     );
   }
   let j = null;
@@ -411,8 +446,56 @@ async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
   } catch {
     /* no body */
   }
-  if (!res.ok) throw feedError(`NinjaTrader says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status);
+  if (!res.ok) throw Object.assign(feedError(`${who} says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status), { unreachable: res.status === 502 || res.status === 403 });
   return j || {};
+}
+
+// With NinjaTrader on more than one computer, the one to use: the first whose NQ prices are coming
+// in (a last trade in the past two minutes), else the first that answers. One NinjaTrader login
+// streams to one computer at a time, so this follows whichever computer you're logged in on.
+// Chosen again every 10 seconds, and at once when the one in use stops answering.
+const PICK_MS = Number(process.env.QT_NT_PICK_MS) || 10000;
+const FRESH_MS = 120000;
+let picked = { at: 0, key: "", src: null, up: false };
+let picking = null;
+async function ntSource(again = false) {
+  const list = ntSources();
+  if (list.length <= 1) return list[0] || null;
+  const key = list.map((s) => s.url).join(" ");
+  if (!again && picked.key === key && Date.now() - picked.at < PICK_MS) return picked.src;
+  picking ??= (async () => {
+    const seen = await Promise.all(
+      list.map(async (src) => {
+        try {
+          const q = await ntAsk(src, "/quote", { root: "NQ" }, 3000);
+          const t = Number(q.time);
+          const ms = t > 1e12 ? t : t * 1000;
+          return { src, up: true, fresh: Number.isFinite(ms) && ms > 0 && Date.now() - ms < FRESH_MS };
+        } catch (e) {
+          if (e.unreachable) return { src, up: false };
+          return { src, up: true, fresh: false }; // it answers, without an NQ price yet
+        }
+      }),
+    );
+    const best = seen.find((x) => x.fresh) || seen.find((x) => x.up);
+    picked = { at: Date.now(), key, src: (best || seen[0]).src, up: !!best };
+    return picked.src;
+  })().finally(() => (picking = null));
+  return picking;
+}
+
+async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
+  if (!ntCfg()) throw feedError("NinjaTrader isn't set up in data/feeds.json");
+  const src = await ntSource();
+  try {
+    return await ntAsk(src, pathname, params, timeoutMs);
+  } catch (e) {
+    // the computer in use stopped answering: another may have taken over
+    if (!e.unreachable || ntSources().length < 2) throw e;
+    const next = await ntSource(true);
+    if (next === src) throw e;
+    return ntAsk(next, pathname, params, timeoutMs);
+  }
 }
 
 const ntTarget = (root, instrument = null) => {
@@ -458,10 +541,13 @@ export async function ninjaTraderStatus() {
   if (Date.now() - ntStatusMemo.at < 2000 && ntStatusMemo.value) return ntStatusMemo.value;
   let value;
   try {
-    const h = await ntGet("/health", {}, 1500);
-    value = { setUp: true, connected: true, demo: Boolean(h.demo) };
+    const src = await ntSource();
+    const h = await ntAsk(src, "/health", {}, src.local ? 1500 : 4000);
+    // "via": the other computer the prices come from, when it isn't this one
+    value = { setUp: true, connected: true, demo: Boolean(h.demo), via: src.local ? null : src.name };
   } catch (e) {
     value = { setUp: true, connected: false, reason: e.message };
+    picked.at = 0; // look again next time
   }
   ntStatusMemo = { at: Date.now(), value };
   return value;
@@ -538,11 +624,101 @@ export function probes() {
           Authorization: `Bearer ${polygonCfg().apiKey}`,
         },
       );
-  if (ntCfg()) out["NinjaTrader (your add-on)"] = () => ntGet("/health", {});
+  for (const src of ntSources()) out[src.local ? "NinjaTrader (your add-on)" : `NinjaTrader on ${src.name}`] = () => ntAsk(src, "/health", {});
   if (oandaCfg())
     out["OANDA (your key)"] = () =>
       getFeed("OANDA", `${oandaHost()}/v3/instruments/EUR_USD/candles?granularity=D&count=1`, {
         Authorization: `Bearer ${oandaCfg().token}`,
       });
   return out;
+}
+
+// ---------- NinjaTrader on your other computers (Settings > Live data) ----------
+// A computer sharing its NinjaTrader (scripts/share-ninjatrader.js) shows a code: "QTNT-" and its
+// name, address and token. Kept in data/feeds.json, never shown again (names and addresses only).
+export function parseShareCode(code) {
+  const m = /QTNT-([A-Za-z0-9_-]+)/.exec(String(code || "").replace(/\s+/g, ""));
+  let j = null;
+  try {
+    j = m && JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
+  } catch {
+    /* not one */
+  }
+  const [o] = otherList(j ? [{ name: j.n, url: j.u, token: j.t }] : []);
+  if (!o) throw Object.assign(new Error("That isn't a code from share-ninjatrader. Copy the whole line starting QTNT- from that computer."), { status: 400 });
+  return o;
+}
+
+const rawFeeds = () => {
+  try {
+    return JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8")) || {};
+  } catch {
+    return {};
+  }
+};
+function writeOthers(change) {
+  const raw = rawFeeds();
+  const nt = raw.ninjatrader === true ? {} : { ...(raw.ninjatrader || {}) };
+  nt.others = change(otherList(nt.others));
+  if (!nt.others.length) delete nt.others;
+  // a computer with no NinjaTrader of its own and no others: nothing left to use
+  if (nt.local === false && !nt.others) delete raw.ninjatrader;
+  else raw.ninjatrader = nt;
+  fs.mkdirSync(path.dirname(FEEDS_FILE), { recursive: true });
+  const tmp = `${FEEDS_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(raw, null, 2));
+  fs.renameSync(tmp, FEEDS_FILE);
+  picked.at = 0;
+}
+
+// Names and addresses only, with whether each answers now.
+export async function otherNinjaTraders() {
+  const k = ntCfg();
+  return Promise.all(
+    (k?.others || []).map(async (o) => {
+      const src = ntSources().find((s) => s.url === o.url);
+      try {
+        await ntAsk(src, "/health", {}, 4000);
+        return { name: o.name, url: o.url, answering: true };
+      } catch (e) {
+        return { name: o.name, url: o.url, answering: false, reason: e.message };
+      }
+    }),
+  );
+}
+
+export async function addOtherNinjaTrader(code) {
+  const o = parseShareCode(code);
+  const src = { name: o.name, url: o.url, headers: { "x-qt-bridge": o.token }, local: false };
+  let answering = true;
+  try {
+    await ntAsk(src, "/health", {}, 6000);
+  } catch (e) {
+    if (e.status === 403) throw Object.assign(new Error(`${o.name} refused that code. Run share-ninjatrader there again and copy the code it shows now.`), { status: 400 });
+    answering = false; // off or asleep: saved all the same, it's used when it answers
+  }
+  writeOthers((list) => [...list.filter((x) => x.url !== o.url), o]);
+  return { name: o.name, url: o.url, answering };
+}
+
+export function removeOtherNinjaTrader(url) {
+  writeOthers((list) => list.filter((x) => x.url !== String(url).toLowerCase()));
+  return { ok: true };
+}
+
+// For the cloud copy: your PC's list, the cloud copy having no NinjaTrader of its own.
+export const othersForPeer = () => ntCfg()?.others || [];
+export function adoptOthers(list) {
+  const next = otherList(list);
+  const raw = rawFeeds();
+  const now = otherList(raw.ninjatrader?.others);
+  if (JSON.stringify(now) === JSON.stringify(next)) return false;
+  if (!raw.ninjatrader) {
+    if (!next.length) return false;
+    raw.ninjatrader = { local: false };
+    fs.mkdirSync(path.dirname(FEEDS_FILE), { recursive: true });
+    fs.writeFileSync(FEEDS_FILE, JSON.stringify(raw, null, 2));
+  }
+  writeOthers(() => next);
+  return true;
 }

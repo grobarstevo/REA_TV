@@ -2,9 +2,14 @@
 // gets their own workspace (views, watchlists, drawings, settings, alerts) under data/people/<id>/.
 // Nobody signs in until you add a person: until then the app works as before, with no sign-in.
 //
-// data/people.json  { owner: { name, salt, hash }, people: [{ id, name, salt, hash, created }] }
+// data/people.json  { owner: { name, salt, hash, recovery }, people: [{ id, name, salt, hash, created,
+//                    recovery, mustChange }] }
 // data/sessions.json  { <sha256 of the cookie>: { user, created, seen } }
-// Passwords are kept only as scrypt hashes; the cookie itself is never written down.
+// Passwords and recovery codes are kept only as scrypt hashes; the cookie is never written down.
+//
+// Forgotten passwords, without you: everyone gets a recovery code, shown once, to them alone. With
+// it they set a new password themselves on the sign-in page (and get a new code). A password you set
+// for someone is only for their next sign-in: there they choose their own, so you never know it.
 
 import crypto from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -12,6 +17,7 @@ import * as store from "./store.js";
 
 export const COOKIE = "qt_session";
 const YEAR = 365 * 24 * 3600;
+const IDLE_MS = 90 * 24 * 3600 * 1000;
 const MIN_PASSWORD = 8;
 
 // ---------- who's asking: set for each request, read anywhere below it ----------
@@ -51,6 +57,23 @@ function cleanName(name) {
 }
 const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
+// ---------- recovery codes ----------
+// 16 characters from 31 that can't be mistaken for each other (no 0/O, 1/I/L): about 79 bits, far
+// past guessing, written as XXXX-XXXX-XXXX-XXXX. Typed in any case, with or without the dashes.
+const CODE_CHARS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+function makeCode() {
+  let c = "";
+  for (let i = 0; i < 16; i++) c += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+  return c.match(/.{4}/g).join("-");
+}
+const plainCode = (code) => String(code || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+// A new code for this person (any old one stops working); the code, to show them once.
+function giveCode(rec) {
+  const code = makeCode();
+  rec.recovery = { ...makeSecret(plainCode(code)), made: new Date().toISOString() };
+  return code;
+}
+
 // ---------- the people file ----------
 const readPeople = () => {
   const p = store.read("people", {}) || {};
@@ -66,20 +89,35 @@ export function list() {
   const p = readPeople();
   const seen = lastSeenByUser();
   return {
-    owner: p.owner ? { name: p.owner.name } : null,
-    people: p.people.map(({ id, name, created }) => ({ id, name, created, lastSeen: seen[id] || null })),
+    owner: p.owner ? { name: p.owner.name, hasRecovery: !!p.owner.recovery } : null,
+    people: p.people.map(({ id, name, created, recovery, mustChange }) => ({
+      id,
+      name,
+      created,
+      lastSeen: seen[id] || null,
+      hasRecovery: !!recovery,
+      // still to choose their own password (new, or given a new one by you)
+      waiting: !!mustChange,
+    })),
   };
 }
 
-// Your own name and password, needed before you add anyone (you'll sign in with them too).
-export function setOwner({ name, password }) {
+// Your own name and password, needed before you add anyone (you'll sign in with them too). Setting
+// it again (at the PC, scripts/password.js) signs your other devices out; `keepToken` is the session
+// that stays (none from the PC). Your recovery code stays as it was.
+export function setOwner({ name, password }, keepToken = null) {
   const p = readPeople();
   const n = cleanName(name || p.owner?.name);
   checkPassword(password);
   if (p.people.some((x) => sameName(x.name, n))) throw bad(`${n} is already one of your people.`);
-  p.owner = { name: n, ...makeSecret(password) };
+  const had = !!p.owner;
+  p.owner = { ...(p.owner?.recovery ? { recovery: p.owner.recovery } : {}), name: n, ...makeSecret(password) };
   writePeople(p);
   tries.delete(n.toLowerCase()); // a new password works at once, even after wrong guesses
+  if (had) {
+    const keep = keepToken ? digest(keepToken) : null;
+    dropSessions((v, k) => v.user === "owner" && k !== keep);
+  }
   return { name: n };
 }
 
@@ -89,7 +127,8 @@ export function addPerson({ name, password }) {
   const n = cleanName(name);
   checkPassword(password);
   if (sameName(n, p.owner.name) || p.people.some((x) => sameName(x.name, n))) throw bad(`There's already someone called ${n}.`);
-  const person = { id: crypto.randomBytes(8).toString("hex"), name: n, created: new Date().toISOString(), ...makeSecret(password) };
+  // the password you give them is for their first sign-in only: there they choose their own
+  const person = { id: crypto.randomBytes(8).toString("hex"), name: n, created: new Date().toISOString(), mustChange: true, ...makeSecret(password) };
   p.people.push(person);
   writePeople(p);
   return { id: person.id, name: n };
@@ -100,7 +139,7 @@ export function resetPassword(id, password) {
   const person = p.people.find((x) => x.id === id);
   if (!person) throw bad("No one with that id.", 404);
   checkPassword(password);
-  Object.assign(person, makeSecret(password));
+  Object.assign(person, makeSecret(password), { mustChange: true }); // they choose their own with it
   writePeople(p);
   tries.delete(String(person.name).toLowerCase()); // the new one works at once
   dropSessions((s) => s.user === id); // signed out everywhere
@@ -115,13 +154,9 @@ export function changeOwnPassword(userId, { current, password }, keepToken = nul
   const rec = userId === "owner" ? p.owner : p.people.find((x) => x.id === userId);
   if (!rec) throw bad("Sign in first.", 401);
   const key = String(rec.name).toLowerCase();
-  const t = tries.get(key);
-  if (t && t.until > Date.now()) throw bad("Too many wrong passwords. Wait 15 minutes, then try again.", 429);
+  const t = checkLock(key);
   if (!matches(rec, String(current || ""))) {
-    const expired = t && t.until && t.until <= Date.now();
-    const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
-    if (next.n >= LOCK_AFTER) next.until = Date.now() + LOCK_MS;
-    tries.set(key, next);
+    wrongTry(key, t);
     throw bad("That isn't your current password.", 401);
   }
   checkPassword(password);
@@ -149,7 +184,7 @@ export function setPasswordAtPC(name, password) {
     if (!rec) throw bad(`No one called ${name}. The names are: ${[p.owner?.name, ...p.people.map((x) => x.name)].filter(Boolean).join(", ")}.`, 404);
     id = rec.id;
   }
-  Object.assign(rec, makeSecret(password));
+  Object.assign(rec, makeSecret(password), id === "owner" ? {} : { mustChange: true });
   writePeople(p);
   tries.delete(String(rec.name).toLowerCase());
   dropSessions((v) => v.user === id);
@@ -190,8 +225,7 @@ const LOCK_AFTER = 5,
 
 export function signIn({ name, password }) {
   const n = String(name || "").trim().toLowerCase();
-  const t = tries.get(n);
-  if (t && t.until > Date.now()) throw bad("Too many wrong passwords. Wait 15 minutes, then try again.", 429);
+  const t = checkLock(n);
   const p = readPeople();
   let user = null;
   if (p.owner && sameName(p.owner.name, n) && matches(p.owner, password)) user = "owner";
@@ -200,16 +234,120 @@ export function signIn({ name, password }) {
   // as slow for a name nobody has, so the time taken doesn't say who's on the list
   if (!user && !person && !(p.owner && sameName(p.owner.name, n))) hashOf(password, "no-such-person");
   if (!user) {
-    if (tries.size > 1000) for (const [k, v] of tries) if (!(v.until > Date.now())) tries.delete(k);
-    // counting starts again once a lock has run out
-    const expired = t && t.until && t.until <= Date.now();
-    const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
-    if (next.n >= LOCK_AFTER) next.until = Date.now() + LOCK_MS;
-    tries.set(n, next);
+    wrongTry(n, t);
     throw bad("That name and password don't match.", 401);
   }
   tries.delete(n);
-  return { token: startSession(user), user: userOf(user) };
+  const rec = user === "owner" ? p.owner : person;
+  // a password you gave them: no session yet, just a few minutes to choose their own
+  if (rec.mustChange) return { mustChange: true, ticket: newTicket(user), user: userOf(user) };
+  // nobody leaves without a recovery code: one is made at their first sign-in, shown on the next page
+  let recoveryCode = null;
+  if (!rec.recovery) {
+    recoveryCode = giveCode(rec);
+    writePeople(p);
+  }
+  return { token: startSession(user), user: userOf(user), recoveryCode };
+}
+
+// One more wrong try for a name; the fifth locks it for 15 minutes.
+function wrongTry(key, t = tries.get(key)) {
+  if (tries.size > 1000) for (const [k, v] of tries) if (!(v.until > Date.now())) tries.delete(k);
+  // counting starts again once a lock has run out
+  const expired = t && t.until && t.until <= Date.now();
+  const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
+  if (next.n >= LOCK_AFTER) next.until = Date.now() + LOCK_MS;
+  tries.set(key, next);
+}
+// And for everyone together: each try costs the PC real work (scrypt), so a flood of tries at
+// made-up names can't slow it down. 30 a minute is far more than people signing in ever need.
+const allPerMin = () => Number(process.env.QT_SIGNIN_PER_MIN) || 30;
+let recent = [];
+function busyGate() {
+  const now = Date.now();
+  recent = recent.filter((t) => now - t < 60000);
+  if (recent.length >= allPerMin()) throw bad("Too many sign-ins on this Quant Terminal right now. Wait a minute, then try again.", 429);
+  recent.push(now);
+}
+function checkLock(key) {
+  busyGate();
+  const t = tries.get(key);
+  if (t && t.until > Date.now()) throw bad("Too many wrong tries. Wait 15 minutes, then try again.", 429);
+  return t;
+}
+
+// ---------- choosing your own password, and getting back in without it ----------
+// After signing in with a password you were given: a ticket for 10 minutes, used once, to choose
+// your own. Kept in memory only.
+const tickets = new Map(); // ticket -> { user, until }
+const TICKET_MS = 10 * 60 * 1000;
+function newTicket(user) {
+  for (const [k, v] of tickets) if (v.until < Date.now()) tickets.delete(k);
+  const ticket = crypto.randomBytes(24).toString("base64url");
+  tickets.set(ticket, { user, until: Date.now() + TICKET_MS });
+  return ticket;
+}
+
+// Your own password, in place of the one you were given. Signs you in, with a new recovery code.
+export function chooseOwnPassword({ ticket, password }) {
+  const t = tickets.get(String(ticket || ""));
+  if (!t || t.until < Date.now()) throw bad("That took too long. Sign in again with the password you were given.", 401);
+  checkPassword(password);
+  const p = readPeople();
+  const rec = t.user === "owner" ? p.owner : p.people.find((x) => x.id === t.user);
+  if (!rec) throw bad("You can't sign in here any more.", 401);
+  if (matches(rec, password)) throw bad("Choose a new password, not the one you were given.");
+  tickets.delete(ticket);
+  Object.assign(rec, makeSecret(password));
+  delete rec.mustChange;
+  const recoveryCode = giveCode(rec);
+  writePeople(p);
+  dropSessions((v) => v.user === t.user);
+  return { token: startSession(t.user), user: userOf(t.user), recoveryCode };
+}
+
+// Forgot your password: your name, your recovery code and a new password. The code is used up and
+// you get a new one; every device you were signed in on signs in again. Wrong codes count towards
+// the same 15-minute lock as wrong passwords.
+export function recover({ name, code, password }) {
+  const key = String(name || "").trim().toLowerCase();
+  const t = checkLock(key);
+  const p = readPeople();
+  const isOwner = !!p.owner && sameName(p.owner.name, key);
+  const rec = isOwner ? p.owner : p.people.find((x) => sameName(x.name, key));
+  const plain = plainCode(code);
+  if (!rec?.recovery || !matches(rec.recovery, plain)) {
+    if (!rec?.recovery) hashOf(plain, "no-such-code"); // as slow either way
+    wrongTry(key, t);
+    throw bad("That name and recovery code don't match.", 401);
+  }
+  checkPassword(password); // a too-short password doesn't use the code up
+  const user = isOwner ? "owner" : rec.id;
+  tries.delete(key);
+  Object.assign(rec, makeSecret(password));
+  delete rec.mustChange;
+  const recoveryCode = giveCode(rec);
+  writePeople(p);
+  dropSessions((v) => v.user === user);
+  return { token: startSession(user), user: userOf(user), recoveryCode };
+}
+
+// A new recovery code for someone signed in (Settings > You), with their password: the old code
+// stops working.
+export function newRecoveryCode(userId, { password }) {
+  const p = readPeople();
+  const rec = userId === "owner" ? p.owner : p.people.find((x) => x.id === userId);
+  if (!rec) throw bad("Sign in first.", 401);
+  const key = String(rec.name).toLowerCase();
+  const t = checkLock(key);
+  if (!matches(rec, String(password || ""))) {
+    wrongTry(key, t);
+    throw bad("That isn't your password.", 401);
+  }
+  tries.delete(key);
+  const recoveryCode = giveCode(rec);
+  writePeople(p);
+  return { recoveryCode };
 }
 
 // A new signed-in session for this person; the cookie's value.
@@ -233,7 +371,8 @@ export function fromRequest(req) {
   const token = cookieOf(req);
   if (!token) return null;
   const s = readSessions()[digest(token)];
-  if (!s || Date.now() - s.created > YEAR * 1000) return null;
+  // a year at most, and 90 days unused: a lost or old device stops being signed in by itself
+  if (!s || Date.now() - s.created > YEAR * 1000 || Date.now() - (s.seen || s.created) > IDLE_MS) return null;
   const user = userOf(s.user);
   if (user) touch(digest(token));
   return user;
@@ -241,9 +380,9 @@ export function fromRequest(req) {
 
 export function userOf(id) {
   const p = readPeople();
-  if (id === "owner") return p.owner ? { ...OWNER, name: p.owner.name } : null;
+  if (id === "owner") return p.owner ? { ...OWNER, name: p.owner.name, hasRecovery: !!p.owner.recovery } : null;
   const person = p.people.find((x) => x.id === id);
-  return person ? { id: person.id, name: person.name, owner: false, guest: true } : null;
+  return person ? { id: person.id, name: person.name, owner: false, guest: true, hasRecovery: !!person.recovery } : null;
 }
 
 export function cookieOf(req) {
@@ -292,5 +431,7 @@ function lastSeenByUser() {
 // for tests: forget what's in memory
 export function _reset() {
   sessionsMemo = null;
+  recent = [];
   tries.clear();
+  tickets.clear();
 }

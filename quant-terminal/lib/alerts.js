@@ -246,6 +246,13 @@ async function sendWebhook(url, text, payload) {
   if (!res.ok) throw new Error(`Webhook returned HTTP ${res.status}`);
 }
 
+// A note to your own Discord (Settings > Alerts to my phone), such as "updated itself". Nothing
+// when that isn't set up.
+export async function tellOwner(text) {
+  const url = notifySettings(people.OWNER).webhook;
+  if (url) await sendWebhook(url, text, { note: text });
+}
+
 // TradingView-style placeholders in an alert's message.
 export function fillPlaceholders(text, { symbol, tf, bar }) {
   const [exchange, ticker] = String(symbol).includes(":") ? String(symbol).split(":") : ["", String(symbol)];

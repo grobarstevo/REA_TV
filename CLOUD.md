@@ -5,6 +5,7 @@ A second Quant Terminal on Google Cloud's free server, so my phone still works w
 ## How it works
 
 - **PC on:** my phone opens the PC's Quant Terminal, live through the bridge. The PC sends my alerts to my phone.
+- **PC off, laptop on:** if I share the laptop's NinjaTrader (see [the bridge guide](quant-terminal/ninjatrader/README.md#ninjatrader-on-the-laptop-too)), the cloud copy is live from it: the top button is green **BRIDGE ON**, and each chart's tag says **Live · cloud copy**.
 - **PC off:** the phone switches to the always-on copy by itself, with the same charts, watchlists and views on delayed data. Each chart shows a small **Delayed · cloud copy** tag in its corner, and the top button reads red **BRIDGE OFF**. When the PC is back, the phone switches back to it (live) by itself. The cloud copy sends my alerts to my phone meanwhile.
 - **Every alert reaches my phone once:** from the PC while it's on, from the cloud copy while it's off. The cloud copy checks the PC every few seconds, and its alerts wait while the PC answers.
 - **The two stay in step:** a change on either reaches the other within seconds, or within a minute of the PC coming back. Whichever was changed last wins.
@@ -55,7 +56,9 @@ node scripts/cloud.js deploy
 
 It copies the app (not my data folder), links the server and the PC with a secret key, starts it, and prints its address. Tailscale may open a browser page once to confirm it's me. Then I restart Quant Terminal on the PC so it links up too.
 
-`node scripts/cloud.js status` shows whether the cloud copy is answering and whether its alerts are waiting or running. After updating the app on the PC, `deploy` again updates the cloud copy.
+`node scripts/cloud.js status` shows whether the cloud copy is answering and whether its alerts are waiting or running.
+
+**Updates reach it by themselves.** Whenever the PC runs a different version from the cloud copy, the PC copies its version over (this same `deploy`, with no questions asked), only while futures are closed: Monday to Thursday 5:00 to 5:45 PM New York time and at weekends. That covers updates made while the cloud copy was off, too. If the new version doesn't answer on the server within 40 seconds, the server puts the one before back by itself. If the copy fails (say, Tailscale wants me to confirm it's me), I get a Discord message and it tries again 6 hours later; running `node scripts/cloud.js deploy` at the PC does it at once. Turning off **Install updates by themselves** (Settings > Updates) stops this too.
 
 ### 5. Check it
 

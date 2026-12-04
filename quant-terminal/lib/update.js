@@ -1,10 +1,12 @@
-// Updating Quant Terminal from GitHub, from any device: Settings > Updates (yours alone).
+// Updating Quant Terminal from GitHub, from any device: Settings > Updates (yours alone), or by
+// itself at the futures break (lib/autoupdate.js).
 //
 // It only ever moves this PC's copy forward to what's on GitHub (a fast-forward), never over
-// changes made here. Before switching, the new version must load (every server file, and every
-// changed script the page runs); if it doesn't, nothing changes. Then scripts/restart.js starts the
-// new version on the same port, and if that doesn't answer, goes back to the one before and starts
-// that. "Go back" puts the version before the last update back.
+// changes made here. Before anything here changes, the new version runs its own tests on a separate
+// copy of it (a git worktree in a temp folder); if one fails, nothing changes. Then it must load
+// (every server file, and every changed script the page runs); if it doesn't, it goes back. Then
+// scripts/restart.js starts the new version on the same port, and if that doesn't answer, goes back
+// to the one before and starts that. "Go back" puts the version before the last update back.
 //
 // It needs this copy to be a git copy (git clone) with git on the PC, and GitHub to let git in
 // without asking (the sign-in Git remembered when the copy was made). Each check says plainly what's
@@ -45,14 +47,24 @@ function why(e) {
   return out.split("\n").slice(-3).join(" ") || "Git didn't say why.";
 }
 
-// What this copy is on now: { sha, short, date, subject }, or null without git.
+// What this copy is on now: { sha, short, date, subject }, or null. A copy without git (the cloud
+// copy) goes by the build.json that scripts/cloud.js puts next to it.
 export async function current(root = ROOT) {
   try {
     const [sha, date, subject] = (await git(["log", "-1", "--format=%H%n%cI%n%s"], { cwd: root, timeout: 10000 })).split("\n");
     return { sha, short: sha.slice(0, 7), date, subject };
   } catch {
-    return null;
+    return buildInfo(root);
   }
+}
+export function buildInfo(root = ROOT) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    if (/^[0-9a-f]{40}$/.test(j.sha)) return { sha: j.sha, short: j.sha.slice(0, 7), date: String(j.date || ""), subject: String(j.subject || "") };
+  } catch {
+    /* not deployed that way */
+  }
+  return null;
 }
 
 // Where updates come from: this branch's GitHub copy (origin/<branch>), or GitHub's main branch.
@@ -79,7 +91,9 @@ export async function check(root = ROOT) {
     const commits = behind ? (await git(["log", "--format=%s", "-n", "30", `HEAD..${up}`], { cwd: root })).split("\n").filter(Boolean) : [];
     const changed = (await git(["status", "--porcelain", "--untracked-files=no"], { cwd: root })).split("\n").filter(Boolean).map((l) => l.slice(3));
     const latest = behind ? await git(["log", "-1", "--format=%H%n%h%n%cI", up], { cwd: root }).then((t) => t.split("\n")) : null;
-    const failed = store.read("update", {})?.failed;
+    const upd = store.read("update", {}) || {};
+    const failed = upd.failed;
+    const testsFailed = latest && upd.testsFailed?.sha === latest[0] ? upd.testsFailed.why : "";
     const reason =
       ahead && behind
         ? why({ out: "diverged" })
@@ -93,10 +107,12 @@ export async function check(root = ROOT) {
       behind,
       ahead,
       commits,
-      latest: latest ? { short: latest[1], date: latest[2] } : null,
+      latest: latest ? { sha: latest[0], short: latest[1], date: latest[2] } : null,
       changed,
       canUpdate: behind > 0 && !reason,
       reason,
+      // the newest version failed its tests here before (Update now tries again; the automatic one waits for a newer one)
+      testsFailed,
       previous: store.read("update", {})?.previous || null,
       lastNote: lastNote(),
     };
@@ -114,6 +130,65 @@ function lastNote() {
     return m ? { at: m[1], text: m[2] } : null;
   } catch {
     return null;
+  }
+}
+
+// The new version's own tests (npm test), run on a separate copy of it in a temp folder, before
+// anything here changes. Returns { tests } (how many passed); throws naming the tests that failed.
+const TEST_MS = Number(process.env.QT_UPDATE_TEST_MS) || 10 * 60000;
+// As npm test runs them, but with a throwaway data folder: none of this app's own settings (QT_*,
+// PORT) or test-runner settings come along. (QT_OFFLINE in particular would change what 38 of the
+// tests check.)
+export function testEnv(data, from = ENV) {
+  const env = Object.fromEntries(Object.entries(from).filter(([k]) => !/^(QT_|PORT$|NODE_OPTIONS$|NODE_TEST_CONTEXT$)/.test(k)));
+  return { ...env, QT_DATA_DIR: data, QT_NO_OPEN: "1" };
+}
+export async function testCheck(root, sha) {
+  const top = await git(["rev-parse", "--show-toplevel"], { cwd: root, timeout: 10000 });
+  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root, timeout: 10000 })).trim();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-tests-"));
+  const copy = path.join(tmp, "copy");
+  const data = path.join(tmp, "data");
+  fs.mkdirSync(data);
+  try {
+    try {
+      await git(["worktree", "add", "--detach", "--quiet", copy, sha], { cwd: top, timeout: 180000 });
+    } catch (e) {
+      throw fail(`Couldn't make a copy of the new version to test: ${why(e)}`);
+    }
+    const app = path.join(copy, prefix);
+    let script = "";
+    try {
+      script = String(JSON.parse(fs.readFileSync(path.join(app, "package.json"), "utf8")).scripts?.test || "").trim();
+    } catch {
+      /* no package.json: nothing to run */
+    }
+    if (!script) return { tests: 0 };
+    // only a plain "node --test file file …" is run, never a shell
+    const m = /^node\s+--test\s+([\w./ -]+)$/.exec(script);
+    if (!m) throw fail("The new version's tests aren't a plain node --test command, so it wasn't installed.");
+    const files = m[1].trim().split(/\s+/);
+    let out = "";
+    try {
+      out = await run(process.execPath, ["--test", "--test-reporter=tap", ...files], {
+        cwd: app,
+        timeout: TEST_MS,
+        env: testEnv(data),
+      });
+    } catch (e) {
+      const said = String(e.out || "");
+      const names = [...said.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map((x) => x[1].trim()).filter((x) => !/\.test\.js$/.test(x));
+      throw fail(
+        `The new version failed its own tests, so nothing changed: ${
+          e.killed ? `they took over ${Math.round(TEST_MS / 60000)} minutes` : names.length ? names.slice(0, 3).join("; ") + (names.length > 3 ? ` (and ${names.length - 3} more)` : "") : said.split("\n").filter(Boolean).slice(-3).join(" ") || "they didn't run"
+        }.`,
+      );
+    }
+    return { tests: Number(/^# pass (\d+)/m.exec(out)?.[1]) || 0 };
+  } finally {
+    await git(["worktree", "remove", "--force", copy], { cwd: top, timeout: 60000 }).catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    await git(["worktree", "prune"], { cwd: top, timeout: 30000 }).catch(() => {});
   }
 }
 
@@ -146,13 +221,26 @@ const once = (fn) => async (...args) => {
   }
 };
 
-// Move to what's on GitHub. Returns { from, to, commits }; throws with plain words if it can't.
-export const apply = once(async (root = ROOT) => {
+// Move to what's on GitHub. Returns { from, to, commits, tests }; throws with plain words if it
+// can't. skipTests: only for a version whose tests already failed here, when you choose to install
+// it anyway (the start-up check and going back by itself still apply).
+export const apply = once(async (root = ROOT, { skipTests = false } = {}) => {
   const st = await check(root);
   if (!st.ok || !st.canUpdate) throw fail(st.reason || "You're already up to date.", st.ok ? 409 : 400);
+  if (skipTests && !st.testsFailed) throw fail("Installing without the tests is only for a version that failed them here. Press Update now.", 409);
   const before = st.current.sha;
+  const target = st.latest.sha;
+  let tested = { tests: 0 };
   try {
-    await git(["merge", "--ff-only", "--quiet", st.from], { cwd: root });
+    if (!skipTests) tested = await testCheck(root, target);
+  } catch (e) {
+    const upd = store.read("update", {}) || {};
+    store.write("update", { ...upd, testsFailed: { sha: target, why: e.message, at: new Date().toISOString() } });
+    throw e;
+  }
+  try {
+    // exactly the version that was tested, even if GitHub moved on meanwhile
+    await git(["merge", "--ff-only", "--quiet", target], { cwd: root });
   } catch (e) {
     throw fail(why(e));
   }
@@ -169,8 +257,8 @@ export const apply = once(async (root = ROOT) => {
     await git(["reset", "--keep", "--quiet", before], { cwd: root }).catch(() => {});
     throw e;
   }
-  store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha });
-  return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits };
+  store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha, tests: tested.tests });
+  return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits, tests: tested.tests };
 });
 
 // Back to the version before the last update (if this PC's files allow it).

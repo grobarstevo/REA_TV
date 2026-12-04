@@ -91,6 +91,67 @@ test("so is a version with a mistake in a page script (it would leave no button 
   assert.equal(head(), git(dev, "rev-parse", "HEAD"));
 });
 
+test("a version that fails its own tests is refused before anything here changes", async () => {
+  commit(dev, "Add tests", {
+    "app/package.json": '{ "type": "module", "scripts": { "test": "node --test test/two.test.js" } }\n',
+    "app/test/two.test.js": 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { two } from "../lib/two.js";\ntest("two is two", () => assert.equal(two(), 2));\n',
+  });
+  const ok = await U.apply(PC);
+  assert.equal(ok.tests, 1, "its one test ran, on a separate copy, and passed");
+  commit(dev, "Three", { "app/lib/two.js": "export const two = () => 3;\n" }); // starts fine, but wrong
+  const before = head();
+  await assert.rejects(U.apply(PC), /failed its own tests, so nothing changed: two is two/);
+  assert.equal(head(), before, "the PC stays where it was");
+  assert.equal(fs.readFileSync(path.join(PC, "lib/two.js"), "utf8"), "export const two = () => 2;\n");
+  assert.equal(git(pc, "worktree", "list").split("\n").length, 1, "the test copy is cleaned away");
+  const st = await U.check(PC);
+  assert.match(st.testsFailed, /two is two/, "the Updates page says why");
+  assert.equal(st.canUpdate, true, "Update now can still try again");
+  commit(dev, "Two again", { "app/lib/two.js": "export const two = () => 2;\n" });
+  assert.equal((await U.check(PC)).testsFailed, "", "a newer version starts afresh");
+  await U.apply(PC);
+  assert.equal(head(), git(dev, "rev-parse", "HEAD"));
+});
+
+test("a version whose tests failed can be installed anyway, by choice, still with the start-up check", async () => {
+  commit(dev, "Three again", { "app/lib/two.js": "export const two = () => 3;\n" });
+  const before = head();
+  await assert.rejects(U.apply(PC, { skipTests: true }), /only for a version that failed them here/, "not before the tests have failed");
+  await assert.rejects(U.apply(PC), /two is two/);
+  const r = await U.apply(PC, { skipTests: true });
+  assert.equal(r.tests, 0);
+  assert.equal(head(), git(dev, "rev-parse", "HEAD"));
+  assert.equal(store.read("update").previous, before, "and Go back is there");
+  commit(dev, "Two once more", { "app/lib/two.js": "export const two = () => 2;\n" });
+  await U.apply(PC);
+});
+
+test("the tests run as npm test runs them: none of this app's own settings come along", () => {
+  const env = U.testEnv("/tmp/x", { PATH: "/bin", QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", PORT: "3777", NODE_TEST_CONTEXT: "child", NODE_OPTIONS: "--inspect", HOME: "/h" });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/h", QT_DATA_DIR: "/tmp/x", QT_NO_OPEN: "1" });
+});
+
+test("only a plain node --test command is run as the tests, never a shell", async () => {
+  commit(dev, "Odd tests", { "app/package.json": '{ "type": "module", "scripts": { "test": "node --test test/two.test.js && echo hi > ../owned.txt" } }\n' });
+  const before = head();
+  await assert.rejects(U.apply(PC), /aren't a plain node --test command/);
+  assert.equal(head(), before);
+  assert.ok(!fs.existsSync(path.join(pc, "owned.txt")));
+  commit(dev, "Plain tests", { "app/package.json": '{ "type": "module", "scripts": { "test": "node --test test/two.test.js" } }\n' });
+  await U.apply(PC);
+});
+
+test("a copy without git (the cloud copy) knows its version from build.json", async () => {
+  const cloud = path.join(tmp, "cloud");
+  fs.mkdirSync(cloud);
+  assert.equal(await U.current(cloud), null);
+  const sha = "a".repeat(40);
+  fs.writeFileSync(path.join(cloud, "build.json"), JSON.stringify({ sha, date: "2026-12-04T17:00:00Z", subject: "From the PC" }));
+  assert.deepEqual(await U.current(cloud), { sha, short: "aaaaaaa", date: "2026-12-04T17:00:00Z", subject: "From the PC" });
+  fs.writeFileSync(path.join(cloud, "build.json"), JSON.stringify({ sha: "not a sha" }));
+  assert.equal(await U.current(cloud), null);
+});
+
 test("going back puts the version before the update back", async () => {
   const prev = store.read("update").previous;
   const r = await U.undo(PC);

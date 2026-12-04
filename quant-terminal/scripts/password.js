@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// A new password, typed here at the PC, for when one is forgotten:
+// A new password, typed here at the PC, for when one is forgotten and there's no recovery code
+// (everyone else uses their recovery code on the sign-in page, without you):
 //   node scripts/password.js          your own (the owner's)
-//   node scripts/password.js Sam      someone you added
+//   node scripts/password.js Sam      someone you added: for their next sign-in, where they
+//                                     choose their own
 // You type the new password yourself; it isn't shown as you type, and it's never written anywhere
 // but as a scrambled hash. Whoever it's for is signed out everywhere until they use it.
 // It only works on this PC: it needs this folder (the data folder and its key), not a sign-in.
@@ -116,7 +118,11 @@ try {
     const people = await import("../lib/people.js");
     name = people.setPasswordAtPC(who, pw).name;
   }
-  console.log(`Done: ${name} signs in with the new password now${who ? ", and is signed out everywhere until then" : ""}.`);
+  console.log(
+    who
+      ? `Done: ${name} is signed out everywhere, signs in with this password once, then chooses their own.`
+      : `Done: you sign in with the new password now. Your other devices sign in again with it.`,
+  );
 } catch (e) {
   console.log(`${e.message} Nothing changed.`);
   process.exit(1);

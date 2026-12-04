@@ -3,7 +3,7 @@
 Everything the app does goes through a small HTTP API on your own computer, so your scripts can use it too: pull bars and quotes, run backtests with the quant checks, and set alerts that call your webhook. Working examples in Python and Rust are in [`examples/`](../examples).
 
 - **Address:** `http://127.0.0.1:3777` (or the port `npm start` printed). `PORT=4000 npm start` picks one.
-- **This computer only.** The server answers requests addressed to `localhost` or `127.0.0.1`.
+- **This computer only**, unless you set up the phone link (Tailscale): the server answers requests addressed to `localhost`, `127.0.0.1` or your own Tailscale names, and once you've added someone, those need a sign-in.
 - **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing.
 - **JSON in and out.** Errors come back as `{ "error": "..." }` with a 4xx or 5xx status.
 - **Times** are Unix seconds (UTC). Symbols are `EXCHANGE:TICKER` like the app's search (`BINANCE:BTCUSDT`, `US:AAPL`, `FX:EURUSD`, `CME:NQ1!`), and plain tickers (`btc`, `aapl`) are resolved for you.
@@ -11,14 +11,35 @@ Everything the app does goes through a small HTTP API on your own computer, so y
 
 The API reads data and runs research. It doesn't place real orders.
 
+## Signing in (once you've added someone)
+
+| Request | Returns |
+|---|---|
+| `POST /api/login` `{ name, password }` | Signs in (a cookie). `{ name, owner, recoveryCode }`, the code only when a new one was made. With a password the owner gave: `{ mustChange, ticket, name }` and no cookie yet |
+| `POST /api/login/new-password` `{ ticket, password }` | Your own password after one you were given (the ticket lasts 10 minutes, once). Signs in, with a new recovery code |
+| `POST /api/login/recover` `{ name, code, password }` | Forgot your password: your recovery code sets a new one and signs you in, with a new code. Wrong codes count towards the same lock as wrong passwords |
+| `POST /api/me/recovery` `{ password }` | A new recovery code (the old one stops working) |
+
+Five wrong tries lock a name for 15 minutes, and there are at most 30 sign-in tries a minute in all. A sign-in lasts a year, or until 90 days unused.
+
+## Live data from your other computers (owner only)
+
+| Request | Returns |
+|---|---|
+| `GET /api/ninjatrader/others` | `[{ name, url, answering, reason }]`: NinjaTrader on your other computers (the laptop) |
+| `POST /api/ninjatrader/others` `{ code }` | Adds one from the `QTNT-` code its `scripts/share-ninjatrader.js` shows |
+| `DELETE /api/ninjatrader/others?url=` | Removes one |
+| `POST`, `DELETE /api/share-ninjatrader` | Starts or stops sharing this computer's NinjaTrader (what `scripts/share-ninjatrader.js` calls) |
+
 ## Market data
 
 | Request | Returns |
 |---|---|
 | `GET /api/health` | `{ ok, version, commit, started, providers, feeds, alerts }`: is it running, which version (git commit) and since when, which sources answer, which of your own keys are set |
-| `GET /api/update` | Owner only. `{ ok, current, behind, commits, latest, canUpdate, reason, previous, lastNote }`: what this copy runs and what's new on GitHub (it fetches first) |
-| `POST /api/update` | Owner only. Moves to what's on GitHub (fast-forward only), checks the new version starts, then restarts on the same port. `{ from, to, sha, restarting }` |
+| `GET /api/update` | Owner only. `{ ok, current, behind, commits, latest, canUpdate, reason, testsFailed, previous, lastNote, auto }`: what this copy runs and what's new on GitHub (it fetches first). `auto` is `{ on, quietNow, next, last, cloud }` for updates by themselves |
+| `POST /api/update` | Owner only. Runs the new version's own tests on a separate copy (a git worktree), moves to it (fast-forward only), checks it starts, then restarts on the same port. `{ from, to, sha, tests, commits, restarting }`. `?skipTests=1` only for a version whose tests already failed here |
 | `POST /api/update/undo` | Owner only. Back to the version before the last update, then restarts |
+| `POST /api/update/auto` | Owner only. `{ on }`: updates by themselves while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |

@@ -175,7 +175,7 @@ export class ChartPane {
     this.extraMarkers = [];
     this.replay = null;
     el.innerHTML =
-      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="live-clock"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="pane-msg hidden"></div>';
+      '<div class="chart"></div><div class="legend"></div><div class="bar-countdown"></div><div class="clock-panel"></div><div class="live-clock"></div><div class="cloud-tag" title="Your PC can\'t be reached, so this is your always-on cloud copy: futures are about 10 minutes delayed">Delayed · cloud copy</div><div class="cloud-tag live" title="Your PC can\'t be reached, so this is your always-on cloud copy, with live futures from NinjaTrader on your other computer">Live · cloud copy</div><div class="pane-msg hidden"></div>';
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     // tables in the top-left corner (a watermark, say) sit just under the legend, whatever its height

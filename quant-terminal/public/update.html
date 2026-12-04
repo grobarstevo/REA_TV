@@ -29,6 +29,9 @@
   .msg.wait { background: rgba(41, 98, 255, 0.12); color: #8fb0ff; border: 1px solid rgba(41, 98, 255, 0.35); }
   [hidden] { display: none !important; }
   code { font: 13px ui-monospace, Consolas, monospace; color: #b2b5be; }
+  .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; color: #fff; font-weight: 600; }
+  .switch input { width: 20px; height: 20px; margin: 0; accent-color: #2962ff; flex: none; }
+  .lines div { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -51,12 +54,23 @@
     <ul id="list"></ul>
   </div>
 
+  <div id="autoCard" class="card" hidden>
+    <label class="switch"><input type="checkbox" id="auto"> Install updates by themselves</label>
+    <div class="muted lines">
+      <div>Only while futures are closed, so it never restarts while you trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. Each version has to pass its own tests first, and you get a Discord message after (Settings &gt; Alerts to my phone). Your cloud copy is brought along too.</div>
+      <div id="autoNext"></div>
+      <div id="autoLast"></div>
+      <div id="autoCloud"></div>
+    </div>
+  </div>
+
   <button id="go" hidden>Update now</button>
+  <button id="anyway" class="quiet" hidden>Install anyway, without the tests</button>
   <button id="again" class="quiet" hidden>Check again</button>
   <button id="back" class="quiet" hidden>Go back to the version before</button>
   <a class="btn quiet" href="/">Back to the charts</a>
 
-  <p class="muted" style="margin-top:18px">The PC has to be on. Updating takes about half a minute: it gets the new version from GitHub, checks it starts, then restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to this one by itself. Your charts, views and settings aren't touched.</p>
+  <p class="muted" style="margin-top:18px">The PC has to be on. Updating takes a minute or two: it gets the new version from GitHub, runs its tests on a separate copy, checks it starts, then restarts Quant Terminal on the PC. If a test fails, nothing changes; if the new version won't start, the PC goes back to this one by itself. Your charts, views and settings aren't touched.</p>
 </main>
 <script src="/js/update.js"></script>
 </body>

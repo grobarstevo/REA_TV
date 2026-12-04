@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { DATA_DIR } from "./store.js";
 import * as store from "./store.js";
+import { othersForPeer, adoptOthers } from "./feeds.js";
 
 export const PEER_FILE = path.join(DATA_DIR, "peer.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
@@ -79,12 +80,15 @@ export function workspace() {
     state,
     alerts: store.read("alerts", []),
     notify: store.read("notify", {}),
+    // the PC's list of NinjaTrader on your other computers, for the cloud copy to use while it's off
+    ...(role() === "primary" ? { ntOthers: othersForPeer() } : {}),
   };
 }
 
 // Take the other side's workspace if it's newer than ours. Returns true when it was taken.
 export function adopt(doc) {
   if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
+  if (isStandby() && Array.isArray(doc.ntOthers)) adoptOthers(doc.ntOthers); // whatever the time stamps say
   const mine = Number(store.read("state", {}).savedAt) || 0;
   if (!(Number(doc.savedAt) > mine)) return false;
   store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) });
@@ -119,6 +123,17 @@ export async function peerAlive() {
   }
   alive = { at: Date.now(), ok };
   return ok;
+}
+
+// The version the other copy runs (its commit), so the PC can bring the cloud copy its updates:
+// null when it doesn't say (an older copy), undefined when it isn't answering.
+export async function peerBuild() {
+  if (!peerConfig()) return undefined;
+  try {
+    return (await peerFetch("/api/peer/ping", { timeout: 5000 })).build ?? null;
+  } catch {
+    return undefined;
+  }
 }
 
 // The standby's alerts wait while the PC is up; the PC's always run.

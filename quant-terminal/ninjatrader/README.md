@@ -64,6 +64,28 @@ To stay on one contract for `NQ1!`, for example during roll week, add it to `dat
 { "ninjatrader": { "url": "http://127.0.0.1:8789", "contracts": { "NQ": "NQ 03-27" } } }
 ```
 
+## NinjaTrader on the laptop too
+
+When you're trading on the laptop instead of the PC, the laptop's NinjaTrader can feed the PC's Quant Terminal (and your phone, and the cloud copy while the PC is off). One NinjaTrader login streams to one computer at a time, so the charts follow whichever computer you're logged in on, within about 10 seconds. The PC's own NinjaTrader comes first whenever it has live prices.
+
+**Once, on the laptop** (Windows, with NinjaTrader 8 and Tailscale signed in with the same account as the PC):
+
+1. Install Node.js (the LTS version from nodejs.org) and Git, then get Quant Terminal the same way as on the PC (a git copy of your GitHub repository, so it can update itself).
+2. In a terminal in the laptop's `quant-terminal` folder: `node scripts/ninjatrader.js setup`, then in NinjaTrader **New > NinjaScript Editor** and press **F5**, as on the PC.
+3. Start Quant Terminal there: `node scripts/launch.js`. The sharing runs inside it.
+4. `node scripts/share-ninjatrader.js`. It checks Tailscale, opens the laptop's sharing address (port 8443, your devices only) and shows a code starting `QTNT-`. Tailscale may ask once to allow HTTPS for your devices; do what it says and run it again.
+5. On the PC's Quant Terminal (open it in the laptop's browser): Settings > **Live data** > **NinjaTrader on your other computers** > paste the code > **Add**. It says whether the laptop is answering.
+
+The laptop's own Quant Terminal is only there to pass NinjaTrader on. Use the PC's (its Tailscale address, as on the phone) in the laptop's browser, and leave the laptop copy's Discord link empty, so alerts aren't sent twice.
+
+**Every day:** NinjaTrader open and logged in on the laptop, and Quant Terminal running there. The top button reads **BRIDGE ON** with *from NinjaTrader on <laptop>* when hovered. If both computers have NinjaTrader open, log out on the one you aren't using: NinjaTrader may sign the other out, and the charts follow the one with fresh prices anyway.
+
+- `node scripts/share-ninjatrader.js status`: is the laptop sharing, and is NinjaTrader answering there?
+- `node scripts/share-ninjatrader.js code`: the code again.
+- `node scripts/share-ninjatrader.js off`: stop sharing; its code stops working. Remove it on the PC too (Settings > Live data).
+
+**Safe:** the laptop only answers your own devices on Tailscale, each request must carry the laptop's secret (inside the code), only the same read-only requests go through (prices, bars, order book), and web pages are refused. People you let in still get delayed data only.
+
 ## Is it safe?
 
 - The add-on only answers programs on this computer, on `127.0.0.1`. Nothing on your network or the internet can reach it, and it refuses requests from web pages.
@@ -92,5 +114,6 @@ node scripts/ninjatrader.js off
 | `mock-bridge.js` | The demo stand-in, with the same answers and made-up prices |
 | `../lib/feeds.js` | Quant Terminal's side: NinjaTrader goes first for CME futures, then your Polygon key, then Yahoo's delayed data |
 | `../public/js/orderbook.js` | The Book tab |
+| `../lib/ntshare.js`, `../scripts/share-ninjatrader.js` | Sharing a computer's NinjaTrader with your other Quant Terminals (the laptop) |
 
 Each chart keeps its own bar size in NinjaTrader (1m, 5m, 4h and so on, sessions from NinjaTrader's trading hours). Weekly and monthly charts are built from NinjaTrader's daily bars. The chart refreshes every second, and the Book tab twice a second.

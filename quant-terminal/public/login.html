@@ -21,7 +21,13 @@
   button:disabled { opacity: 0.6; cursor: default; }
   .err { min-height: 22px; margin: 10px 0 0; color: #f7525f; font-size: 14px; }
   .hint { margin-top: 18px; font-size: 13px; color: #787b86; }
+  .hint.top { margin: 0 0 16px; }
+  h2 { font-size: 17px; color: #fff; margin: 0 0 8px; }
+  a { color: #5b8cff; }
   code { color: #b2b5be; font-size: 12px; }
+  .code { margin: 4px 0 6px; padding: 14px 10px; border: 1px dashed #2962ff; border-radius: 8px; background: #1e222d; color: #fff; text-align: center; font: 600 22px/1.3 ui-monospace, Consolas, monospace; letter-spacing: 0.06em; user-select: all; overflow-wrap: anywhere; }
+  button.quiet { background: #2a2e39; color: #d1d4dc; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -30,13 +36,45 @@
     <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2962ff"/><path d="M7 21l6-7 5 4 7-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <h1>Quant Terminal</h1>
   </div>
-  <form id="form" autocomplete="on">
+  <form id="signIn" autocomplete="on">
     <label>Name<input id="name" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
     <label>Password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-    <button id="go" type="submit">Sign in</button>
-    <p id="err" class="err" role="alert"></p>
+    <button type="submit">Sign in</button>
+    <p class="err" role="alert"></p>
+    <p class="hint">You stay signed in on this device. <a href="#forgot" id="toForgot">Forgot your password?</a></p>
   </form>
-  <p class="hint">You stay signed in on this device. Forgot your password? Ask the person who runs this Quant Terminal to set a new one. Running it yourself? At the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>.</p>
+
+  <form id="choose" hidden>
+    <h2>Choose your own password</h2>
+    <p class="hint top">Hi <b id="chooseName"></b>. The password you were given was for this first sign-in. Now pick your own: only you will know it.</p>
+    <input id="chooseUser" name="username" autocomplete="username" hidden>
+    <label>New password (8 or more characters)<input id="choosePw" type="password" autocomplete="new-password" required minlength="8"></label>
+    <label>The same again<input id="chooseAgain" type="password" autocomplete="new-password" required></label>
+    <button type="submit">Save and continue</button>
+    <p class="err" role="alert"></p>
+  </form>
+
+  <form id="forgot" hidden>
+    <h2>Forgot your password?</h2>
+    <p class="hint top">Use the recovery code you saved when you first signed in, and choose a new password.</p>
+    <label>Name<input id="fName" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+    <label>Recovery code<input id="fCode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required></label>
+    <label>New password (8 or more characters)<input id="fPw" type="password" autocomplete="new-password" required minlength="8"></label>
+    <label>The same again<input id="fAgain" type="password" autocomplete="new-password" required></label>
+    <button type="submit">Set my new password</button>
+    <p class="err" role="alert"></p>
+    <p class="hint">Lost the recovery code too? Ask the person who runs this Quant Terminal for a new password. Running it yourself? At the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>.</p>
+    <p class="hint"><a href="#" id="backToSignIn">Back to signing in</a></p>
+  </form>
+
+  <section id="code" hidden>
+    <h2>Your recovery code</h2>
+    <p class="hint top">If you ever forget your password, this code lets you set a new one yourself, on this page. Save it now somewhere safe: a screenshot, your notes or your password manager. It's shown only this once.</p>
+    <div class="code" id="codeText" tabindex="0"></div>
+    <button type="button" class="quiet" id="copy">Copy it</button>
+    <button type="button" id="saved">I've saved it, open the charts</button>
+    <p class="hint">Using it gives you a new code. You can also make a new one any time in Settings &gt; You.</p>
+  </section>
 </main>
 <script src="/js/login.js"></script>
 </body>
