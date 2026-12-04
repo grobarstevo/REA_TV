@@ -17,6 +17,7 @@ import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volum
 import { PowerOfThree } from "./po3.js";
 import { IndicatorShapes, IndicatorFills } from "./shapes.js";
 import { chartLook, textOn } from "../lib/look.js";
+import { RoundTicks, tickLabels } from "../lib/ticks.js";
 
 const LW = window.LightweightCharts;
 
@@ -235,7 +236,9 @@ export class ChartPane {
         timeVisible: true,
         secondsVisible: false,
       },
-      localization: { priceFormatter: (p) => fmtPrice(p) },
+      // exact prices on the coloured labels and the crosshair; the axis numbers in round steps,
+      // without decimals when the step is whole (lib/ticks.js)
+      localization: { priceFormatter: (p) => fmtPrice(p), tickmarksPriceFormatter: (ps) => tickLabels(ps, fmtPrice) },
     });
     this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));
     // Time and Date range sync: only moves you make yourself on this chart are passed on
@@ -348,6 +351,7 @@ export class ChartPane {
     this.vpPrims = [];
     if (this.main) {
       this.main.detachPrimitive(this.drawings);
+      this.main.detachPrimitive(this.roundTicks);
       this.chart.removeSeries(this.main);
     }
     if (this.volume) {
@@ -419,6 +423,7 @@ export class ChartPane {
         wickDownColor: L.wickDown,
       });
     this.main.attachPrimitive(this.drawings);
+    this.main.attachPrimitive((this.roundTicks ??= new RoundTicks()));
     this.markers = LW.createSeriesMarkers(this.main, []);
     this.mainType = t;
     if (
