@@ -1,0 +1,238 @@
+# Quant Terminal audit, 2 December 2026
+
+An audit of Quant Terminal for one job: **day trading CME futures, with live data from NinjaTrader 8**.
+
+## How it was checked
+
+- The app's tests plus mine: **415 tests, all passing** (4 Dec 2026). (PTQ's 12 tests were removed along with PTQ.)
+- The app's own readiness check (`node scripts/check.js`): **READY**, with every public data source answering.
+- Every tab opened on an NQ chart in a real browser, with live charts from the demo bridge: **no errors**.
+- Each change below tried in the browser as well as by tests, including the bridge going off and coming back, and a contract roll in the middle of a session.
+- Not checked yet: the NinjaTrader add-on inside real NinjaTrader, which only runs on Windows. That's step 2 of the install day checklist.
+
+## Scores
+
+| Area | Before today | Now | What would make it a 10 |
+|---|---|---|---|
+| Charts and indicators | 7 | **9** | A side-by-side check with TradingView |
+| Live CME data (NinjaTrader) | 0 | **8** | Compiled and checked against NinjaTrader on install day |
+| Futures rolls | 4 | **9** | Checked against NinjaTrader's roll dates on install day |
+| Order book (Book tab) | 0 | **7** | Click a price to place a paper order |
+| Paper trading futures | 3 | **8** | Margin and a daily loss limit |
+| Strategy tester on futures | 4 | **8** | A fixed number of contracts per trade |
+| Alerts | 6 | **9** | Checked live on install day with your indicators |
+| No marketing | 2 | **10** | Done |
+| Your Pine indicators | 0 | **9** | A side-by-side check with TradingView on your PC |
+| Sign-in and passwords (4 Dec) | 7 | **9** | Locks per device rather than per name (needs Tailscale to say which device asks) |
+| Updates (4 Dec) | 6 | **9** | One real automatic update on the PC, with the tests passing on Windows, and the cloud copy following |
+| Laptop NinjaTrader (4 Dec) | 0 | **8** | Checked with the real laptop and NinjaTrader |
+| Safety and staying up (4 Dec) | 7 | **9** | GitHub two-step sign-in confirmed on, and a week of real use |
+
+**Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
+
+## Full audit, 4 Dec 2026
+
+Everything read again with fresh eyes: the sign-in and who can see what, every request a page or another computer can make, what reaches the disk, updates, the cloud copy, the laptop link, and what happens when something goes wrong. Each fix below has its own test.
+
+**Found and fixed:**
+
+1. **Your own indicators' code could be downloaded without signing in** (`/custom/…`). Now only you and people you let in can load it (they need it to run your indicators).
+2. **No other site can show Quant Terminal inside its own page** any more (that's how click-tricks work), and every answer now carries the standard browser protections (no guessing file types, no telling other sites where you came from).
+3. **Unexpected errors showed details to people you let in**, which could name folders on the PC. They now see "Something went wrong on the PC. Try again."; the details go to the PC's log, and to you.
+4. **Live-update connections had no limit**: one person opening thousands could slow the PC. Now 24 per person (the oldest makes way) and 400 in all.
+5. **A guest's saved workspace could be as big as yours (20 MB)**: now 5 MB for them.
+6. **Sign-in tries had a lock per name but no limit overall**: each try costs the PC real work, so a flood at made-up names could slow it. Now 30 tries a minute in all.
+7. **Sign-ins lasted a year even on a device nobody used**: now a sign-in unused for 90 days ends by itself. A lost phone: change your password and every other device has to sign in again.
+8. **If Quant Terminal stopped on an error on the PC, nothing started it again** (the cloud copy had systemd; the PC had nothing), so charts and alerts were gone until you were back at the PC. Now it starts itself again within seconds and tells you on Discord. Three times in ten minutes and it stops trying, so a fault can't go round and round. Tried here for real: a copy that hit an error 4 seconds in was answering again on the same address 2 seconds later.
+9. **Updates went in at any time of day, with no tests.** See item 36: only while futures are closed, after the new version's own 400-odd tests pass on a separate copy.
+10. **The cloud copy only got updates when someone ran `deploy` at the PC**, and its temp files (with the link's secret) stayed behind if a step failed. Now it follows the PC by itself and goes back by itself if a new version won't start on the server; the temp files are always removed.
+11. **A test I almost shipped wrong**: the first version of the update tests ran the suite with the "offline" switch on, which changes what 38 tests check, so every real update would have been refused. Caught by running the gate against this repository for real before trusting it: now it runs the tests exactly as `npm test` does, and all 375 of that version's tests passed on the side copy in 10 seconds.
+
+**Checked and fine:** passwords and recovery codes are only kept as scrypt hashes, and sign-in cookies only as fingerprints (sha256), so a copied data folder doesn't sign anyone in. Wrong guesses take as long for a name that doesn't exist as for one that does. Every change a page makes needs the app's own header and the right origin. File paths can't climb out of the app's folders. Page code is escaped wherever data is shown, and the page's security policy only runs the app's own script files, so even a slip there couldn't run code. People you let in can't reach your files, keys, sync folder, people list, updates, NinjaTrader or the laptop link (each is tested).
+
+**Risks you're choosing to keep, in plain words:**
+
+- **Your GitHub account is the master key.** Updates install themselves, so whoever can push to this repository's branch can run code on your PC at the next 5 PM break. The tests catch mistakes, not bad intent. Keep GitHub's two-step sign-in on, the repository private, and nobody else added to it.
+- **The lock after 5 wrong passwords is per name**, so someone you let in could lock your name for 15 minutes on purpose. Your devices that are already signed in carry on as normal; only signing in afresh waits.
+- **The cloud copy has no sign-in of its own.** Only your own devices on Tailscale can reach it. Never share it in Tailscale (share only the PC).
+- **The data folder is plain files** (your data keys, the cloud link's secret, the laptop's sharing secret), protected by your Windows sign-in. Anyone signed in to Windows as you can read them.
+- **One NinjaTrader login streams to one computer at a time.** The charts follow whichever has fresh prices; log out on the one you aren't using.
+
+**Still to check, only possible on your machines** (tomorrow's list): the tests on Windows (`npm test` once at the PC), the first automatic update at a 5 PM break, the cloud copy taking it without Tailscale asking to confirm it's you, and the laptop link with real NinjaTrader.
+
+## Done today
+
+1. **Live CME data from NinjaTrader**, the **Book** tab (Level 2), 15 more CME markets and TradingView symbol names.
+2. **The trading day on futures starts at 6pm New York**, so VWAP, pivots and previous-day high/low match TradingView and NinjaTrader. Before, they reset at 7pm or 8pm.
+3. **Paper trading in contracts** at their real value per point (NQ $20, MNQ $2, ES $50, CL $1,000...), with stops and targets in points and fees per contract.
+4. **Strategy tester sized for futures**: one tick of slippage and your fee per contract instead of crypto-sized costs (which came to about $1,260 a round trip on NQ). Results in points and dollars per contract.
+5. **Alerts like TradingView's**:
+   - They never expire.
+   - Triggers: Only once, Once per bar, Once per bar close, and the new **Once per minute**.
+   - Price alerts catch a spike through your level between checks, using the bar's highs and lows.
+   - A new alert only reacts to prices after you make it.
+   - Crossings count from the previous bar's close, as in Pine.
+   - Indicators run on 1,500 bars, so values match your chart.
+   - Messages take `{{ticker}}`, `{{close}}` and other placeholders.
+   - CME futures alerts are checked every 3 seconds.
+6. **Rolls**:
+   - `NQ1!` follows NinjaTrader's front month, checked every 10 minutes.
+   - On roll day an open chart reloads onto the new contract and tells you.
+   - History joins older contracts like TradingView's `NQ1!` (real prices, not adjusted), with NinjaTrader's adjusted style as a setting.
+   - Named contracts like `GCG2027` and `NQH2027` work everywhere.
+7. **Zero marketing**:
+   - Removed the academy banner, the Help link to the maker's site, the PTQ tab and "Check with PTQ" (and its connector), and the "Bonus" labels.
+   - What stays: the license notices, which the licenses require, and the small TradingView logo on the chart, which the chart library's license asks for.
+8. **BRIDGE ON / BRIDGE OFF button**, green or red, checked every 5 seconds, with details on hover. When it changes, futures charts switch between live and delayed by themselves.
+9. **Your watchlist** (21 symbols, your order) is built in, and so are your TradingView favourites as tabs: **NQ** (3m top left, 5m top right, 15m across the bottom), **GC** (the same on gold) and **Mobile** (NQ 5m), each chart with its indicators in your order ([pine/README.md](pine/README.md)). The app opens on NQ.
+10. **A fold arrow under each chart's indicator list** hides the indicators' names and values and shows them again (the lines stay on the chart), like TradingView. Each chart remembers it.
+11. **Views as tabs, and Save with sync**:
+    - **Rearrange charts by dragging**: with 2 or more charts, hover a chart to see a handle (six dots) at its top; drag it onto another chart and the two swap places. The layout stays the same, and the new order is saved with the tab. New layout: **3 charts: 2 top, 1 below** (yours), next to the 1 big + 2 right one.
+    - **Each device keeps its own tab**: your phone can sit on Mobile while the PC stays on NQ. Switching tabs no longer makes your other devices reload.
+    - Each view holds a set of charts (symbols, timeframes, indicators, layout). They're listed under the star at the top of the left edge (see 28 and 32).
+    - **Save** puts your views, watchlists, drawings, settings and alerts in your OneDrive, Dropbox or Google Drive folder. Changes follow by themselves a few seconds later.
+    - Quant Terminal on another computer with the same folder picks up where you left off when it opens.
+    - Your data feed keys never leave the computer they're on.
+12. **Phone and laptop through Tailscale**: the app answers your own devices at your private Tailscale address (and nothing else), installs from Chrome as an app with its own icon, and shows a plain "Can't reach your PC" page when the PC is off. The phone screens come next ([PHONE.md](PHONE.md)).
+13. **Clean charts**: the notes about the data (delayed, which contract, practice data) show when you hover a chart's name, not on the chart. The BRIDGE button says live or delayed.
+14. **Bar close countdown** under the last price on the price scale, like TradingView (minute and hour charts; hidden when the market's closed). It counts to the real close: the 2pm New York 4-hour candle on futures ends at 5pm, not 6pm. On light candles its text turns dark so it stays readable. Settings can hide it.
+15. **Alerts to your phone, always**: one Discord (or Telegram) link in Settings gets every alert, as messages from "Quant Terminal".
+16. **Always-on cloud copy, ready to set up** ([CLOUD.md](CLOUD.md)): the PC and the Google Cloud copy keep each other up to date, its alerts take over only while the PC is off, and the phone switches to it by itself when the PC can't be reached (with a "Delayed · cloud copy" tag on the charts) and back when the PC is on again. Tested in a phone-sized browser: off, over, and back. Tested with two real copies: changes cross both ways, alerts hand over and back, and nothing gets in without their shared key.
+17. **Chart times follow your PC's time zone.** New York, Chicago and London are also offered in Settings, but there's nothing to set.
+18. **Your TradingView indicators, with your settings as the defaults** ([pine/README.md](pine/README.md)): PO3, UT Bot 2/1 and 2/300, ORB, Pivots, Clock + Bar Countdown, MSB-OB, Support and Resistance with Breaks, SATS and Smart Money Concepts. Each one follows its Pine script bar by bar, and its alerts are there to set (UT BOT Buy/Sell, MSB, Support/Resistance Broken, SATS Buy/Sell by grade, TP1-TP3, SL, Smart Money BOS/CHoCH, order block breakouts, equal highs/lows, FVGs...). Your NQ, GC and Mobile tabs open with them, chart by chart as in your TradingView screenshots. Indicator settings now have headings, like TradingView's.
+19. **Every other script in your Drive folder, rewritten too** (14 more, in the Indicators list under Custom): ADX & DI, Chandelier Exit, Supertrend, Simple Moving Averages, Linear Regression Candles, CM MACD, STC, Stochastic OTT, Ripster EMA Clouds, Rolling POC, Key Levels Spaceman, Dynamic S/R MTF, Edo Liquidity Zones and the Custom Watermark, each with your settings as the defaults. What couldn't come across is listed in [pine/README.md](pine/README.md) (the watermark's company and earnings rows, mainly).
+20. **4-hour candles start where TradingView's do**, for every market:
+    - **CME futures** (NQ, ES, YM, GC, SI, CL, ZB): 6pm, 10pm, 2am, 6am, 10am and 2pm New York (5pm, 9pm, 1am, 5am, 9am, 1pm Chicago). The 2pm one is 3 hours, to the 5pm close. 2-hour and 3-hour candles also count from 6pm.
+    - **Forex and spot gold** (EURUSD, USDJPY, USDCAD, XAUUSD): 5pm, 9pm, 1am, 5am, 9am, 1pm New York.
+    - **US stocks**: 9:30 and 1:30 (hourly at 9:30, 10:30...).
+    - **FTSE and other exchanges**: their own open (8am London).
+    - **Crypto**: midnight UTC (0, 4, 8, 12, 16, 20).
+    - Before, every 4-hour candle started on UTC's clock, so futures candles began at 7pm New York in winter. NinjaTrader's own 4-hour bars are fixed too: its last bar of the day (2pm to 5pm) came through starting at 1pm. Checked against real Yahoo data for NQ, GC, EURUSD, AAPL, FTSE and BTC.
+21. **Candle colours in one click**: the two-candle button next to the chart type opens presets and your own colours, and every chart changes at once (saved and synced). The default is your TradingView look: light cyan up (#80deea), light coral down (#f77c80), wicks a shade apart. The presets are Mine, Soft green/red, Sky/peach, Mint/lavender, Calm grey and Classic. Wicks and borders can be switched on or off there too. Settings has the same colours.
+22. **Clock + Bar Countdown is off your charts**, as in TradingView. It's still in Indicators. Every ORB, GC's included, is the NY open's first 15 minutes (8:30 to 8:44 Chicago).
+23. **Every timeframe from NinjaTrader's list, on any chart**:
+    - **One timeframe button** at the top (see 29): a click opens the full list, in order: Second (1, 2, 3, 4, 5, 10, 15, 30, 60), Minute (1, 2, 3, 4, 5, 10, 15, 30, 60), Hour (1, 2, 3, 4, 6, 8, 12), Day, Week, Month and Year. The one the chart is on is highlighted.
+    - **The box at the bottom of the list** takes any timeframe, in words too: "15 min", "30 sec", "2 hours", "week", "year", or just "5" for 5 minutes.
+    - **Year charts are new.** Each candle runs January to December.
+    - **Second charts on futures** come from NinjaTrader, so they need BRIDGE ON. Without it the chart says so instead of showing nothing.
+    - **Fixed on the delayed data**: weekly charts showed monthly candles; November was missing from monthly charts; daily candles in summer time (March to early November) were dated a day early; and after 6pm New York, the day that had just finished was missing.
+24. **Older bars show the right hour on the time axis.** Each intraday bar now shows the clock time it had on its own date. Before, every bar used today's offset, so bars from before the 1 November clock change showed an hour off: in Chicago time, October's 5pm session opens showed as 4pm. Next March's change would have done the same to everything before it.
+25. **The watchlist holds only what your NinjaTrader data streams live**: NQ, ES, GC, CL, SI and YM futures, in your TradingView order. Stocks, crypto, forex, spot gold (XAUUSD) and ZB (30-year Treasury bond futures) are off it. Anything else can still be charted by typing its name, on delayed data.
+26. **Full-width charts in one click**: the icons down the right edge (watchlist, alerts, calendar, news, order book) open their panel; click the lit icon again and the panel folds away so the charts fill the screen. Click any icon to bring it back. It remembers which way you left it. On a phone-sized screen the panel opens over the charts and starts folded.
+27. **Up to 8 charts, laid out like TradingView**: the layout button in the top bar (a small picture of the layout you're on) lists every layout from 1 to 8 charts (31 in all: side by side, stacked, one big with others around it...). Under them, **Sync in layout** has TradingView's switches, set to its defaults:
+    - **Symbol: on.** Change the symbol on one chart and every chart follows.
+    - **Interval: off.** Each chart keeps its own timeframe (3m, 5m, 15m for confirmation).
+    - **Crosshair: on.** The crosshair on one chart shows the same moment on the others.
+    - **Time: off.** When on, scrolling one chart moves the others to the same moment, each at its own zoom.
+    - **Date range: off.** When on, every chart shows exactly the same stretch of time.
+    Your switches are saved with your settings. The old 16-chart layout is now the 8-chart one.
+28. **The charts get the whole screen** (3 Dec 2026, after the install):
+    - **No volume bars** under the candles. To add them back: Settings > Volume on the price chart > Show, or the Volume indicator in its own pane. Your PC's saved settings switched over too.
+    - **Everything opens from the icons down the right edge**, in one panel: Views (the star, at the top), Watchlist, Alerts, Drawing tools (the pencil), Order book, Calendar, News, then the Strategy tester, Screener, Heatmap, Seasonals, Financials and Indicator editor, which used to sit under the charts. Those six open the panel wider, about half the screen, and it remembers each width. Click the lit icon again (or the × in the panel's title) to fold it away.
+    - **No more drawing bar on the left or view tabs above the charts.**
+    - **Views**: the star lists NQ, GC and Mobile, with what's in each. Pick one and it opens; the panel goes back the way it was, so the charts keep the room. **+ New view**, rename, delete and **Save** are there too.
+    - **Drawing tools**: the pencil lists every tool with its name. Pick one and the panel goes back the way it was, so you draw on the whole chart; the pencil then shows the tool you're on until you finish (Esc for the cursor). It also has Alert on the drawing you clicked, Delete it, Remove every drawing, and Keep the tool after each drawing.
+    - On a phone the panel opens over the chart (full width for the tester and the other wide ones) and closes after you pick a view or a tool.
+29. **One timeframe button instead of a row of them**: click it for the full list (seconds, minutes, hours, day, week, month, year) and a box to type any. **On the phone, swipe up or down on it**: a small wheel shows 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1D, 1W, 1M, and the chart changes when you let go. Up goes longer, down shorter.
+30. **Moving and zooming the charts with the mouse**:
+    - **The mouse wheel zooms** anywhere on a chart, over the indicator list too, and still works while a drawing tool is picked.
+    - **Dragging moves the chart through time**, over the indicator names too. Before, the indicator list caught the mouse across the top of each chart (on your NQ charts, most of the top half), so dragging or scrolling there did nothing.
+    - **Ctrl+drag moves the chart any way**, up and down in price as well, even with a drawing tool picked. Double-click the price scale to fit the candles again; a new symbol or timeframe fits them by itself.
+31. **Sign-in, and letting someone else in** (3 Dec 2026). Settings > **People and sign-in**:
+    - **Nobody signs in until you add someone.** First you set your own name and password, then add a person with their own (or press **Make one**). The device you add them from stays signed in; every other device signs in once and stays signed in.
+    - **Each person gets their own** views, watchlists, drawings, settings and alerts, starting plain (see 34). Their changes save by themselves; they don't get the Save button or the sync folder.
+    - **They never get your live data**: futures are about 10 minutes delayed for them and there's no order book, even while your bridge is on (the top button says **DELAYED** for them). Your NinjaTrader data is licensed to you.
+    - **They can't reach** your files and imports, your sync folder, your cloud copy, the people list, or new custom indicators (those run on your PC; they can use yours). Their alert links go only to Discord, Telegram or Slack.
+    - **How they get in**: share this PC with them in Tailscale (admin page, **…** next to the PC, **Share…**), they accept with their own Tailscale account, then open the same `https://…ts.net` address and sign in. Share only the PC, not the cloud copy (it has no sign-in).
+    - **New password** signs them out everywhere until they use it; **Remove** stops them at once. Five wrong passwords lock a name for 15 minutes. Passwords are kept only as scrambled hashes.
+    - This PC's own scripts (stop, launch, remote) carry a key from the `data` folder instead of signing in.
+32. **Your list from 3 Dec 2026** (after using it on the PC):
+    - **The panel and its icons are on the left** now, the charts on the right. Drag the panel's right edge to resize it.
+    - **Click and drag moves the chart any way**, through time and up and down in price, like TradingView. No Ctrl needed (Ctrl+drag still works, even with a drawing tool picked). A drawing under the mouse moves the drawing instead. Double-click the price scale to fit the candles again.
+    - **Smoother live candles**: with the bridge on, charts refresh twice a second (was once) and the last candle glides to each new price instead of jumping.
+    - **The chart's name shows just the symbol and timeframe**: no open, high, low and close. "delayed" shows next to it only when that chart really is delayed. A chart that loaded from Yahoo while the bridge was starting up used to keep saying so with the bridge on; now it reloads from the bridge as soon as the bridge answers.
+    - **No TradingView logo** on the charts. The chart library is credited in Settings > About the charts instead, as its licence asks.
+    - **Every chart in NQ and GC has every indicator** (the 3m chart had 6 of them, the 5m 7, the 15m 8; now all 9 on each, Session Volume Profile included). Indicators > **Copy to every chart** does the same for any view.
+    - **Double-click an indicator** for its settings: its name in the list at the top left, or its line on the chart.
+    - **Resize the charts in a multi-chart view**: drag the line between two charts. Double-click it to make them the same size again. Saved with the view.
+    - **Copy a view**: the copy icon next to each view in the Views list.
+    - **Two "tabs" without the tab bar**: the ⇄ button next to the timeframe shows the view you had open before; click it (or press Tab) to flip between the two. For two real windows, press Ctrl+N in the installed app.
+    - **Hide the standard candles**: the candle button > untick **Standard candles** (every chart), for when an indicator draws its own.
+    - **Your TradingView watchlist**: Main now has all 21 symbols in TradingView's order (NQ, ES, GC, XAUUSD, TSLA, NVDA, AAPL, AMZN, META, PLTR, MSFT, GOOGL, BTC, CL, SI, YM, ZB, FTSE, USDJPY, EURUSD, USDCAD). Anything you'd added to Main stays, after them. BTC is Binance's BTCUSDT, which updates live. The coloured flags weren't copied.
+    - **Your 8 UT Bot alerts**: UT Bot (2, 1) Buy and Sell on NQ and gold, 3m and 5m, once per minute, no expiry, to your Discord only (no pop-up or sound unless sending fails). The gold ones were on GCG2026 on TradingView, a contract that expired in February, so they're on GC1! (the front month). Paste your Discord link in Settings > Alerts to my phone. **Pop-ups on/off** on each alert, and the same choice in Create alert.
+33. **Updates from anywhere, and 8 charts that keep up** (3 Dec 2026):
+    - **Settings > Updates** (yours alone): shows what the PC runs and what's new on GitHub, with **Update now**. Works from the phone or laptop while the PC is on. It gets the new version, checks it starts (every server file and every changed page script) before switching, and restarts Quant Terminal on the same address. If the new version still won't start, the PC goes back to the one before by itself within seconds and says so, and that version isn't offered again until a fixed one is on GitHub. **Go back to the version before** undoes the last update. Charts, views, settings and alerts in the `data` folder aren't touched.
+    - It only ever moves the PC forward to what's on GitHub. Files changed on the PC are never overwritten (it stops and says which). It needs the PC's copy to be a git copy with Git able to reach GitHub without asking; if not (a ZIP install, no Git, no saved sign-in), the page says exactly what to ask Claude Code at the PC, once.
+    - Tried here on copies of the app with a stand-in GitHub, through the page on an emulated Pixel 7: an update (about 2 s to the new version answering), a version that crashes on start (back to the one before in about 3 s), the fix being offered again, and going back.
+    - **A view opens all at once**: every chart with the indicators you saved on it, drawn in the same moment. Each chart fetches everything first (its candles, and any extra bars an indicator needs: its own timeframe, or daily bars), then the view waits until all its charts have their data (4 s at most, so one slow chart doesn't hold up the rest). Before, charts popped in one by one over a third of a second, and an indicator on its own timeframe showed up after the others. A chart you add (by picking a bigger layout) starts blank.
+    - **Updating never changes which indicators your charts have.** The one-time step from item 32 that put every indicator on every chart of NQ and GC is gone, so a PC that hadn't run it yet keeps each chart exactly as you set it. Indicators > **Copy to every chart** still does that when you ask.
+    - **8 live charts were too heavy.** With prices twice a second, every chart redrew all its indicators every 1.5 s and animated its candle about 20 frames per tick. On 8 charts with all 9 indicators, measured here: 13 frames a second, the page busy 80% of the time, freezes of half a second (2.5 s on a phone-speed CPU). Now:
+      - The price formatter was rebuilt on every call (a sixth of all the work); it's made once now.
+      - Charts redo their indicators in turn, never all at once, at once when a bar closes, otherwise every 1.5 s, or less often if that would take more than about a quarter of the device.
+      - The candle glides smoothly on 1 or 2 charts, at 20 frames a second on 3 or 4, and steps straight to the price on 5 or more.
+      - A device that falls behind draws live candles less often (up to every 4 s) until it catches up. A tab you aren't looking at does no drawing.
+    - Measured after, 8 charts with 9 indicators each, prices twice a second: 42 to 46 frames a second, worst freeze about 0.1 s, on this computer; 28 to 37 frames a second on a CPU slowed 4 times (was 2). The phone's own Mobile view (1 chart): 45 frames a second (was 22). Opening the page with 8 charts: about 1 s, or 3 to 4 s at phone speed, all charts and indicators in the same moment.
+
+34. **Your list from 3 Dec 2026, evening:**
+    - **Your setup stays yours.** Everything you have now (views, indicators, watchlist, candle colours, alerts) is the owner's workspace, and setting your own name and password doesn't change it. Someone you let in starts plain: one NQ 5m chart with no indicators, a "Main" view, the six main futures in their watchlist and the standard candle colours, and makes their own from there. They don't get your watchlist, views or alerts, and updates never touch their charts either.
+    - **Your sign-in name is Stevo**: Settings > People and sign-in has it filled in, so you only pick a password (8 or more characters) and press **Save me**, then add the person. Your setup stays exactly as it is behind it.
+    - **Passwords, now and later:**
+      - **Anyone can change their own**: Settings > You > **Change my password** (the one they use now, then the new one twice). Their other phones and computers sign in again with the new one; the device they changed it on stays signed in. Wrong guesses count towards the same 15-minute lock as signing in.
+      - **Someone forgets theirs**: you give them a new one in Settings > People and sign-in > **New password** next to their name (or at the PC: `node scripts/password.js Sam`). They're signed out everywhere until they use it, and can then change it to their own.
+      - **You forget yours**: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js`. It asks for the new one twice, hidden as you type, and works whether Quant Terminal is running or not. Only someone at the PC can do this. Run it yourself, not through Claude Code, so nobody else sees the password. The sign-in page says this too.
+      - A new password (set by you or at the PC) lifts any lock from wrong guesses at once. Passwords are only ever kept as scrambled hashes; nobody, you included, can read one back.
+    - **Alerts beep three times** when they pop up: three short soft beeps, enough to hear across the room. Alerts that fire at the same moment beep once. Settings > Alerts to my phone > **Play the alert sound** to hear it. Browsers only allow sound after you've tapped or clicked the page once, so it's switched on at your first tap. A phone only beeps while Quant Terminal is open on screen; Discord is what reaches it otherwise.
+    - **A live clock in the bottom-left corner of every chart**: the time where you are (your device's time zone, with its short name, like 9:42:07 PM EST), white and bold, over the indicators. An indicator's table in that corner moves up above it. Settings > **Clock on the charts** hides it.
+35. **The price axis numbers (4 Dec 2026)**: whole numbers, no decimals, in round steps. NQ at an everyday zoom reads 27,550 · 27,600 · 27,650; zoomed out it's 100s, 500s and 1,000s, zoomed in 10s and 5s. Prices under 1 apart get just the decimals they need (CL: 84.5, 85.0). The coloured labels (last price, crosshair, levels like TP and SL) still show the exact price, like 27,504.25. The grid lines follow the new steps. Indicator panels get whole numbers too where their steps are whole. Log and percent (Compare) scales keep their own steps.
+
+36. **Your list from 4 Dec 2026:**
+    - **Forgotten passwords without you.** Someone you let in signs in once with the password you give them, then chooses their own straight away (a password you gave someone is never their everyday one) and gets a **recovery code** like `7KQM-2XPA-9GHT-4WNE`, shown once, to keep somewhere safe. Forgot the password? **Forgot your password?** on the sign-in page: name, recovery code, new password, and they're in, with a new code (the old one is used up). Wrong codes count towards the same 15-minute lock as wrong passwords. You get a code too (Settings > You, which also makes a new one), so you can use the same page; `node scripts/password.js` at the PC is still there for when the code is lost. Settings > People shows who hasn't chosen their own password yet and who has no code. Tried in a browser on a phone-sized screen: first sign-in, choosing, the code page, forgot-password with the code, and a new code from Settings.
+    - **NinjaTrader on the laptop.** When you're logged in to NinjaTrader on the laptop instead of the PC, the laptop shares it over Tailscale (`node scripts/share-ninjatrader.js` there, then paste its `QTNT-` code in Settings > Live data on the PC). The PC uses its own NinjaTrader first and the laptop's whenever that's the one with fresh NQ prices (checked every 10 seconds, at once when one stops answering); the cloud copy uses the laptop while the PC is off, so it can be live too. Only your own devices reach the laptop, every request carries its secret, only the read-only requests go through, and people you let in still get delayed data. Tried with a stand-in laptop: a wrong code refused, the right one added, and the bridge button turning green with *from NinjaTrader on Stevo-Laptop*, on desktop and phone sizes.
+    - **Updates done properly.** Was: every 15 minutes, any time of day, straight from the branch with no tests, through a task set up outside the app (on the PC only). Now, built in (Settings > Updates, **Install updates by themselves**, on): only while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM), the new version's own tests on a separate copy first (a failed test means nothing changes, and it waits for a newer version), the start-up check, a restart that goes back by itself, then a Discord message from the new version once it's running. The cloud copy follows in the same hours, and goes back by itself on the server if a new version won't answer. **Update now** still works any time; **Install anyway, without the tests** appears only after a version failed its tests here. Tried here: a version with a failing test refused (PC untouched, its test copy cleaned away), the cloud server's script both ways (new version answers: kept; doesn't: the one before is put back), and the gate run against this repository for real.
+    - **The full audit**: above, under **Full audit, 4 Dec 2026**.
+
+## Still to do, most important first
+
+Quant is for charting only: no orders and no paper trading (3 Dec 2026). The Paper trading tab is hidden.
+
+1. **Live data through the NinjaTrader bridge** (install day, checklist below).
+2. **The phone screens**, like TradingView's app (plan in [PHONE.md](PHONE.md)).
+3. **Later, maybe: live data without the bridge**, through NinjaTrader's API. It needs a Tradovate account with at least $1,000 in it and API access at $25 a month (checked 3 Dec 2026), so it waits. What it would add: live data on the phone and the cloud copy with the PC off.
+
+## The plan for live data: the NinjaTrader bridge
+
+My personal NinjaTrader account has Level 2 CME data. The bridge is a small add-on inside NinjaTrader 8 on my PC that hands its prices, order book and chart bars to Quant Terminal on the same PC. No extra cost, nothing to sign up for.
+
+- **NinjaTrader has to be open** and logged in for live data. When it's closed, the button at the top right says **BRIDGE OFF** and futures charts fall back to delayed data (about 10 minutes), then switch back by themselves when it's open again.
+- **It's read-only.** It reads prices and the order book. It can't place, change or cancel orders, and it never sees my logins.
+- **The phone** gets live data through Tailscale while the PC is on with NinjaTrader open. With the PC off, it switches to the cloud copy, which is delayed.
+- Setup steps: [quant-terminal/ninjatrader/README.md](quant-terminal/ninjatrader/README.md).
+
+**For later, the no-bridge way.** `node scripts/ninjatrader-api.js test` stays in the project, ready for the day the API is worth it: it signs in once and checks a live NQ price, the order book and chart bars. Notes for building that feed: [docs/ninjatrader-api-notes.md](docs/ninjatrader-api-notes.md).
+
+## Install day checklist
+
+1. Install with the message in [README.md](README.md). Charts start on delayed data.
+2. **The bridge**, with NinjaTrader 8 open and logged in:
+   - `node scripts/ninjatrader.js setup` copies the add-on into NinjaTrader's folder.
+   - In NinjaTrader: **New > NinjaScript Editor**, press **F5** to compile. The add-on was written without a copy of NinjaTrader to try it on, so a small fix on the first compile is normal: paste any red errors to Claude.
+   - `node scripts/ninjatrader.js check` says **READY** with an NQ price, and the top-right button turns green: **BRIDGE ON**.
+3. **Check it against NinjaTrader:**
+   - `NQ1!` on 1 minute: the last price matches NinjaTrader's chart.
+   - ES, GC, CL, SI and YM are live too. If one isn't, your data package doesn't cover its exchange (GC and SI are COMEX, CL is NYMEX, YM is CBOT), and it comes off the watchlist.
+   - The **Book** tab matches NinjaTrader's SuperDOM.
+   - NQ on the daily chart goes back years.
+   - Close NinjaTrader for a moment: the button turns red (**BRIDGE OFF**) and NQ switches to delayed. Reopen it, and both come back.
+4. Press **Save** (the star at the top of the left edge, then Save). It finds your OneDrive folder by itself and says which one it used.
+5. Link your phone through Tailscale ([PHONE.md](PHONE.md)). It's already on the PC and the phone.
+6. The always-on copy on your paid Google Cloud account ([CLOUD.md](CLOUD.md)), on delayed data, for alerts while the PC is off. Add your Discord link in Settings > Alerts to my phone.
+7. Put Quant and TradingView side by side on NQ 5 minutes: the SATS BUY/SELL labels and scores, UT Bot signals, MSB boxes, Smart Money BOS/CHoCH labels and ORB lines should match. Note any that don't.
+8. Open NQ on 4 hours in both. The candles open at 6pm, 10pm, 2am, 6am, 10am and 2pm New York, with the same highs and lows.
+9. Try NQ on 10 seconds, 3 minutes, 1 day, 1 week, 1 month and 1 year from the timeframe arrow, against NinjaTrader's charts.
+10. On the phone: Settings > **Updates** says **You're up to date**. If it says the copy can't update itself (a ZIP install, or Git can't sign in to GitHub), do what it says once, at the PC.
+
+## Safe by design
+
+- Quant Terminal only answers this computer, and your own devices through Tailscale. Once you add someone, everything except the sign-in page needs a sign-in.
+- The NinjaTrader add-on is read-only. It can't place orders, and it never sees your account or logins.
+- Everything you save stays in the `data` folder on your PC.

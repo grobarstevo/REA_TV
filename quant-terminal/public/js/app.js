@@ -1,0 +1,2114 @@
+import { api, download, esc, ticker, exchange } from "./api.js";
+import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
+import { TOOLS, TOOL_BY_ID } from "./drawings.js";
+import {
+  INDICATORS,
+  BY_ID,
+  registerIndicator,
+  compute,
+} from "../lib/indicators.js";
+import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js";
+import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
+import { initPanels } from "./panels.js";
+import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
+import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
+
+const $ = (s, el = document) => el.querySelector(s);
+// The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
+const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
+// The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
+// minutes, hours, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes
+// the 1-hour chart.
+const TF_MENU = [
+  ["Second", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}s`), n, `${n} second${n > 1 ? "s" : ""}`])],
+  ["Minute", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}m`), n, `${n} minute${n > 1 ? "s" : ""}`])],
+  ["Hour", [1, 2, 3, 4, 6, 8, 12].map((n) => [`${n}h`, n, `${n} hour${n > 1 ? "s" : ""}`])],
+  ["Day", [["1D", 1, "1 day"]]],
+  ["Week", [["1W", 1, "1 week"]]],
+  ["Month", [["1M", 1, "1 month"]]],
+  ["Year", [["1Y", 1, "1 year"]]],
+];
+
+// A small menu under its toolbar button, kept on screen. Closes on a click outside it or Escape;
+// returns the function that stops listening for those.
+function popUnder(pop, btn, close) {
+  const r = btn.getBoundingClientRect();
+  pop.style.top = `${Math.round(r.bottom + 6)}px`;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
+  const away = (e) => {
+    if (e.type === "keydown" ? e.key === "Escape" : !pop.contains(e.target) && !btn.contains(e.target)) close();
+  };
+  // opened by a click, so the press that opened it is already over
+  document.addEventListener("pointerdown", away, true);
+  document.addEventListener("keydown", away, true);
+  return () => {
+    document.removeEventListener("pointerdown", away, true);
+    document.removeEventListener("keydown", away, true);
+  };
+}
+// Sync in layout, like TradingView's: what one chart passes to the others. Symbol and crosshair
+// are on to start with, as on my TradingView.
+const SYNC = [
+  ["syncSymbol", "Symbol", "Change the symbol on one chart and every chart in the layout follows."],
+  ["syncInterval", "Interval", "Change the timeframe on one chart and every chart follows. Off keeps each chart on its own timeframe, for multi-timeframe confirmation."],
+  ["syncCrosshair", "Crosshair", "The crosshair moves on every chart at once, at the same moment in time."],
+  ["syncTime", "Time", "Scroll or zoom one chart through history and the others scroll to the same moment. Each keeps its own zoom."],
+  ["syncRange", "Date range", "Every chart shows the same stretch of time, from the same start to the same end, whatever its timeframe."],
+];
+
+// My TradingView favourites (2 Dec 2026), each chart's indicators in the order on my charts.
+// NQ and GC: 3 minutes top left, 5 minutes top right, 15 minutes across the bottom.
+// Mobile: one NQ 5-minute chart, for the phone.
+// A password that's easy to read out or type on a phone: letters and digits with no look-alikes
+// (no 0/o, 1/l/i), in groups of four. About 59 bits.
+function makePassword() {
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+  const r = crypto.getRandomValues(new Uint32Array(12));
+  return [...r].map((n, i) => (i && i % 4 === 0 ? "-" : "") + abc[n % abc.length]).join("");
+}
+
+// Each chart in a view gets every indicator any of them has (same settings), in the order they
+// first appear. Indicators a chart already has stay as they are.
+const indKey = (x) => `${x.id}|${JSON.stringify(x.params || {})}`;
+// For charts that open at the same time: each waits (after fetching its data) until all of them
+// have theirs, then they all draw in the same moment. Never more than 4 s, so one slow chart
+// doesn't hold the others back; a single chart doesn't wait at all.
+function allTogether(n, most = 4000) {
+  if (n < 2) return null;
+  let left = n,
+    go;
+  const all = new Promise((r) => (go = r));
+  const timer = setTimeout(go, most);
+  return () => {
+    if (--left <= 0) {
+      clearTimeout(timer);
+      go();
+    }
+    return all;
+  };
+}
+
+function sameIndicators(panes, from = null) {
+  const all = [];
+  for (const p of from ? [from] : panes) for (const x of p.indicators || []) if (!all.some((y) => indKey(y) === indKey(x))) all.push(x);
+  let added = 0;
+  for (const p of panes) {
+    p.indicators ||= [];
+    for (const x of all)
+      if (!p.indicators.some((y) => indKey(y) === indKey(x))) {
+        p.indicators.push({ ...structuredClone(x), uid: newUid(), hidden: false });
+        added++;
+      }
+  }
+  return added;
+}
+
+function myViews() {
+  const chart = (symbol, tf, list) => ({
+    symbol,
+    tf,
+    type: "candles",
+    indicators: list.map(([id, params = {}]) => ({ uid: newUid(), id, params })),
+  });
+  const PO3 = ["po3"],
+    UT1 = ["custom:ut-bot", { keyValue: 2, atrPeriod: 1 }], // my UT BOT Buy/Sell alerts
+    UT300 = ["custom:ut-bot", { keyValue: 2, atrPeriod: 300, buyLabels: "Show", sellLabels: "Hide" }],
+    ORB = ["orbny"],
+    SMC = ["custom:smc"],
+    SVP = ["svp"], // TradingView's Session Volume Profile HD
+    MSB = ["custom:msb-ob"],
+    SATS = ["custom:sats"],
+    PIVOTS = ["pivots", { period: "auto" }],
+    SR = ["custom:sr-breaks"]; // (my Clock + Bar Countdown panel is in Indicators, on no chart)
+  // every chart in a view carries the same indicators (3 Dec 2026)
+  const ALL = [PO3, UT1, UT300, ORB, MSB, PIVOTS, SMC, SATS, SVP];
+  const three = (symbol) => ({
+    layout: "3b",
+    active: 2,
+    panes: [chart(symbol, "3m", ALL), chart(symbol, "5m", ALL), chart(symbol, "15m", ALL)],
+  });
+  return {
+    NQ: three("CME:NQ1!"),
+    GC: three("CME:GC1!"),
+    Mobile: { layout: "1", active: 0, panes: [chart("CME:NQ1!", "5m", [PO3, UT1, UT300, MSB, SR, ORB, SATS, PIVOTS])] },
+  };
+}
+// Where someone you let in starts: one NQ chart, no indicators, to make their own.
+const plainViews = () => ({ Main: { layout: "1", active: 0, panes: [{ symbol: "CME:NQ1!", tf: "5m", type: "candles", indicators: [] }] } });
+
+// The view open before this one, on this device: the toolbar's ⇄ button and Tab go back to it.
+const lastView = {
+  get() {
+    try {
+      return localStorage.getItem("qt-view-last") || "";
+    } catch {
+      return "";
+    }
+  },
+  set(name) {
+    try {
+      localStorage.setItem("qt-view-last", name);
+    } catch {
+      /* private window */
+    }
+  },
+};
+// Which tab this device shows: kept on the device, so the phone can stay on Mobile while the PC
+// stays on NQ (the tabs themselves are shared and synced).
+const VIEW_KEY = "qt-view";
+const localView = {
+  get() {
+    try {
+      return localStorage.getItem(VIEW_KEY) || "";
+    } catch {
+      return "";
+    }
+  },
+  set(name) {
+    try {
+      localStorage.setItem(VIEW_KEY, name);
+    } catch {
+      /* private window: the shared choice is used */
+    }
+  },
+};
+// My TradingView watchlist (3 Dec 2026), in its order. Futures are live through the bridge; the
+// stocks, crypto, forex and gold are on their usual public data.
+const TV_WATCHLIST = [
+  "CME:NQ1!", "CME:ES1!", "CME:GC1!", "FX:XAUUSD",
+  "US:TSLA", "US:NVDA", "US:AAPL", "US:AMZN", "US:META", "US:PLTR", "US:MSFT", "US:GOOGL",
+  "BINANCE:BTCUSDT",
+  "CME:CL1!", "CME:SI1!", "CME:YM1!", "CME:ZB1!",
+  "YAHOO:^FTSE", "FX:USDJPY", "FX:EURUSD", "FX:USDCAD",
+];
+// Your name as the owner: filled in when you set your sign-in (Settings > People and sign-in).
+const OWNER_NAME = "Stevo";
+const DEFAULT_WATCHLISTS = { Main: TV_WATCHLIST };
+const STARTER_LIST = ["CME:NQ1!", "CME:ES1!", "CME:GC1!", "CME:CL1!", "CME:SI1!", "CME:YM1!"];
+
+class App {
+  constructor() {
+    this.panes = [];
+    this.active = null;
+    this.tool = "cursor";
+    this.prices = {};
+    this.priceListeners = new Set();
+    this.saveTimer = null;
+  }
+
+  async init() {
+    // Who's signed in. A guest (someone you added in Settings > People) has their own charts and
+    // the delayed futures data only; the server holds to that whatever the page shows.
+    this.me = await api.get("/api/me").catch(() => ({ owner: true }));
+    document.body.classList.toggle("is-guest", !this.me.owner);
+    // no recovery code yet (signed in before codes existed): a nudge to make one
+    if (this.me.signInNeeded && this.me.hasRecovery === false)
+      setTimeout(() => this.toast("Make your recovery code in Settings > You, so a forgotten password is never a problem."), 2500);
+    let state = {};
+    try {
+      state = await api.get("/api/state");
+    } catch {
+      /* first run */
+    }
+    // Your setup is yours: someone you let in starts plain (one chart, no indicators, the main
+    // futures) and makes their own views.
+    const guest = !this.me.owner;
+    const views = guest ? plainViews() : myViews();
+    const first = Object.keys(views)[0];
+    this.state = {
+      layout: views[first].layout,
+      panes: views[first].panes,
+      active: views[first].active,
+      views,
+      activeView: first,
+      watchlists: guest ? { Main: STARTER_LIST } : DEFAULT_WATCHLISTS,
+      activeWatchlist: "Main",
+      drawings: {},
+      settings: {},
+      paper: null,
+      strategies: {},
+      ...state,
+    };
+    this.settings = {
+      theme: "dark",
+      volume: false, // volume bars under the candles: Settings > Volume on the price chart
+      bars: 3000,
+      utc: false,
+      stayInDrawMode: false,
+      // sync in layout: as on my TradingView (symbol and crosshair on)
+      syncSymbol: true,
+      syncInterval: false,
+      syncCrosshair: true,
+      syncTime: false,
+      syncRange: false,
+      look: guest ? {} : { ...MY_LOOK }, // my TradingView candles (the plain look for anyone else)
+      ...this.state.settings,
+    };
+    // Volume bars start hidden (Dec 2026), on copies that saved their settings before too. Show
+    // them again from Settings, or add the Volume indicator in its own pane.
+    if (!this.settings.volumeHidden1) Object.assign(this.settings, { volume: false, volumeHidden1: true });
+    // Main becomes my whole TradingView watchlist (Dec 2026), in its order; anything I'd added
+    // to Main myself stays, after it.
+    if (!this.settings.tvList1 && !guest) {
+      const main = this.state.watchlists?.Main || [];
+      this.state.watchlists = { ...this.state.watchlists, Main: [...TV_WATCHLIST, ...main.filter((x) => !TV_WATCHLIST.includes(x))] };
+      this.settings.tvList1 = true;
+    }
+    // (An update never changes which indicators your charts have: each chart keeps what you put on
+    // it. Indicators > Copy to every chart does that when you want it.)
+    this.state.settings = this.settings;
+    document.documentElement.dataset.theme = this.settings.theme;
+    await this.loadCustomIndicators();
+    this.buildToolbar();
+    this.setTool("cursor");
+    this.initViews();
+    this.startLoadMeter();
+    this.setLayout(this.state.layout, false);
+    this.panels = initPanels(this);
+    this.bindKeys();
+    this.listenAlerts();
+    this.checkHealth();
+    setInterval(() => this.checkHealth(), 60000);
+    this.checkBridge();
+    setInterval(() => this.checkBridge(), 5000);
+    setInterval(() => this.checkStamp(), 5000);
+    // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if (this.state.pickedUp) {
+      const p = this.state.pickedUp;
+      this.toast(`Picked up where you left off on ${p.computer} (${new Date(p.savedAt).toLocaleString()}).`, "", 7000);
+      delete this.state.pickedUp;
+    }
+    $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
+  }
+
+  // On the cloud copy: go back to the PC (live) as soon as it answers again.
+  watchForPc() {
+    if (this.pcWatch) return;
+    this.pcWatch = setInterval(async () => {
+      try {
+        const j = await api.get("/api/peer/public");
+        if (j.primaryUp && /^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(j.primary || "")) {
+          clearInterval(this.pcWatch);
+          this.toast("Your PC is back: switching to live data.");
+          setTimeout(() => location.replace(j.primary), 1200);
+        }
+      } catch {
+        /* keep watching */
+      }
+    }, 10000);
+  }
+
+  // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
+  // to show it, unless a change made here is still waiting to be saved.
+  async checkStamp() {
+    try {
+      const { savedAt } = await api.get("/api/state/stamp");
+      const mine = Number(this.state.savedAt) || 0;
+      if (savedAt > mine + 1500 && !this.saveTimer) {
+        this.toast("Updated from your other device.");
+        setTimeout(() => location.reload(), 800);
+      }
+    } catch {
+      /* the app answers again soon */
+    }
+  }
+
+  // The NinjaTrader bridge button: live futures data when it's connected, Yahoo's 10-minute delayed
+  // data when it isn't. When that changes, CME charts reload so each one shows where its prices
+  // come from now.
+  async checkBridge() {
+    let s;
+    try {
+      s = await api.get("/api/bridge");
+    } catch {
+      s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
+    }
+    const state = s.guest ? "guest" : s.standby ? (s.connected && !s.demo ? "cloudLive" : "cloud") : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
+    // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
+    const [cls, main, note] = {
+      live: ["on", "BRIDGE ON", `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
+      cloudLive: ["on", "BRIDGE ON", `Your always-on cloud copy: your PC can't be reached, so futures are live from NinjaTrader${via}. This switches back to your PC by itself when it's on again.`],
+      demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
+      down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
+      cloud: ["off", "BRIDGE OFF", "Your always-on cloud copy: your PC can't be reached, so futures are about 10 minutes delayed. This switches back to your PC by itself when it's on again."],
+      guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual."],
+    }[state];
+    document.body.classList.toggle("is-standby", state === "cloud" || state === "cloudLive");
+    document.body.classList.toggle("is-standby-live", state === "cloudLive");
+    if (state === "cloud" || state === "cloudLive") this.watchForPc();
+    const btn = $("#bridgeBtn");
+    btn.className = `bridge-pill ${cls}`;
+    btn.querySelector("b").textContent = main;
+    btn.title = note;
+    this.bridgeNote = note;
+    if (this.bridgeState && this.bridgeState !== state) {
+      this.toast(note, state === "live" ? "" : "err");
+      for (const p of this.panes) if (/(^|[\s:])CME:/.test(p.cfg.symbol)) p.load({ keepView: true });
+    }
+    this.bridgeState = state;
+  }
+
+  // ---------- persistence ----------
+  persist() {
+    this.captureView();
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(
+      () =>
+        api
+          .put("/api/state", this.state)
+          .catch((e) => this.toast(`Couldn't save: ${e.message}`, "err"))
+          .finally(() => {
+            this.saveTimer = null;
+          }),
+      400,
+    );
+  }
+  // The charts on screen go into the active view, and the save is time-stamped for syncing.
+  captureView() {
+    this.state.panes = this.panes.map((p) => p.cfg);
+    this.state.active = Math.max(0, this.panes.indexOf(this.active));
+    if (this.state.views && this.state.activeView)
+      this.state.views[this.state.activeView] = {
+        layout: this.state.layout,
+        panes: structuredClone(this.state.panes),
+        active: this.state.active,
+        sizes: this.gridSizes(),
+      };
+    this.state.savedAt = Date.now();
+  }
+  async saveNow() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    this.captureView();
+    await api.put("/api/state", this.state);
+  }
+
+  // ---------- views: saved sets of charts, as tabs above the charts ----------
+  initViews() {
+    const s = this.state;
+    if (!s.views || !Object.keys(s.views).length) {
+      s.views = { Main: { layout: s.layout, panes: structuredClone(s.panes), active: s.active || 0 } };
+      s.activeView = "Main";
+    }
+    // this device's own tab if it has one; a phone opens on "Mobile" the first time
+    const mine = localView.get();
+    const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+    if (s.views[mine]) s.activeView = mine;
+    else if (phone && s.views.Mobile) s.activeView = "Mobile";
+    if (!s.views[s.activeView]) s.activeView = Object.keys(s.views)[0];
+    const v = s.views[s.activeView];
+    s.layout = v.layout || s.layout;
+    s.panes = structuredClone(v.panes || s.panes);
+    s.active = v.active || 0;
+    s.gridSizes = v.sizes || null;
+    this.renderViews();
+  }
+  // The Views list, at the top of the icons on the right: open one, add one, rename, delete, Save.
+  renderViews() {
+    this.panels?.refreshPicker("views");
+    const b = $('#rightbar [data-side="views"]');
+    if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, copy one, or Save`;
+    // the ⇄ button: back to the view you had open before (two "tabs" without the tab bar)
+    const swap = $("#viewSwap");
+    if (swap) {
+      const other = this.otherView();
+      swap.hidden = !other;
+      swap.querySelector("span").textContent = other || "";
+      swap.title = other ? `Switch to ${other} (you're on ${this.state.activeView}). Shortcut: Tab` : "";
+    }
+  }
+  // The view to swap to: the one open before this, or else the next one in the list.
+  otherView() {
+    const names = Object.keys(this.state.views || {});
+    if (names.length < 2) return "";
+    const last = lastView.get();
+    if (last && last !== this.state.activeView && names.includes(last)) return last;
+    return names[(names.indexOf(this.state.activeView) + 1) % names.length];
+  }
+  swapView() {
+    const other = this.otherView();
+    if (other) this.switchView(other);
+  }
+  viewSummary(v) {
+    const panes = v?.panes || [];
+    const syms = [...new Set(panes.map((p) => ticker(p.symbol || "")))].filter(Boolean);
+    return `${panes.length} chart${panes.length === 1 ? "" : "s"}${syms.length ? ` · ${syms.slice(0, 2).join(", ")}` : ""} ${panes.map((p) => p.tf).filter(Boolean).slice(0, 4).join(" ")}`;
+  }
+  renderViewsPanel(el) {
+    const names = Object.keys(this.state.views);
+    const ico = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+    const box = document.createElement("div");
+    box.className = "vp";
+    box.innerHTML = `<div class="vp-list">${names
+      .map(
+        (n) => `<div class="vp-row ${n === this.state.activeView ? "on" : ""}">
+          <button class="vp-name" data-view="${esc(n)}" title="Open ${esc(n)}"><b>${esc(n)}</b><span>${esc(this.viewSummary(this.state.views[n]))}</span></button>
+          <button class="vp-act" data-copy="${esc(n)}" title="Make a copy of ${esc(n)}">${ico('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>')}</button>
+          <button class="vp-act" data-rename="${esc(n)}" title="Rename ${esc(n)}">${ico('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/>')}</button>
+          ${names.length > 1 ? `<button class="vp-act" data-close="${esc(n)}" title="Delete ${esc(n)}">${ico('<path d="M6 6l12 12M18 6L6 18"/>')}</button>` : ""}
+        </div>`,
+      )
+      .join("")}</div>
+      <div class="pad vp-foot">
+        <button class="btn" data-add title="A new view starting from the charts you have now">+ New view</button>
+        <button class="btn primary owner-only" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>
+      </div>
+      <p class="hint-text pad">A view is a set of charts with their layout, timeframes and indicators. Changes to the open view stay with it.<span class="guest-only"> Your changes save by themselves.</span></p>`;
+    el.replaceChildren(box);
+    box.onclick = async (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      const d = t.dataset;
+      if (d.view) {
+        await this.switchView(d.view);
+        this.panels?.pickDone();
+      } else if (d.copy) this.copyView(d.copy);
+      else if (d.rename) this.renameView(d.rename);
+      else if (d.close) this.deleteView(d.close);
+      else if ("add" in d) this.addView();
+      else if ("save" in d) this.saveAndSync(t);
+    };
+  }
+  // Switching tabs changes nothing shared, so it isn't saved (another device would reload to it):
+  // only a change waiting to be saved goes out first.
+  async switchView(name) {
+    if (name === this.state.activeView || !this.state.views[name]) return;
+    if (this.saveTimer) await this.saveNow().catch(() => {});
+    this.captureView();
+    const v = this.state.views[name];
+    lastView.set(this.state.activeView);
+    this.state.activeView = name;
+    localView.set(name);
+    while (this.panes.length) this.panes.pop().destroy();
+    this.state.panes = structuredClone(v.panes || []);
+    this.state.active = v.active || 0;
+    this.state.gridSizes = v.sizes || null;
+    this.setLayout(v.layout || "1", false);
+    this.renderViews();
+  }
+  addView() {
+    const name = (prompt("Name this view (for example: NQ scalping)") || "").trim().slice(0, 40);
+    if (!name) return;
+    if (this.state.views[name]) return this.toast(`You already have a view called ${name}.`, "err");
+    this.captureView();
+    this.state.views[name] = structuredClone(this.state.views[this.state.activeView]);
+    this.state.activeView = name;
+    localView.set(name);
+    this.persist();
+    this.renderViews();
+    this.toast(`New view "${name}": change its charts, and they stay with this tab.`);
+  }
+  // A copy of a view (its charts, layout, timeframes and indicators) under a new name, opened.
+  copyView(name) {
+    let next = `${name} copy`;
+    for (let k = 2; this.state.views[next]; k++) next = `${name} copy ${k}`;
+    next = (prompt(`Name the copy of ${name}`, next) || "").trim().slice(0, 40);
+    if (!next) return;
+    if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
+    if (name === this.state.activeView) this.captureView();
+    const copy = structuredClone(this.state.views[name]);
+    for (const p of copy.panes || []) for (const x of p.indicators || []) x.uid = newUid();
+    this.state.views[next] = copy;
+    this.persist();
+    this.switchView(next);
+    this.panels?.pickDone();
+    this.toast(`Copied ${name} to "${next}", now open.`);
+  }
+  renameView(name) {
+    const next = (prompt("Rename this view", name) || "").trim().slice(0, 40);
+    if (!next || next === name) return;
+    if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
+    this.state.views = Object.fromEntries(Object.entries(this.state.views).map(([k, v]) => [k === name ? next : k, v]));
+    if (this.state.activeView === name) {
+      this.state.activeView = next;
+      localView.set(next);
+    }
+    this.persist();
+    this.renderViews();
+  }
+  deleteView(name) {
+    if (Object.keys(this.state.views).length < 2) return;
+    if (!confirm(`Delete the view "${name}"? Its charts go; your drawings and watchlists stay.`)) return;
+    const wasActive = this.state.activeView === name;
+    delete this.state.views[name];
+    if (wasActive) {
+      this.state.activeView = "";
+      this.switchView(Object.keys(this.state.views)[0]);
+    } else {
+      this.persist();
+      this.renderViews();
+    }
+  }
+  async saveAndSync(btn) {
+    try {
+      await this.saveNow();
+      const r = await api.post("/api/sync/save");
+      if (btn) {
+        btn.textContent = "Saved ✓";
+        setTimeout(() => (btn.textContent = "Save"), 2000);
+      }
+      this.toast(
+        r.folder
+          ? `Saved, and synced to ${r.folder}. Open Quant Terminal on another computer with the same folder and it picks up from here.`
+          : "Saved on this computer. To sync to your other computers, set a sync folder (OneDrive, Dropbox or Google Drive) in Settings.",
+        "",
+        6000,
+      );
+    } catch (e) {
+      this.toast(`Couldn't save: ${e.message}`, "err");
+    }
+  }
+
+  getDrawings(symbol) {
+    return structuredClone(this.state.drawings[symbol] || []);
+  }
+  saveDrawings(symbol, items) {
+    this.state.drawings[symbol] = items.map(
+      ({ id, type, points, text, color, rr }) => ({
+        id,
+        type,
+        points,
+        text,
+        color,
+        rr,
+      }),
+    );
+    for (const p of this.panes)
+      if (p.cfg.symbol === symbol && p.drawings.items !== items)
+        p.drawings.setItems(this.getDrawings(symbol));
+    this.persist();
+  }
+
+  // ---------- custom indicators ----------
+  async loadCustomIndicators() {
+    try {
+      const list = await api.get("/api/custom");
+      for (const c of list) await this.importCustom(c.file, c.mtime);
+    } catch {
+      /* none */
+    }
+  }
+  async importCustom(file, v = Date.now()) {
+    try {
+      const mod = await import(`/custom/${encodeURIComponent(file)}?v=${v}`);
+      return registerIndicator({
+        ...mod.default,
+        id: `custom:${file.replace(/\.js$/, "")}`,
+      });
+    } catch (e) {
+      this.toast(
+        `Custom indicator ${file} failed to load: ${e.message}`,
+        "err",
+      );
+      return null;
+    }
+  }
+
+  // ---------- layout ----------
+  setLayout(layout, save = true) {
+    const L = layoutOf(layout);
+    const count = L.count;
+    this.state.layout = L.id;
+    const grid = $("#grid");
+    grid.dataset.count = count;
+    const cfgs = this.panes.length
+      ? this.panes.map((p) => p.cfg)
+      : this.state.panes;
+    while (this.panes.length > count) this.panes.pop().destroy();
+    const tfs = ["1D", "4h", "1h", "15m", "1W", "5m", "30m", "2h"];
+    // Charts opened together (a view, or the page) are drawn together, once they all have their data
+    const together = allTogether(count - this.panes.length);
+    for (let i = 0; i < count; i++) {
+      if (this.panes[i]) continue;
+      const el = document.createElement("div");
+      el.className = "pane";
+      grid.appendChild(el);
+      // a new chart starts blank (no indicators) on the same symbol, another timeframe; a saved
+      // chart comes back with its own indicators
+      const base = cfgs[i] || {
+        ...structuredClone(cfgs[0] || {}),
+        tf: tfs[i % tfs.length],
+        indicators: [],
+        legendCollapsed: false,
+      };
+      const pane = new ChartPane(this, el, base);
+      this.panes.push(pane);
+      this.addGrip(pane);
+      pane.load({ together });
+    }
+    [...grid.children].forEach((el) => {
+      if (!this.panes.some((p) => p.el === el)) el.remove();
+    });
+    this.placePanes();
+    this.setActive(
+      this.panes[Math.min(this.state.active ?? 0, count - 1)] || this.panes[0],
+    );
+    this.paintLayoutBtn();
+    if (save) this.persist();
+  }
+
+  // The charts into the layout's grid, in their order (the first one is top left).
+  placePanes() {
+    const grid = $("#grid");
+    const layout = layoutOf(this.state.layout);
+    const css = gridCss(layout, this.gridSizes());
+    grid.style.gridTemplateColumns = css.columns;
+    grid.style.gridTemplateRows = css.rows;
+    grid.style.gridTemplateAreas = css.areas;
+    grid.append(...this.panes.map((p) => p.el)); // moving a chart keeps it as it is
+    this.panes.forEach((p, i) => (p.el.style.gridArea = String.fromCharCode(97 + i)));
+    this.addDividers(layout);
+  }
+
+  // How the dividers between this view's charts were dragged, if they were (for this layout).
+  gridSizes() {
+    const g = this.state.gridSizes;
+    return g && g.layout === layoutOf(this.state.layout).id ? g : null;
+  }
+
+  // Dividers between the charts: each chart has one on its right edge and one on its bottom edge
+  // where another chart sits next to it. Drag one to make the charts on either side wider or
+  // taller (mouse or finger); double-click it to make them all the same size again. Saved with
+  // the view.
+  addDividers(layout) {
+    const cols = layout.rows[0].split(" ").length,
+      rows = layout.rows.length;
+    const cells = cellsOf(layout);
+    this.panes.forEach((p, i) => {
+      p.el.querySelectorAll(":scope > .pane-split").forEach((x) => x.remove());
+      const [r, c, rs, cs] = cells[i] || [0, 0, 1, 1];
+      if (c + cs < cols) p.el.append(this.divider("x", c + cs));
+      if (r + rs < rows) p.el.append(this.divider("y", r + rs));
+    });
+  }
+  divider(axis, k) {
+    const el = document.createElement("div");
+    el.className = `pane-split ${axis}`;
+    el.title = "Drag to resize the charts, double-click to make them the same size";
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      const grid = $("#grid");
+      const px = (a) => getComputedStyle(grid)[a === "x" ? "gridTemplateColumns" : "gridTemplateRows"].split(" ").map(parseFloat);
+      const start = axis === "x" ? e.clientX : e.clientY,
+        tracks = px(axis);
+      document.body.classList.add(`resizing-${axis}`);
+      el.classList.add("on");
+      let next = null;
+      const move = (ev) => {
+        next = dragTracks(tracks, k, (axis === "x" ? ev.clientX : ev.clientY) - start);
+        grid.style[axis === "x" ? "gridTemplateColumns" : "gridTemplateRows"] = next.map((v) => `minmax(0, ${v}fr)`).join(" ");
+      };
+      const up = () => {
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+        document.body.classList.remove(`resizing-${axis}`);
+        el.classList.remove("on");
+        if (!next) return;
+        const other = axis === "x" ? "y" : "x";
+        const rest = normTracks(px(other)); // the other way as it is now
+        const old = this.gridSizes();
+        this.state.gridSizes = {
+          layout: layoutOf(this.state.layout).id,
+          cols: axis === "x" ? next : old?.cols || rest,
+          rows: axis === "y" ? next : old?.rows || rest,
+        };
+        this.persist();
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.state.gridSizes = null;
+      this.placePanes();
+      this.persist();
+    });
+    return el;
+  }
+
+  // A handle at the top of each chart: drag it onto another chart and the two swap places, so a
+  // 3-chart layout can be rearranged without changing the layout. Mouse and touch.
+  addGrip(pane) {
+    const grip = document.createElement("div");
+    grip.className = "pane-grip";
+    grip.title = "Drag onto another chart to swap their places";
+    grip.innerHTML = "<span></span><span></span><span></span><span></span><span></span><span></span>";
+    pane.el.appendChild(grip);
+    grip.addEventListener("pointerdown", (e) => {
+      if (this.panes.length < 2 || e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      pane.el.classList.add("dragging");
+      document.body.classList.add("pane-dragging");
+      let target = null;
+      const move = (ev) => {
+        const under = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".pane");
+        const t = this.panes.find((p) => p.el === under && p !== pane) || null;
+        if (t === target) return;
+        target?.el.classList.remove("drop-target");
+        target = t;
+        target?.el.classList.add("drop-target");
+      };
+      const end = (ev) => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", end);
+        grip.removeEventListener("pointercancel", end);
+        pane.el.classList.remove("dragging");
+        document.body.classList.remove("pane-dragging");
+        target?.el.classList.remove("drop-target");
+        if (target && ev.type === "pointerup") this.swapPanes(pane, target);
+      };
+      grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", end);
+      grip.addEventListener("pointercancel", end);
+    });
+  }
+
+  swapPanes(a, b) {
+    const i = this.panes.indexOf(a),
+      j = this.panes.indexOf(b);
+    if (i < 0 || j < 0 || i === j) return;
+    [this.panes[i], this.panes[j]] = [this.panes[j], this.panes[i]];
+    this.placePanes();
+    this.persist();
+  }
+
+  setActive(pane) {
+    if (!pane || this.active === pane) return;
+    this.active?.el.classList.remove("active");
+    this.active = pane;
+    pane.el.classList.add("active");
+    this.syncToolbar();
+    this.panels?.onActiveChange?.();
+  }
+
+  // A load meter: how much of each second the page was busy (Chrome counts it; elsewhere, a timer
+  // that runs late says the same). When this device falls behind (8 live charts on a phone), live
+  // candles are drawn less often (liveGap, up to every 4 s) until it catches up.
+  startLoadMeter() {
+    let due = performance.now() + 1000,
+      blocked = 0,
+      counted = false;
+    try {
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => (blocked += e.duration))).observe({ type: "longtask" });
+      counted = true;
+    } catch {
+      /* not this browser */
+    }
+    this.liveGap = 0;
+    setInterval(() => {
+      const late = performance.now() - due;
+      due = performance.now() + 1000;
+      const busy = counted ? blocked / 1000 : late > 150 ? 1 : late < 40 ? 0 : 0.3;
+      blocked = 0;
+      if (document.hidden) return;
+      if (busy > 0.5) this.liveGap = Math.min(4000, Math.max(500, this.liveGap * 2));
+      else if (busy < 0.2 && this.liveGap) this.liveGap = this.liveGap > 500 ? this.liveGap / 2 : 0;
+    }, 1000);
+  }
+
+  // Charts redo their indicators one at a time, a frame apart, so 8 live charts never freeze the
+  // screen together. A tab you can't see waits, and catches up when you look at it again.
+  queueRefresh(pane) {
+    (this.refreshQ ||= new Set()).add(pane);
+    if (this.refreshTimer || document.hidden) return;
+    const step = () => {
+      const next = this.refreshQ.values().next().value;
+      if (!next || document.hidden) return (this.refreshTimer = null);
+      this.refreshQ.delete(next);
+      next.refreshNow();
+      this.refreshTimer = setTimeout(step, 16);
+    };
+    this.refreshTimer = setTimeout(step, 0);
+    if (!this.refreshWake) {
+      this.refreshWake = true;
+      document.addEventListener("visibilitychange", () => {
+        const first = !document.hidden && this.refreshQ.values().next().value;
+        if (first) {
+          this.refreshQ.delete(first);
+          this.queueRefresh(first);
+        }
+      });
+    }
+  }
+
+  onPaneLoaded(pane) {
+    if (pane === this.active) {
+      this.syncToolbar();
+      this.panels?.onActiveChange?.();
+    }
+  }
+
+  // ---------- toolbar ----------
+  buildToolbar() {
+    // One timeframe button: a click opens every timeframe; on a phone, a swipe up or down on it
+    // steps through the common ones
+    $("#viewSwap").onclick = () => this.swapView();
+    $("#tfBtn").onclick = (e) => {
+      e.stopPropagation();
+      if (this.tfSwiped) return;
+      this.toggleTfMenu();
+    };
+    this.bindTfSwipe($("#tfBtn"));
+    $("#chartType").innerHTML = CHART_TYPES.map(
+      ([v, l]) => `<option value="${v}">${l}</option>`,
+    ).join("");
+    $("#chartType").onchange = (e) => {
+      this.active.cfg.type = e.target.value;
+      this.active.render(true);
+      this.persist();
+    };
+    $("#candleBtn").onclick = (e) => {
+      e.stopPropagation();
+      this.toggleCandleColors();
+    };
+    this.paintCandleBtn();
+    $("#symbolBtn").onclick = () => this.openSymbolSearch();
+    $("#indicatorsBtn").onclick = () => this.openIndicatorPicker();
+    $("#compareBtn").onclick = () =>
+      this.openSymbolSearch(
+        "",
+        (sym) => {
+          this.active.cfg.compare.push(sym);
+          this.persist();
+          this.active.load({ keepView: true });
+        },
+        "Compare with…",
+      );
+    $("#layoutBtn").onclick = (e) => {
+      e.stopPropagation();
+      this.toggleLayoutMenu();
+    };
+    $("#replayBtn").onclick = () => {
+      if (this.active.replay) return this.active.stopReplay();
+      this.setTool("replay-pick");
+      this.toast("Click the bar you want replay to start from.");
+    };
+    $("#alertBtn").onclick = () => this.panels.openAlertDialog();
+    $("#logBtn").onclick = () => {
+      this.active.cfg.log = !this.active.cfg.log;
+      this.active.render(false);
+      this.syncToolbar();
+      this.persist();
+    };
+    $("#snapBtn").onclick = () =>
+      this.active
+        .screenshot()
+        .toBlob((b) =>
+          download(
+            `${ticker(this.active.cfg.symbol)}-${this.active.cfg.tf}.png`,
+            b,
+          ),
+        );
+    $("#csvBtn").onclick = () => this.exportCsv();
+    $("#themeBtn").onclick = () => {
+      this.settings.theme = this.settings.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = this.settings.theme;
+      this.panes.forEach((p) => p.applyTheme());
+      this.panels.onTheme?.();
+      this.persist();
+    };
+    $("#settingsBtn").onclick = () => this.openSettings();
+  }
+
+  syncToolbar() {
+    const p = this.active;
+    if (!p) return;
+    $("#symbolLabel").textContent = ticker(p.cfg.symbol);
+    $("#symbolBtn").title =
+      `${p.cfg.symbol} — change symbol (or just start typing)`;
+    $("#tfLabel").textContent = p.cfg.tf;
+    $("#chartType").value = p.cfg.type;
+    $("#logBtn").classList.toggle("on", !!p.cfg.log);
+    $("#replayBtn").classList.toggle("on", !!p.replay);
+  }
+
+  setTf(tf) {
+    // Interval sync on: every chart in the layout takes the timeframe
+    for (const p of this.settings.syncInterval ? this.panes : [this.active]) {
+      if (p.cfg.tf === tf && p !== this.active) continue;
+      p.cfg.tf = tf;
+      p.load();
+    }
+    this.syncToolbar();
+    this.persist();
+  }
+
+  setSymbol(sym, pane = this.active) {
+    const targets = this.settings.syncSymbol ? this.panes : [pane];
+    for (const p of targets) {
+      p.cfg.symbol = sym;
+      p.cfg.compare = p.cfg.compare.filter((s) => s !== sym);
+      p.load();
+    }
+    this.syncToolbar();
+    this.persist();
+  }
+
+  // Drawing tools, from the pencil on the right: pick one and the panel goes back the way it was,
+  // so you draw on the whole chart. While a tool is on, the pencil shows it.
+  renderDrawPanel(el) {
+    const ico = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
+    const box = document.createElement("div");
+    box.className = "dp";
+    box.innerHTML = `<div class="dp-list">${TOOLS.map((t) => `<button data-tool="${t.id}" class="${t.id === this.tool ? "active" : ""}">${ico(t.icon)}<span>${t.label}</span></button>`).join("")}</div>
+      <h4 class="dp-h">The drawing you clicked</h4>
+      <div class="dp-list">
+        <button data-act="alert">${ico('<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/>')}<span>Alert when price crosses it</span></button>
+        <button data-act="delete">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Delete it (Delete key)</span></button>
+        <button data-act="clear">${ico('<path d="M5 5l14 14M19 5L5 19"/>')}<span>Remove every drawing on ${esc(ticker(this.active?.cfg.symbol || ""))}</span></button>
+      </div>
+      <label class="dp-keep"><input type="checkbox" data-keep ${this.settings.stayInDrawMode ? "checked" : ""}> Keep the tool after each drawing</label>
+      <p class="hint-text pad">Esc goes back to the cursor. Hold Shift for 45° lines, Ctrl to snap to a candle's open, high, low or close.</p>`;
+    el.replaceChildren(box);
+    box.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.tool) this.setTool(b.dataset.tool);
+      if (b.dataset.act === "alert") this.alertOnSelectedDrawing();
+      if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing()) this.toast("Click a drawing on the chart first, then this.");
+      if (b.dataset.act === "clear" && confirm(`Remove every drawing on ${ticker(this.active.cfg.symbol)}?`)) this.active.clearDrawings();
+      this.panels?.pickDone();
+    };
+    box.querySelector("[data-keep]").onchange = (e) => {
+      this.settings.stayInDrawMode = e.target.checked;
+      this.persist();
+    };
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    document.querySelectorAll(".dp [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+    const pen = $('#rightbar [data-side="draw"]');
+    if (pen) {
+      this.penIcon ??= pen.innerHTML;
+      const t = tool !== "cursor" && TOOL_BY_ID[tool];
+      pen.classList.toggle("tool-on", !!t);
+      pen.innerHTML = t ? `<svg viewBox="0 0 24 24">${t.icon}</svg>` : this.penIcon;
+      pen.title = t ? `Drawing: ${t.label}. Esc goes back to the cursor` : "Drawing tools";
+    }
+    for (const p of this.panes) p.setInteractive(tool === "cursor");
+    document.body.style.cursor = tool === "cursor" ? "" : "crosshair";
+  }
+
+  // ---------- modals ----------
+  modal(title, bodyHtml, { foot = "", wide = false } = {}) {
+    const card = $("#modalCard");
+    card.style.width = wide ? "min(780px, 96vw)" : "";
+    card.innerHTML = `<div class="modal-head"><span>${esc(title)}</span><button data-close title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="modal-body">${bodyHtml}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ""}`;
+    $("#modal").classList.remove("hidden");
+    card.querySelector("[data-close]").onclick = () => this.closeModal();
+    $("#modal").onmousedown = (e) => {
+      if (e.target.id === "modal") this.closeModal();
+    };
+    return card;
+  }
+  closeModal() {
+    $("#modal").classList.add("hidden");
+    $("#modalCard").innerHTML = "";
+  }
+
+  openSymbolSearch(initial = "", onPick = null, title = "Symbol search") {
+    const card = this.modal(
+      title,
+      `<input class="search-in" id="symQ" placeholder="BTC, AAPL, EURUSD, ^FTSE, VOD.L…" autocomplete="off" value="${esc(initial)}"><div class="list" id="symList"></div><div class="hint-text" style="margin-top:8px">Crypto: Binance (falls back to Coinbase and Kraken). US stocks and ETFs: Nasdaq. Forex: Kraken. Global indices, futures and non-US stocks use Yahoo symbols (YAHOO:^FTSE, YAHOO:GC=F) when Yahoo is reachable.</div>`,
+    );
+    const q = card.querySelector("#symQ"),
+      list = card.querySelector("#symList");
+    let sel = 0,
+      results = [],
+      timer;
+    const pick = (sym) => {
+      this.closeModal();
+      if (onPick) onPick(sym);
+      else this.setSymbol(sym);
+    };
+    const draw = () => {
+      list.innerHTML =
+        results
+          .map(
+            (r, i) =>
+              `<div class="item ${i === sel ? "sel" : ""}" data-i="${i}"><span><b>${esc(ticker(r.symbol))}</b> <span class="muted">${esc(r.name || "")}</span></span><span class="meta">${esc(r.type || "")} · ${esc(r.exchange || "")}</span></div>`,
+          )
+          .join("") ||
+        (q.value.trim()
+          ? `<div class="item" data-raw="1"><span>Open <b>${esc(q.value.trim().toUpperCase())}</b></span><span class="meta">press Enter</span></div>`
+          : "");
+    };
+    const run = async () => {
+      const v = q.value.trim();
+      if (!v) {
+        results = [];
+        draw();
+        return;
+      }
+      try {
+        results = await api.search(v);
+      } catch {
+        results = [];
+      }
+      if (q.value.trim() === v) {
+        sel = 0;
+        draw();
+      }
+    };
+    q.oninput = () => {
+      clearTimeout(timer);
+      timer = setTimeout(run, 180);
+    };
+    q.onkeydown = (e) => {
+      if (e.key === "ArrowDown") {
+        sel = Math.min(sel + 1, results.length - 1);
+        draw();
+        e.preventDefault();
+      }
+      if (e.key === "ArrowUp") {
+        sel = Math.max(sel - 1, 0);
+        draw();
+        e.preventDefault();
+      }
+      if (e.key === "Enter") pick(results[sel]?.symbol || q.value.trim());
+    };
+    list.onclick = (e) => {
+      const it = e.target.closest(".item");
+      if (!it) return;
+      pick(
+        it.dataset.raw ? q.value.trim() : results[Number(it.dataset.i)].symbol,
+      );
+    };
+    q.focus();
+    q.setSelectionRange(q.value.length, q.value.length);
+    if (initial) run();
+  }
+
+  openIndicatorPicker() {
+    const card = this.modal(
+      "Indicators",
+      `<input class="search-in" id="indQ" placeholder="Search ${INDICATORS.length} indicators…" autocomplete="off"><div class="list" id="indList"></div>`,
+      {
+        foot: `<span class="hint-text" style="margin-right:auto">No limit per chart. Write your own in the Indicator editor tab.</span>${this.panes.length > 1 ? '<button class="btn" data-every title="Add this chart\'s indicators, with their settings, to every other chart in this view">Copy to every chart</button>' : ""}<button class="btn" data-new>New custom indicator</button>`,
+      },
+    );
+    const q = card.querySelector("#indQ"),
+      list = card.querySelector("#indList");
+    const draw = () => {
+      const term = q.value.trim().toLowerCase();
+      const groups = {};
+      for (const d of INDICATORS) {
+        if (
+          term &&
+          !`${d.name} ${d.id} ${d.group}`.toLowerCase().includes(term)
+        )
+          continue;
+        (groups[d.group || "Other"] ||= []).push(d);
+      }
+      list.innerHTML = Object.entries(groups)
+        .map(
+          ([g, ds]) =>
+            `<div class="group">${esc(g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
+        )
+        .join("");
+    };
+    q.oninput = draw;
+    list.onclick = (e) => {
+      const it = e.target.closest("[data-id]");
+      if (!it) return;
+      const uid = this.active.addIndicator(it.dataset.id);
+      const anchor = (BY_ID[it.dataset.id].inputs || []).find((i) => i.type === "time");
+      if (anchor) {
+        this.closeModal();
+        this.pickAnchor(this.active, uid, anchor.key);
+      } else this.toast(`Added ${BY_ID[it.dataset.id].name}`);
+    };
+    card.querySelector("[data-new]").onclick = () => {
+      this.closeModal();
+      this.panels.showBottom("editor");
+    };
+    card.querySelector("[data-every]")?.addEventListener("click", () => {
+      const others = this.panes.filter((p) => p !== this.active);
+      const n = sameIndicators(others.map((p) => p.cfg), this.active.cfg);
+      for (const p of others) p.render(false);
+      this.persist();
+      this.closeModal();
+      this.toast(n ? `Every chart in this view now has this chart's ${this.active.cfg.indicators.length} indicators.` : "Every chart already has them.");
+    });
+    draw();
+    q.focus();
+  }
+
+  /** Wait for a click on the chart and anchor indicator `uid` there (Anchored VWAP). Escape keeps the current anchor. */
+  pickAnchor(pane, uid, key) {
+    this.pendingAnchor = { pane, uid, key };
+    this.setTool("anchor-pick");
+    this.toast("Click the bar to anchor it to.");
+  }
+
+  openIndicatorSettings(pane, ind) {
+    const def = BY_ID[ind.id];
+    // inputs can be grouped under headings, like Pine's `group =`
+    const fields = (def.inputs || [])
+      .map((i, k, all) => {
+        const head = i.group && i.group !== all[k - 1]?.group ? `<h4 class="form-sep">${esc(i.group)}</h4>` : "";
+        return head + this.inputField(pane, ind, i);
+      })
+      .join("");
+    // hidden outputs are alert signals, not drawn, so they get no colour
+    const colors = def.outputs
+      .filter((o) => !o.hidden)
+      .map(
+        (o) =>
+          `<label class="field">${esc(o.label)}<input data-c="${o.key}" type="color" value="${(ind.colors?.[o.key] || o.color).slice(0, 7)}"></label>`,
+      )
+      .join("");
+    this.indicatorSettingsCard(pane, ind, def, fields, colors);
+  }
+
+  inputField(pane, ind, i) {
+    const v = ind.params?.[i.key] ?? i.default;
+    if (i.type === "source") {
+      // Indicators on indicators: any output of another indicator on this chart can be the source.
+      const others = pane.cfg.indicators
+        .filter((x) => x.uid !== ind.uid && !String(x.params?.source || "").includes(ind.uid) && BY_ID[x.id]?.outputs.length)
+        .flatMap((x) => BY_ID[x.id].outputs.map((o) => [`ind:${x.uid}:${o.key}`, `${(/\(([^)]+)\)$/.exec(BY_ID[x.id].name)?.[1].split(" / ")[0] || BY_ID[x.id].name)} ${pane.indicatorParamsLabel(x)}: ${o.label}`]));
+      const price = ["close", "open", "high", "low", "hl2", "hlc3", "ohlc4", "hlcc4"].map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("");
+      const inds = others.map(([val, label]) => `<option value="${esc(val)}" ${val === v ? "selected" : ""}>${esc(label)}</option>`).join("");
+      return `<label class="field">${esc(i.label)}<select data-k="${i.key}"><optgroup label="Price">${price}</optgroup>${inds ? `<optgroup label="Another indicator">${inds}</optgroup>` : ""}</select></label>`;
+    }
+    if (i.type === "select")
+      return `<label class="field">${esc(i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("")}</select></label>`;
+    if (i.type === "time") {
+      const local = v ? new Date((v - new Date(v * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 16) : "";
+      return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${i.key}">Pick on chart</button></label>`;
+    }
+    return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${v}"></label>`;
+  }
+
+  indicatorSettingsCard(pane, ind, def, fields, colors) {
+    const card = this.modal(
+      def.name,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      {
+        foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
+      },
+    );
+    card.querySelector("[data-ok]").onclick = () => {
+      ind.params = {};
+      card.querySelectorAll("[data-k]").forEach((el) => {
+        ind.params[el.dataset.k] =
+          el.dataset.type === "time"
+            ? el.value
+              ? Math.floor(new Date(el.value).getTime() / 1000)
+              : 0
+            : el.dataset.type
+              ? Number(el.value)
+              : el.value;
+      });
+      ind.colors = {};
+      card.querySelectorAll("[data-c]").forEach((el) => {
+        ind.colors[el.dataset.c] = el.value;
+      });
+      ind.tf = card.querySelector("[data-tf]").value || undefined;
+      this.closeModal();
+      pane.render(false);
+      this.persist();
+    };
+    card.querySelectorAll("[data-pick]").forEach((b) => {
+      b.onclick = () => {
+        this.closeModal();
+        this.pickAnchor(pane, ind.uid, b.dataset.pick);
+      };
+    });
+    card.querySelector("[data-reset]").onclick = () => {
+      ind.params = {};
+      ind.colors = {};
+      this.closeModal();
+      pane.render(false);
+      this.persist();
+    };
+  }
+
+  async openSettings() {
+    const owner = !!this.me?.owner;
+    const [sync, notify] = await Promise.all([
+      owner ? api.get("/api/sync").catch(() => ({})) : {},
+      api.get("/api/notify").catch(() => ({})),
+    ]);
+    const me = this.me || {};
+    const account = me.signInNeeded
+      ? `<h4>You</h4><p class="hint-text">Signed in as <b>${esc(me.name || "you")}</b> on this device. <button class="btn small" id="sMyPw" type="button">Change my password</button> <button class="btn small" id="sSignOut" type="button">Sign out</button></p>
+        <p class="hint-text">${me.hasRecovery ? "Your recovery code lets you set a new password yourself on the sign-in page if you forget it." : '<b class="err-text">You have no recovery code yet.</b> Make one, so a forgotten password is never a problem.'} <button class="btn small" id="sRecovery" type="button">${me.hasRecovery ? "New recovery code" : "Make my recovery code"}</button></p>`
+      : "";
+    const peopleBit = owner
+      ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
+      : "";
+    const updates = owner
+      ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
+        <h4>Live data</h4><p class="hint-text">NinjaTrader on your other computers (the laptop): when this one has no live prices, charts take them from there. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>`
+      : "";
+    const s = this.settings;
+    const look = { ...LOOK_DEFAULTS, ...s.look };
+    const L = this.candleLook();
+    const card = this.modal(
+      "Settings",
+      `${account}${updates}<div class="form-grid">
+      <label class="field">Bars to load per chart<input id="sBars" type="number" min="200" max="${MAX_BARS}" step="100" value="${s.bars}"></label>
+      <label class="field">Time axis<select id="sUtc">${CHART_ZONES.map(([v, label]) => `<option value="${v}" ${(s.tz ?? (s.utc ? "UTC" : "")) === v ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+      <label class="field">Volume on the price chart<select id="sVol"><option value="1" ${s.volume ? "selected" : ""}>Show</option><option value="0" ${!s.volume ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">Bar close countdown<select id="sCountdown"><option value="1" ${s.countdown !== false ? "selected" : ""}>Show</option><option value="0" ${s.countdown === false ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">Clock on the charts (bottom left)<select id="sClock"><option value="1" ${s.clock !== false ? "selected" : ""}>Show</option><option value="0" ${s.clock === false ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
+      <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
+    </div><h4>Chart look</h4><div class="form-grid">
+      <label class="field">Up candles<input id="lUp" type="color" value="${L.up}"></label>
+      <label class="field">Down candles<input id="lDown" type="color" value="${L.down}"></label>
+      <label class="field">Up wicks<input id="lWickUp" type="color" value="${L.wickUp}"></label>
+      <label class="field">Down wicks<input id="lWickDown" type="color" value="${L.wickDown}"></label>
+      <label class="field">Background<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>Follow the theme</option><option value="1" ${look.bg ? "selected" : ""}>My colour</option></select></label>
+      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || "#131722"}"></label>
+      <label class="field">Grid lines<select id="lGrid">${[["both", "Both"], ["vert", "Vertical only"], ["horz", "Horizontal only"], ["none", "None"]].map(([v, t]) => `<option value="${v}" ${look.grid === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
+      <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
+    </div><h4>Alerts to my phone</h4><div class="form-grid">
+      <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
+    </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button> <button class="btn small" id="sBeep" type="button">Play the alert sound</button></p>
+    ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
+      <label class="field" style="grid-column:1/-1">Sync folder (OneDrive, Dropbox or Google Drive)<input id="sSyncDir" value="${esc(sync.folder || "")}" placeholder="${esc(sync.suggested || "C:\\Users\\you\\OneDrive\\Quant Terminal")}"></label>
+    </div><p class="hint-text">Save (above the charts) puts your views, watchlists, drawings, settings and alerts in this folder, and changes follow by themselves a few seconds later. Quant Terminal on another computer with the same folder picks up from there when it opens. ${sync.remote ? `Last saved there from ${esc(sync.remote.computer)}, ${new Date(sync.remote.savedAt).toLocaleString()}.` : "Nothing saved there yet."} Everything also stays in the <code>data</code> folder on this computer.</p>` : ""}
+    <h4>About the charts</h4><p class="hint-text">Charts drawn with <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a>, Copyright (c) 2026 <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView, Inc.</a>, under the Apache 2.0 licence.</p>`,
+      { foot: '<button class="btn" data-reset>My default look</button><button class="btn primary" data-ok>Save</button>' },
+    );
+    card.querySelector("#sSignOut")?.addEventListener("click", () => this.signOut());
+    card.querySelector("#sMyPw")?.addEventListener("click", () => this.changeMyPassword());
+    card.querySelector("#sRecovery")?.addEventListener("click", () => this.makeRecoveryCode());
+    card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
+    card.querySelector("#sOtherNt")?.addEventListener("click", () => this.openOtherNinjaTraders());
+    card.querySelector("#sBeep").onclick = () => {
+      this.beepedAt = 0;
+      this.beep();
+    };
+    card.querySelector("#sNotifyTest").onclick = () =>
+      api
+        .post("/api/webhook-test", { url: $("#sNotify").value.trim() })
+        .then(() => this.toast("Test sent. Check your phone."))
+        .catch((e) => this.toast(e.message, "err"));
+    card.querySelector("[data-reset]").onclick = () => {
+      s.look = { ...MY_LOOK };
+      this.closeModal();
+      this.persist();
+      this.paintCandleBtn();
+      { const together = allTogether(this.panes.length); this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true, together }); }); }
+    };
+    card.querySelector("[data-ok]").onclick = () => {
+      s.look = {
+        ...s.look,
+        up: $("#lUp").value,
+        down: $("#lDown").value,
+        wickUp: $("#lWickUp").value,
+        wickDown: $("#lWickDown").value,
+        bg: $("#lBgOn").value === "1" ? $("#lBg").value : "",
+        grid: $("#lGrid").value,
+        borders: $("#lBorders").value === "1",
+        wicks: $("#lWicks").value === "1",
+        priceLine: $("#lLine").value === "1",
+      };
+      Object.assign(s, {
+        bars: Math.max(200, Math.min(MAX_BARS, Number($("#sBars").value) || 3000)),
+        tz: $("#sUtc").value,
+        utc: $("#sUtc").value === "UTC",
+        volume: $("#sVol").value === "1",
+        stayInDrawMode: $("#sStay").value === "1",
+        syncCrosshair: $("#sSync").value === "1",
+        countdown: $("#sCountdown").value === "1",
+        clock: $("#sClock").value === "1",
+      });
+      const hook = $("#sNotify").value.trim();
+      if (hook !== (notify.webhook || ""))
+        api
+          .put("/api/notify", { webhook: hook })
+          .then((r) => this.toast(r.webhook ? "Every alert now goes to your phone too." : "Alerts no longer go to a phone link."))
+          .catch((e) => this.toast(e.message, "err"));
+      const dir = $("#sSyncDir")?.value.trim() ?? (sync.folder || "");
+      if (owner && dir !== (sync.folder || ""))
+        api
+          .put("/api/sync", { folder: dir })
+          .then((r) => this.toast(r.folder ? `Sync folder set: ${r.folder}` : "Sync folder cleared."))
+          .catch((e) => this.toast(e.message, "err"));
+      this.closeModal();
+      this.persist();
+      this.paintCandleBtn();
+      { const together = allTogether(this.panes.length); this.panes.forEach((p) => { p.applyTheme(); p.load({ keepView: true, together }); }); }
+    };
+  }
+
+  // Your own password: the one you use now, then the new one twice. Your other devices sign in
+  // again with the new one; this one stays signed in.
+  changeMyPassword() {
+    const card = this.modal(
+      "Change my password",
+      `<div class="form-grid">
+        <input type="text" autocomplete="username" value="${esc(this.me?.name || "")}" hidden>
+        <label class="field" style="grid-column:1/-1">Your password now<input id="mpNow" type="password" autocomplete="current-password"></label>
+        <label class="field">New password (8 or more characters)<input id="mpNew" type="password" autocomplete="new-password"></label>
+        <label class="field">The new one again<input id="mpAgain" type="password" autocomplete="new-password"></label>
+      </div><p class="hint-text" id="mpMsg">Your other phones and computers will ask for the new one. Forgot the one you use now? Sign out, then use <b>Forgot your password?</b> with your recovery code.${this.me?.owner ? " Or at the PC, open a terminal in the quant-terminal folder and run <code>node scripts/password.js</code>." : ""}</p>`,
+      { foot: '<button class="btn" data-close-x>Cancel</button><button class="btn primary" data-ok>Change it</button>' },
+    );
+    card.querySelector("[data-close-x]").onclick = () => this.closeModal();
+    card.querySelector("#mpNow").focus();
+    card.querySelector("[data-ok]").onclick = async () => {
+      const msg = card.querySelector("#mpMsg"),
+        now = card.querySelector("#mpNow").value,
+        pw = card.querySelector("#mpNew").value;
+      msg.classList.add("err-text");
+      if (pw.length < 8) return (msg.textContent = "The new password needs 8 or more characters.");
+      if (pw !== card.querySelector("#mpAgain").value) return (msg.textContent = "The two new ones don't match.");
+      try {
+        await api.post("/api/me/password", { current: now, password: pw });
+        this.closeModal();
+        this.toast("Your password is changed. Use the new one on your other devices.");
+      } catch (e) {
+        msg.textContent = e.message || "That didn't work. Try again.";
+      }
+    };
+  }
+
+  // A new recovery code (Settings > You), after your password: shown once, the old one stops working.
+  makeRecoveryCode() {
+    const card = this.modal(
+      this.me?.hasRecovery ? "New recovery code" : "Make my recovery code",
+      `<div class="form-grid">
+        <input type="text" autocomplete="username" value="${esc(this.me?.name || "")}" hidden>
+        <label class="field" style="grid-column:1/-1">Your password<input id="rcPw" type="password" autocomplete="current-password"></label>
+      </div><p class="hint-text" id="rcMsg">If you forget your password, the code lets you set a new one yourself on the sign-in page (<b>Forgot your password?</b>).${this.me?.hasRecovery ? " Your old code stops working." : ""}</p>`,
+      { foot: '<button class="btn" data-close-x>Cancel</button><button class="btn primary" data-ok>Show my code</button>' },
+    );
+    card.querySelector("[data-close-x]").onclick = () => this.closeModal();
+    card.querySelector("#rcPw").focus();
+    card.querySelector("[data-ok]").onclick = async () => {
+      const msg = card.querySelector("#rcMsg");
+      try {
+        const { recoveryCode } = await api.post("/api/me/recovery", { password: card.querySelector("#rcPw").value });
+        this.me = { ...this.me, hasRecovery: true };
+        const done = this.modal(
+          "Your recovery code",
+          `<p class="hint-text">Save it now somewhere safe: a screenshot, your notes or your password manager. It's shown only this once.</p>
+          <div class="recovery-code" tabindex="0">${esc(recoveryCode)}</div>`,
+          { foot: '<button class="btn" data-copy>Copy it</button><button class="btn primary" data-close-x>I\'ve saved it</button>' },
+        );
+        done.querySelector("[data-close-x]").onclick = () => this.closeModal();
+        done.querySelector("[data-copy]").onclick = (e) =>
+          navigator.clipboard
+            .writeText(recoveryCode)
+            .then(() => (e.target.textContent = "Copied"))
+            .catch(() => getSelection().selectAllChildren(done.querySelector(".recovery-code")));
+      } catch (e) {
+        msg.classList.add("err-text");
+        msg.textContent = e.message || "That didn't work. Try again.";
+      }
+    };
+  }
+
+  async signOut() {
+    if (this.saveTimer) await this.saveNow().catch(() => {});
+    await api.post("/api/logout").catch(() => {});
+    location.replace("/login.html");
+  }
+
+  // ---------- People: who else can sign in (yours alone) ----------
+  // Each person gets their own views, drawings, watchlists, settings and alerts, starting from a
+  // copy of the built-in views. They never get your live NinjaTrader data, order book, keys, files
+  // or sync folder: the server keeps all of that to you.
+  async openPeople(note = "") {
+    let d;
+    try {
+      d = await api.get("/api/people");
+    } catch (e) {
+      return this.toast(e.message, "err");
+    }
+    const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "not yet");
+    const where = d.addresses?.length
+      ? d.addresses.map((a) => `<code>${esc(a)}</code>`).join(" or ")
+      : "your Tailscale address (set up phone access first: <code>node scripts/remote.js setup</code>)";
+    const own = d.owner
+      ? `<p class="hint-text">You sign in as <b>${esc(d.owner.name)}</b>. <button class="btn small" data-ownpw type="button">Change your password</button></p>`
+      : `<p class="hint-text">First, your own name and password. Once you add someone, every device signs in once (this one stays signed in), and you'd use these.</p>
+        <div class="form-grid"><label class="field">Your name<input id="pOwnName" autocomplete="username" maxlength="40" value="${esc(OWNER_NAME)}"></label>
+        <label class="field">Your password (8 or more characters)<input id="pOwnPw" type="password" autocomplete="new-password"></label></div>
+        <div class="row-flex"><button class="btn primary" data-own type="button">Save me</button></div>`;
+    const rows = d.people.length
+      ? d.people
+          .map(
+            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· ${x.waiting ? "hasn't chosen their own password yet" : `last on ${esc(when(x.lastSeen))}${x.hasRecovery ? "" : " · no recovery code yet"}`}</span></span><span class="row-flex"><button class="btn small" data-pw="${esc(x.id)}" data-name="${esc(x.name)}" type="button">New password</button><button class="btn small danger" data-rm="${esc(x.id)}" data-name="${esc(x.name)}" type="button">Remove</button></span></div></div>`,
+          )
+          .join("")
+      : '<p class="hint-text">Nobody else yet.</p>';
+    const card = this.modal(
+      "People and sign-in",
+      `${note ? `<div class="people-note">${note}</div>` : ""}<h4>You</h4>${own}
+      <h4>People</h4>${rows}
+      ${d.owner ? `<h4>Add someone</h4><div class="form-grid">
+        <label class="field">Their name<input id="pName" maxlength="40" autocomplete="off"></label>
+        <label class="field">A password for them<span class="row-flex"><input id="pPw" autocomplete="off" spellcheck="false" style="flex:1"><button class="btn small" data-make type="button" title="Make a strong password">Make one</button></span></label>
+      </div><div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>` : ""}
+      <h4>How they get in</h4>
+      <ol class="hint-text people-steps">
+        <li>Share this PC with them in Tailscale: open <code>login.tailscale.com/admin/machines</code>, click <b>…</b> next to this PC, then <b>Share…</b>, and send them the invite. Share only this PC, not your cloud copy.</li>
+        <li>They install Tailscale on their phone or computer, sign in with their own account and accept the invite.</li>
+        <li>They open ${where} and sign in with the name and password you gave them. Then they choose their own password and save their recovery code: a forgotten password is theirs to sort out from then on, on the sign-in page. On a phone, Chrome's "Add to Home screen" makes it an app.</li>
+      </ol>
+      <p class="hint-text">They see futures about 10 minutes delayed and no order book, even while your bridge is on: your NinjaTrader data is licensed to you. Remove someone and they're signed out at once; their saved charts stay in <code>data/people</code> until you delete that folder.</p>`,
+      { wide: true },
+    );
+    const again = (msg) => this.openPeople(msg);
+    const fail = (e) => this.toast(e.message, "err");
+    card.querySelector("[data-own]")?.addEventListener("click", () =>
+      api
+        .put("/api/people/owner", { name: $("#pOwnName").value.trim(), password: $("#pOwnPw").value })
+        .then(() => again("Saved. Now add someone below."))
+        .catch(fail),
+    );
+    card.querySelector("[data-ownpw]")?.addEventListener("click", () => this.changeMyPassword());
+    card.querySelector("[data-make]")?.addEventListener("click", () => ($("#pPw").value = makePassword()));
+    card.querySelector("[data-add]")?.addEventListener("click", () => {
+      const name = $("#pName").value.trim(),
+        password = $("#pPw").value;
+      api
+        .post("/api/people", { name, password })
+        .then(async () => {
+          this.me = await api.get("/api/me").catch(() => ({ ...this.me, signInNeeded: true }));
+          again(`Added <b>${esc(name)}</b>. Send them the address below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It works once: at their first sign-in they choose their own password and get a recovery code, so if they forget it they set a new one themselves, without you.`);
+        })
+        .catch(fail);
+    });
+    card.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.pw) {
+        const pw = makePassword();
+        if (!confirm(`Give ${b.dataset.name} a new password? Only needed if they've lost their recovery code too. They're signed out everywhere until they use it.`)) return;
+        api
+          .patch(`/api/people/${encodeURIComponent(b.dataset.pw)}`, { password: pw })
+          .then(() => again(`${esc(b.dataset.name)}'s new password: <code>${esc(pw)}</code>. Send it to them; it isn't shown again. It works once: when they sign in with it they choose their own and get a new recovery code.`))
+          .catch(fail);
+      } else if (b.dataset.rm) {
+        if (!confirm(`Remove ${b.dataset.name}? They're signed out at once. Their saved charts stay in the data/people folder.`)) return;
+        api
+          .del(`/api/people/${encodeURIComponent(b.dataset.rm)}`)
+          .then(() => again(`${esc(b.dataset.name)} can't sign in any more.`))
+          .catch(fail);
+      }
+    };
+  }
+
+  // ---------- NinjaTrader on your other computers (yours alone) ----------
+  // A computer sharing its NinjaTrader (node scripts/share-ninjatrader.js there) shows a code; pasted
+  // here, this Quant Terminal uses that computer's live prices whenever its own NinjaTrader has none,
+  // and your cloud copy uses them while the PC is off.
+  async openOtherNinjaTraders(note = "") {
+    let list;
+    try {
+      list = await api.get("/api/ninjatrader/others");
+    } catch (e) {
+      return this.toast(e.message, "err");
+    }
+    const rows = list.length
+      ? list
+          .map(
+            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· ${x.answering ? "answering" : `not answering now${x.reason ? `: ${esc(x.reason)}` : ""}`}</span></span><button class="btn small danger" data-rm="${esc(x.url)}" data-name="${esc(x.name)}" type="button">Remove</button></div></div>`,
+          )
+          .join("")
+      : '<p class="hint-text">None yet.</p>';
+    const card = this.modal(
+      "NinjaTrader on your other computers",
+      `${note ? `<div class="people-note">${note}</div>` : ""}${rows}
+      <h4>Add one</h4>
+      <ol class="hint-text people-steps">
+        <li>On that computer (the laptop): NinjaTrader 8 with the Quant Terminal add-on, Tailscale signed in with your account, and Quant Terminal running.</li>
+        <li>There, in a terminal in the quant-terminal folder: <code>node scripts/share-ninjatrader.js</code>. It shows a code starting <code>QTNT-</code>.</li>
+        <li>Paste the code here.</li>
+      </ol>
+      <div class="form-grid"><label class="field" style="grid-column:1/-1">The code<input id="ntCode" autocomplete="off" spellcheck="false" placeholder="QTNT-…"></label></div>
+      <div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>
+      <p class="hint-text">One NinjaTrader login streams to one computer at a time: whichever computer you're logged in on, the charts follow it within about 10 seconds. This computer's own NinjaTrader comes first when it has prices. People you let in still get delayed data only.</p>`,
+      { wide: true },
+    );
+    card.querySelector("[data-add]").onclick = () =>
+      api
+        .post("/api/ninjatrader/others", { code: card.querySelector("#ntCode").value })
+        .then((r) => this.openOtherNinjaTraders(r.answering ? `Added <b>${esc(r.name)}</b>: it's answering.` : `Added <b>${esc(r.name)}</b>. It isn't answering right now (off, asleep, or Quant Terminal not running there); it's used as soon as it does.`))
+        .catch((e) => this.toast(e.message, "err"));
+    card.onclick = (e) => {
+      const b = e.target.closest("button[data-rm]");
+      if (!b || !confirm(`Stop using NinjaTrader on ${b.dataset.name}?`)) return;
+      api
+        .del(`/api/ninjatrader/others?url=${encodeURIComponent(b.dataset.rm)}`)
+        .then(() => this.openOtherNinjaTraders(`Removed ${esc(b.dataset.name)}.`))
+        .catch((x) => this.toast(x.message, "err"));
+    };
+  }
+
+  // ---------- candle colours (the two-candle button on the toolbar) ----------
+  // One click on a preset, or your own colours, and every chart changes at once. Saved with your
+  // settings, so it syncs like everything else.
+  candleLook() {
+    const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    return chartLook(this.settings.look, { up: css("--up"), down: css("--down"), bg: css("--bg") });
+  }
+
+  paintCandleBtn() {
+    const btn = $("#candleBtn");
+    if (!btn) return;
+    const L = this.candleLook();
+    const set = (sel, prop, v) => btn.querySelector(sel)?.style.setProperty(prop, v);
+    set(".b-up", "fill", L.up);
+    set(".b-up", "stroke", L.up);
+    set(".w-up", "stroke", L.wickUp);
+    set(".b-down", "fill", L.down);
+    set(".b-down", "stroke", L.down);
+    set(".w-down", "stroke", L.wickDown);
+  }
+
+  // rebuild: redraw the box too (not while a colour picker is open in it, which that would close)
+  setCandleLook(change, rebuild = true) {
+    this.settings.look = { ...LOOK_DEFAULTS, ...this.settings.look, ...change };
+    this.paintCandleBtn();
+    this.persist();
+    if (rebuild) this.renderCandlePop?.();
+    else this.markCandlePreset?.();
+    // colour pickers fire on every move: redraw the charts once per frame
+    if (this.lookFrame) return;
+    this.lookFrame = requestAnimationFrame(() => {
+      this.lookFrame = null;
+      this.panes.forEach((p) => p.applyTheme());
+    });
+  }
+
+  toggleCandleColors() {
+    const old = document.querySelector(".candle-pop");
+    if (old) return this.closeCandleColors();
+    const pop = document.createElement("div");
+    pop.className = "candle-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Candle colours");
+    document.body.appendChild(pop);
+    const mini = (p) =>
+      `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v18" style="stroke:${p.wickUp}"/><rect x="5.5" y="7" width="5" height="10" rx="1" style="fill:${p.up};stroke:${p.up}"/><path d="M16 4v16" style="stroke:${p.wickDown}"/><rect x="13.5" y="9" width="5" height="8" rx="1" style="fill:${p.down};stroke:${p.down}"/></svg>`;
+    const presetNow = () => {
+      const L = this.candleLook();
+      return presetOf({ up: L.up, down: L.down, wickUp: L.wickUp, wickDown: L.wickDown });
+    };
+    this.markCandlePreset = () => {
+      const current = presetNow();
+      pop.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("on", +b.dataset.preset === current));
+    };
+    this.renderCandlePop = () => {
+      const L = this.candleLook();
+      const look = this.settings.look || {};
+      const current = presetNow();
+      pop.innerHTML = `<div class="cp-head">Candle colours<span class="muted">every chart</span></div>
+        <div class="cp-presets">${CANDLE_PRESETS.map((p, i) => `<button type="button" data-preset="${i}" class="${i === current ? "on" : ""}" title="${esc(p.name)}">${mini(p)}<span>${esc(p.name)}</span></button>`).join("")}</div>
+        <div class="cp-own"><span class="muted">Your own</span>
+          <label>Up<input type="color" data-k="up" value="${L.up}"></label>
+          <label>wick<input type="color" data-k="wickUp" value="${L.wickUp}"></label>
+          <label>Down<input type="color" data-k="down" value="${L.down}"></label>
+          <label>wick<input type="color" data-k="wickDown" value="${L.wickDown}"></label>
+        </div>
+        <div class="cp-row"><label><input type="checkbox" data-t="wicks" ${L.wicks ? "checked" : ""}> Wicks</label><label><input type="checkbox" data-t="borders" ${L.borders ? "checked" : ""}> Borders</label>${look.borders ? `<label>Up border<input type="color" data-k="borderUp" value="${L.borderUp}"></label><label>Down<input type="color" data-k="borderDown" value="${L.borderDown}"></label>` : ""}</div>
+        <div class="cp-row cp-hide"><label title="Hide the chart's own candles, for example when an indicator draws its own (LinReg Candles)"><input type="checkbox" data-show-candles ${this.settings.hideCandles ? "" : "checked"}> Standard candles</label></div>`;
+      pop.querySelectorAll("[data-preset]").forEach((b) => {
+        b.onclick = () => {
+          const { name, ...colours } = CANDLE_PRESETS[+b.dataset.preset];
+          this.setCandleLook({ ...colours, borderUp: "", borderDown: "" });
+        };
+      });
+      pop.querySelectorAll("input[data-k]").forEach((inp) => {
+        inp.oninput = () => this.setCandleLook({ [inp.dataset.k]: inp.value }, false);
+      });
+      pop.querySelectorAll("input[data-t]").forEach((inp) => {
+        inp.onchange = () => this.setCandleLook({ [inp.dataset.t]: inp.checked });
+      });
+      pop.querySelector("[data-show-candles]").onchange = (e) => {
+        this.settings.hideCandles = !e.target.checked;
+        this.persist();
+        for (const p of this.panes) p.showCandles();
+      };
+    };
+    this.renderCandlePop();
+    this.candlePopOff = popUnder(pop, $("#candleBtn"), () => this.closeCandleColors());
+  }
+
+  closeCandleColors() {
+    document.querySelector(".candle-pop")?.remove();
+    this.renderCandlePop = this.markCandlePreset = null;
+    this.candlePopOff?.();
+    this.candlePopOff = null;
+  }
+
+  // Every timeframe in one menu, for the chart you're on: seconds, minutes, day, week, month, year.
+  toggleTfMenu() {
+    if (document.querySelector(".tf-pop")) return this.closeTfMenu();
+    const p = this.active;
+    if (!p) return;
+    const pop = document.createElement("div");
+    pop.className = "tf-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Timeframes");
+    const btn = (tf, text, title) =>
+      `<button type="button" data-tf="${tf}" class="${tf === p.cfg.tf ? "on" : ""}" title="${esc(title)}">${esc(text)}</button>`;
+    pop.innerHTML = `<div class="tp-head">Timeframe<span class="muted">this chart</span></div>
+      ${TF_MENU.map(([name, items]) => `<div class="tp-row"><span class="tp-name">${name}</span><div class="tp-btns">${items
+        .map(([tf, n, title]) => btn(tf, n, `${title} (${tf})`))
+        .join("")}</div></div>`).join("")}
+      <div class="tp-any"><input class="in" data-any placeholder="Any: 7m, 90s, 3D, 15 min" title="Type any timeframe, then Enter: 30s, 7m, 2h, 3D, 2W, 1Y, or words: 15 min, week"><button type="button" class="btn small" data-go>Go</button></div>
+      <p class="tp-note">Second charts on futures come from NinjaTrader (BRIDGE ON). On a phone, swipe up or down on the timeframe button to step through 1m to 1M.</p>`;
+    const typed = () => {
+      // typed in plain words too: "15 min", "30 sec", "2 hours", "week", "year"
+      const v = normTf(pop.querySelector("[data-any]").value);
+      if (!v) return;
+      try {
+        parseTf(v);
+        this.closeTfMenu();
+        this.setTf(v);
+      } catch (err) {
+        this.toast(err.message, "err");
+      }
+    };
+    pop.onclick = (e) => {
+      if (e.target.closest("[data-go]")) return typed();
+      const tf = e.target.closest("[data-tf]")?.dataset.tf;
+      if (!tf) return;
+      this.closeTfMenu();
+      this.setTf(tf);
+    };
+    pop.querySelector("[data-any]").onkeydown = (e) => {
+      if (e.key === "Enter") typed();
+    };
+    document.body.appendChild(pop);
+    this.tfPopOff = popUnder(pop, $("#tfBtn"), () => this.closeTfMenu());
+  }
+
+  closeTfMenu() {
+    document.querySelector(".tf-pop")?.remove();
+    this.tfPopOff?.();
+    this.tfPopOff = null;
+  }
+
+  // On a phone: swipe up or down on the timeframe button to step through 1m, 3m, 5m ... 1M. A
+  // small wheel under it shows where you'll land; the chart changes when you let go. Up goes to
+  // longer timeframes, down to shorter.
+  bindTfSwipe(btn) {
+    const STEP = 26; // finger travel per timeframe, in pixels
+    let y0 = null,
+      from = 0,
+      at = 0,
+      moved = false,
+      wheel = null;
+    btn.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 1 || !this.active) return;
+        y0 = e.touches[0].clientY;
+        moved = false;
+        from = at = tfWheelIndex(TF_QUICK, this.active.cfg.tf);
+      },
+      { passive: true },
+    );
+    btn.addEventListener(
+      "touchmove",
+      (e) => {
+        if (y0 == null) return;
+        const dy = e.touches[0].clientY - y0;
+        if (!moved && Math.abs(dy) < 8) return;
+        e.preventDefault(); // the page doesn't scroll while you pick
+        if (!moved) {
+          moved = true;
+          this.closeTfMenu();
+          wheel = document.createElement("div");
+          wheel.className = "tf-wheel";
+          wheel.innerHTML = `<div class="tw-track">${TF_QUICK.map((t) => `<div>${t}</div>`).join("")}</div>`;
+          document.body.appendChild(wheel);
+          const r = btn.getBoundingClientRect();
+          wheel.style.top = `${Math.round(r.bottom + 4)}px`;
+          wheel.style.left = `${Math.round(Math.max(4, r.left + r.width / 2 - wheel.offsetWidth / 2))}px`;
+        }
+        at = Math.max(0, Math.min(TF_QUICK.length - 1, from + Math.round(-dy / STEP)));
+        const track = wheel.firstElementChild;
+        track.style.transform = `translateY(${(2 - at) * 30}px)`;
+        [...track.children].forEach((d, i) => d.classList.toggle("on", i === at));
+        $("#tfLabel").textContent = TF_QUICK[at];
+      },
+      { passive: false },
+    );
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null;
+      wheel?.remove();
+      wheel = null;
+      if (!moved) return;
+      this.tfSwiped = true; // the tap that ends a swipe doesn't open the menu
+      setTimeout(() => (this.tfSwiped = false), 400);
+      if (TF_QUICK[at] !== this.active?.cfg.tf) this.setTf(TF_QUICK[at]);
+      else this.syncToolbar();
+    };
+    btn.addEventListener("touchend", end);
+    btn.addEventListener("touchcancel", end);
+  }
+
+  // ---------- layout menu: every layout from 1 to 8 charts, and what the charts share ----------
+  paintLayoutBtn() {
+    const L = layoutOf(this.state.layout);
+    const b = $("#layoutBtn");
+    if (!b) return;
+    b.innerHTML = layoutIcon(L);
+    b.title = `Chart layout: ${L.name}. Click for every layout and the sync settings`;
+  }
+
+  toggleLayoutMenu() {
+    if (document.querySelector(".layout-pop")) return this.closeLayoutMenu();
+    const pop = document.createElement("div");
+    pop.className = "layout-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Chart layout");
+    const render = () => {
+      const cur = layoutOf(this.state.layout).id;
+      const rows = [];
+      for (let n = 1; n <= 8; n++) {
+        const ls = LAYOUTS.filter((l) => l.count === n);
+        rows.push(`<div class="lp-row"><span class="lp-n">${n}</span><div class="lp-btns">${ls
+          .map((l) => `<button type="button" data-layout="${l.id}" class="${l.id === cur ? "on" : ""}" title="${esc(l.name)}">${layoutIcon(l)}</button>`)
+          .join("")}</div></div>`);
+      }
+      pop.innerHTML = `${rows.join("")}<div class="lp-sync"><div class="lp-head">Sync in layout</div>${SYNC.map(
+        ([k, label, tip]) => `<label class="lp-toggle"><span>${label} <i class="lp-info" title="${esc(tip)}">i</i></span><input type="checkbox" data-sync="${k}" ${this.settings[k] ? "checked" : ""}><b aria-hidden="true"></b></label>`,
+      ).join("")}</div>`;
+    };
+    render();
+    pop.onclick = (e) => {
+      const id = e.target.closest("[data-layout]")?.dataset.layout;
+      if (!id) return;
+      this.setLayout(id);
+      render();
+    };
+    pop.onchange = (e) => {
+      const k = e.target.dataset.sync;
+      if (!k) return;
+      this.settings[k] = e.target.checked;
+      if (k === "syncCrosshair" && !e.target.checked) this.panes.forEach((p) => p.chart.clearCrosshairPosition());
+      this.persist();
+    };
+    document.body.appendChild(pop);
+    this.layoutPopOff = popUnder(pop, $("#layoutBtn"), () => this.closeLayoutMenu());
+  }
+
+  closeLayoutMenu() {
+    document.querySelector(".layout-pop")?.remove();
+    this.layoutPopOff?.();
+    this.layoutPopOff = null;
+  }
+
+  // Time and Date range sync: when you scroll or zoom one chart yourself, the others follow. Time
+  // lines up the right edge on the same moment and keeps each chart's zoom; Date range shows the
+  // same stretch of time on every chart. Charts moved this way don't pass it on.
+  onPaneScroll(src, r) {
+    const s = this.settings;
+    if (!r || (!s.syncTime && !s.syncRange) || this.panes.length < 2 || !src.shown.length) return;
+    if (performance.now() - (src.userAt || -1e9) > 800) return; // new bars and loading move charts too
+    const left = src.timeOfLogical(r.from),
+      right = src.timeOfLogical(r.to);
+    for (const p of this.panes) {
+      if (p === src || !p.shown.length || p.replay) continue;
+      const ts = p.chart.timeScale();
+      const to = p.logicalOf(right);
+      if (s.syncRange) ts.setVisibleLogicalRange({ from: p.logicalOf(left), to });
+      else {
+        const cur = ts.getVisibleLogicalRange();
+        if (cur) ts.setVisibleLogicalRange({ from: to - (cur.to - cur.from), to });
+      }
+    }
+  }
+
+  clearSyncedCrosshair(src) {
+    for (const pane of this.panes) if (pane !== src) pane.chart.clearCrosshairPosition();
+  }
+
+  syncCrosshair(src, p) {
+    const utc = src.timeOfLogical(p.logical);
+    for (const pane of this.panes) {
+      if (pane === src || !pane.shown.length) continue;
+      const l = pane.logicalOf(utc);
+      const i = Math.max(0, Math.min(pane.shown.length - 1, Math.round(l)));
+      const b = pane.shown[i];
+      if (b) pane.chart.setCrosshairPosition(b.close, pane.times[i], pane.main);
+    }
+  }
+
+  exportCsv() {
+    const p = this.active;
+    const extra = {};
+    for (const ind of p.cfg.indicators) {
+      const def = BY_ID[ind.id];
+      const res = p.indResults[ind.uid] || {};
+      for (const o of def?.outputs || [])
+        if (Array.isArray(res[o.key])) extra[`${ind.id}_${o.key}`] = res[o.key];
+    }
+    const f = {
+      time: "unix+iso",
+      pattern: "YYYY-MM-DD HH:mm:ss",
+      utc: true,
+      delimiter: ",",
+      decimals: null,
+      decimalComma: false,
+      header: true,
+      off: [],
+      ...this.settings.csv,
+    };
+    const cols = ["open", "high", "low", "close", "volume", ...Object.keys(extra)];
+    const opt = (v, label, cur) =>
+      `<option value="${esc(v)}" ${String(cur) === v ? "selected" : ""}>${esc(label)}</option>`;
+    const card = this.modal(
+      "Export chart data (CSV)",
+      `<div class="form-grid">
+      <label class="field">Time<select id="cTime">${opt("unix+iso", "Unix seconds and ISO", f.time)}${opt("unix", "Unix seconds", f.time)}${opt("unixms", "Unix milliseconds", f.time)}${opt("iso", "ISO (2026-11-24T14:30:00Z)", f.time)}${opt("custom", "My own pattern", f.time)}</select></label>
+      <label class="field">Pattern<input id="cPat" value="${esc(f.pattern)}" placeholder="DD/MM/YYYY HH:mm"></label>
+      <label class="field">Pattern time zone<select id="cUtc">${opt("1", "UTC", f.utc ? "1" : "0")}${opt("0", "My local time", f.utc ? "1" : "0")}</select></label>
+      <label class="field">Separator<select id="cDelim">${opt(",", "Comma ,", f.delimiter)}${opt(";", "Semicolon ;", f.delimiter)}${opt("\t", "Tab", f.delimiter)}${opt("|", "Pipe |", f.delimiter)}</select></label>
+      <label class="field">Decimals<input id="cDec" type="number" min="0" max="12" value="${f.decimals ?? ""}" placeholder="As is"></label>
+      <label class="field">Decimal mark<select id="cComma">${opt("0", "Point 1234.5", f.decimalComma ? "1" : "0")}${opt("1", "Comma 1234,5", f.decimalComma ? "1" : "0")}</select></label>
+      <label class="field">Header row<select id="cHead">${opt("1", "Yes", f.header ? "1" : "0")}${opt("0", "No", f.header ? "1" : "0")}</select></label>
+    </div><h4>Columns</h4><div class="row-flex" style="flex-wrap:wrap;gap:6px 16px">${cols.map((k) => `<label class="hint-text"><input type="checkbox" data-col="${esc(k)}" ${f.off.includes(k) ? "" : "checked"}> ${esc(k)}</label>`).join("")}</div>
+    <p class="hint-text">Pattern tokens: YYYY YY MM DD HH mm ss. Put the separator inside the pattern (YYYY.MM.DD,HH:mm) to get separate date and time columns, the way MetaTrader writes them. Your choices are remembered.</p>`,
+      { foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Download</button>' },
+    );
+    card.querySelector("[data-reset]").onclick = () => {
+      delete this.settings.csv;
+      this.persist();
+      this.closeModal();
+      this.exportCsv();
+    };
+    card.querySelector("[data-ok]").onclick = () => {
+      const dec = $("#cDec").value;
+      const off = [...card.querySelectorAll("[data-col]")].filter((el) => !el.checked).map((el) => el.dataset.col);
+      this.settings.csv = {
+        time: $("#cTime").value,
+        pattern: $("#cPat").value || "YYYY-MM-DD HH:mm:ss",
+        utc: $("#cUtc").value === "1",
+        delimiter: $("#cDelim").value,
+        decimals: dec === "" ? null : Math.max(0, Math.min(12, Number(dec))),
+        decimalComma: $("#cComma").value === "1",
+        header: $("#cHead").value === "1",
+        off,
+      };
+      this.persist();
+      const ext = this.settings.csv.delimiter === "\t" ? "tsv" : "csv";
+      download(
+        `${ticker(p.cfg.symbol)}-${p.cfg.tf}.${ext}`,
+        toCsv(p.shown, extra, { ...this.settings.csv, columns: cols.filter((k) => !off.includes(k)) }),
+      );
+      this.closeModal();
+    };
+  }
+
+  // ---------- keys ----------
+  bindKeys() {
+    document.addEventListener("keydown", (e) => {
+      const typing = /INPUT|TEXTAREA|SELECT/.test(
+        document.activeElement?.tagName,
+      );
+      if (e.key === "Escape") {
+        if (!$("#modal").classList.contains("hidden")) return this.closeModal();
+        if (this.tool !== "cursor") return this.setTool("cursor");
+        if (this.active?.drawings.selected) {
+          this.active.drawings.selected = null;
+          this.active.drawings.update();
+        }
+        return;
+      }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Tab" && !e.shiftKey && $("#modal").classList.contains("hidden") && !document.activeElement?.closest?.(".side, .candle-pop, .tf-menu")) {
+        e.preventDefault();
+        document.activeElement?.blur?.();
+        this.swapView();
+        return;
+      }
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        this.active?.deleteSelectedDrawing()
+      ) {
+        e.preventDefault();
+        return;
+      }
+      if (!$("#modal").classList.contains("hidden")) return;
+      if (/^[a-z0-9^]$/i.test(e.key)) {
+        e.preventDefault();
+        this.openSymbolSearch(e.key.toUpperCase());
+      }
+    });
+  }
+
+  // A drawn line as an alert condition: trend lines and rays are checked at the line's price on
+  // each bar, on the server, so they fire with this tab closed.
+  lineOperandFor(d) {
+    const [a, b] = d.points;
+    const line = (extend, label) => ({ kind: "line", label, line: { t1: a.time, p1: a.price, t2: b.time, p2: b.price, extend } });
+    switch (d.type) {
+      case "hline": return { kind: "value", v: Number(a.price.toPrecision(8)) };
+      case "hray": return { kind: "line", label: "Horizontal ray", line: { t1: a.time, p1: a.price, t2: a.time + 1, p2: a.price, extend: "right" } };
+      case "trend": return line("none", "Trend line (between its two points)");
+      case "ray": return line("right", "Ray");
+      case "extended": return line("both", "Extended line");
+      case "channel": return line("none", "Channel's first line");
+      default: return null;
+    }
+  }
+
+  alertOnSelectedDrawing() {
+    const d = this.active?.drawings.selected;
+    if (!d) return this.toast("Click a line on the chart first to select it.");
+    const right = this.lineOperandFor(d);
+    if (!right) return this.toast("Alerts work on trend lines, rays, extended and horizontal lines.");
+    this.panels.openAlertDialog({ rules: [{ left: { kind: "price", field: "close" }, op: "crosses", right }] });
+  }
+
+  // ---------- replay across charts ----------
+  syncReplayFrom(pane, bar) {
+    if (!bar) return;
+    const end = barEnd(bar.time, parseTf(pane.cfg.tf).seconds, anchorOf(pane.cfg.symbol));
+    for (const p of this.panes) if (p !== pane && p.bars.length && !(p.replay && !p.replay.follower)) p.replayTo(end);
+  }
+  onReplayStart(pane) {
+    if (this.settings.syncReplay && !pane.replay?.follower) this.syncReplayFrom(pane, pane.bars[pane.replay.index]);
+    this.syncToolbar();
+    this.panels?.onReplayChange?.();
+  }
+  onReplayBar(pane, bar) {
+    if (this.settings.syncReplay && !pane.replay?.follower) this.syncReplayFrom(pane, bar);
+    this.panels?.onReplayBar?.(pane, bar);
+  }
+  onReplayStop(pane) {
+    for (const p of this.panes) if (p !== pane && p.replay?.follower) p.stopReplay();
+    this.syncToolbar();
+    this.panels?.onReplayChange?.();
+  }
+
+
+  // ---------- prices, alerts, status ----------
+  onPrice(symbol, price) {
+    this.prices[symbol] = price;
+    for (const fn of this.priceListeners) fn(symbol, price);
+  }
+
+  listenAlerts() {
+    this.unlockSound();
+    const es = new EventSource("/api/events");
+    es.addEventListener("alert", (m) => {
+      const e = JSON.parse(m.data);
+      // a Discord-only alert stays quiet here once it's sent; if sending failed it pops up anyway
+      if (!(e.quiet && e.webhook === "sent")) {
+        this.toast(`Alert: ${e.text}`, "alert", 12000);
+        this.beep();
+        if ("Notification" in window && Notification.permission === "granted")
+          new Notification("Quant Terminal alert", { body: e.text });
+      }
+      this.panels?.onAlertFired?.(e);
+    });
+  }
+
+  // An alert's sound: three short soft beeps, enough to catch your attention across the room
+  // without being a siren. Alerts that fire together beep once.
+  beep() {
+    const now = Date.now();
+    if (now - (this.beepedAt || 0) < 1500) return;
+    this.beepedAt = now;
+    try {
+      const ctx = this.audioCtx();
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const t0 = ctx.currentTime + 0.05;
+      for (let i = 0; i < 3; i++) {
+        const at = t0 + i * 0.26,
+          o = ctx.createOscillator(),
+          g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(0.14, at + 0.015); // soft start and end: no click
+        g.gain.setValueAtTime(0.14, at + 0.12);
+        g.gain.linearRampToValueAtTime(0, at + 0.15);
+        o.connect(g).connect(ctx.destination);
+        o.start(at);
+        o.stop(at + 0.16);
+      }
+    } catch {
+      /* no audio */
+    }
+  }
+
+  audioCtx() {
+    return (this.audio ||= new (window.AudioContext || window.webkitAudioContext)());
+  }
+
+  // Browsers only let a page make sound after you've tapped or clicked it once: get that out of
+  // the way on your first tap, so the first alert isn't silent.
+  unlockSound() {
+    const go = () => {
+      try {
+        this.audioCtx().resume().catch(() => {});
+      } catch {
+        /* no audio */
+      }
+    };
+    for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, go, { once: true, capture: true });
+  }
+
+  async checkHealth() {
+    try {
+      const h = await api.get("/api/health");
+      const failing = Object.entries(h.providers || {})
+        .filter(([, v]) => !v.ok)
+        .map(([k]) => k);
+      this.setStatus(
+        failing.length ? "warn" : "ok",
+        failing.length
+          ? `Some sources are failing (${failing.join(", ")}); fallbacks are in use.`
+          : "All data sources responding",
+      );
+    } catch {
+      this.setStatus(
+        "bad",
+        "The local server is not responding. Is it still running?",
+      );
+    }
+  }
+  setStatus(level, title) {
+    const el = $("#status");
+    el.className = `status ${level}`;
+    if (title) el.title = title;
+  }
+
+  toast(text, kind = "", ms = 3500) {
+    const el = document.createElement("div");
+    el.className = `toast ${kind}`;
+    el.textContent = text;
+    $("#toasts").appendChild(el);
+    setTimeout(() => el.remove(), ms);
+  }
+}
+
+const app = new App();
+window.app = app;
+app.init().catch((e) => {
+  console.error(e);
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div class="toast err" style="position:fixed;left:20px;bottom:20px">Startup failed: ${esc(e.message)}</div>`,
+  );
+});

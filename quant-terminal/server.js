@@ -1,0 +1,833 @@
+#!/usr/bin/env node
+// Quant Terminal server. Node 18+ and nothing else: no npm install, no build step.
+//   node server.js            start on http://localhost:3777 (or the next free port)
+//   node server.js --open     start and open your browser
+//   PORT=4000 node server.js  pick a port
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { spawn } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import * as data from "./lib/providers.js";
+import * as feeds from "./lib/feeds.js";
+import * as imports from "./lib/imports.js";
+import * as alerts from "./lib/alerts.js";
+import * as sync from "./lib/sync.js";
+import { remoteHosts } from "./lib/remote.js";
+import * as peer from "./lib/peer.js";
+import * as store from "./lib/store.js";
+import * as info from "./lib/market-info.js";
+import * as people from "./lib/people.js";
+import * as update from "./lib/update.js";
+import * as ntshare from "./lib/ntshare.js";
+import * as autoupdate from "./lib/autoupdate.js";
+import * as crash from "./lib/crash.js";
+import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
+import { sessionOf } from "./public/lib/sessions.js";
+import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
+import { quantChecks } from "./public/lib/quant.js";
+import { parseTf } from "./public/lib/series.js";
+import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, "public");
+const CUSTOM = path.join(ROOT, "custom");
+const VERSION = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
+).version;
+const HOST = process.env.HOST || "127.0.0.1";
+const STARTED = new Date().toISOString(); // tells the Updates page the app restarted
+const START_PORT = Number(process.env.PORT) || 3777;
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+// ---------- helpers ----------
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+// On every answer: files are only what they say they are, no other site can show Quant Terminal
+// inside its own page (to trick a click), and links out don't tell other sites where you came from.
+const SAFE = { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" };
+
+function send(res, status, body, headers = {}) {
+  const isStr = typeof body === "string" || Buffer.isBuffer(body);
+  res.writeHead(status, {
+    ...SAFE,
+    "Content-Type": isStr ? "text/plain; charset=utf-8" : "application/json",
+    "Cache-Control": "no-store",
+    ...headers,
+  });
+  res.end(isStr ? body : JSON.stringify(body));
+}
+
+async function readBody(req, limit = 2e6) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit)
+      throw Object.assign(new Error("Request too large"), { status: 413 });
+    chunks.push(c);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (!text) return {};
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw httpError(400, "The request body isn't valid JSON");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw httpError(400, "The request body must be a JSON object");
+  return body;
+}
+
+// A raw text body (CSV imports), up to `limit` bytes.
+async function readText(req, limit = 300e6) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw httpError(413, `The file is over ${Math.round(limit / 1e6)} MB`);
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+// The server only answers to this machine's browser, and to your own devices through Tailscale
+// (the names in data/remote.json, see lib/remote.js). Writes need a custom header, which a random
+// website can't add to a cross-site request, so other pages can't drive your terminal.
+function allowed(req) {
+  const host = (req.headers.host || "")
+    .replace(/:\d+$/, "")
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const remote = remoteHosts();
+  const okHosts = new Set(["localhost", "127.0.0.1", "::1", ...lanAddresses(), ...remote]);
+  if (!okHosts.has(host)) return false;
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    if (req.headers["x-qt"] !== "1") return false;
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        const o = new URL(origin);
+        // tailscale serve may pass the request on as 127.0.0.1; the page's own Tailscale name still counts.
+        const fromTailscale = o.protocol === "https:" && remote.includes(o.hostname.toLowerCase());
+        if (o.host !== req.headers.host && !fromTailscale) return false;
+      } catch {
+        return false; // "null" and other opaque origins
+      }
+    }
+  }
+  return true;
+}
+
+function lanAddresses() {
+  if (HOST === "127.0.0.1" || HOST === "localhost") return [];
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter(Boolean)
+    .map((i) => i.address);
+}
+
+const CSP = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+
+function serveStatic(res, baseDir, rel) {
+  const file = path.normalize(path.join(baseDir, rel));
+  if (!file.startsWith(baseDir + path.sep)) return send(res, 403, "Forbidden");
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return send(res, 404, "Not found");
+    res.writeHead(200, {
+      ...SAFE,
+      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
+      // Only the app's own script files run: text that slips into the page as HTML can't execute.
+      ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
+      "Cache-Control": rel.startsWith("vendor/")
+        ? "public, max-age=86400"
+        : "no-cache",
+    });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
+// ---------- custom indicators (your own "Pine scripts", as plain JS files in /custom) ----------
+const slug = (s) =>
+  String(s)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60) || "indicator";
+const customErrors = {};
+
+function listCustom() {
+  fs.mkdirSync(CUSTOM, { recursive: true });
+  return fs
+    .readdirSync(CUSTOM)
+    .filter((f) => f.endsWith(".js"))
+    .map((f) => ({
+      file: f,
+      id: `custom:${f.replace(/\.js$/, "")}`,
+      mtime: fs.statSync(path.join(CUSTOM, f)).mtimeMs,
+      error: customErrors[f] || null,
+    }));
+}
+
+async function loadCustom(file) {
+  try {
+    const full = path.join(CUSTOM, file);
+    const mod = await import(
+      `${pathToFileURL(full).href}?v=${fs.statSync(full).mtimeMs}`
+    );
+    registerIndicator({
+      ...mod.default,
+      id: `custom:${file.replace(/\.js$/, "")}`,
+    });
+    delete customErrors[file];
+  } catch (e) {
+    customErrors[file] = e.message;
+  }
+}
+
+// ---------- server-sent events (alerts pop up in the browser) ----------
+const clients = new Set();
+const EVENTS_PER_PERSON = 24,
+  EVENTS_IN_ALL = 400;
+function broadcast(type, payload, to = null) {
+  const msg = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of clients) if (!to || res.qtUser === to) res.write(msg);
+}
+alerts.onFire((e) => broadcast("alert", e, e.user || "owner")); // each person sees their own
+setInterval(() => {
+  for (const res of clients) res.write(": keep-alive\n\n");
+}, 25000).unref();
+
+async function mapLimit(items, n, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (i < items.length) {
+        const k = i++;
+        out[k] = await fn(items[k], k);
+      }
+    }),
+  );
+  return out;
+}
+
+// A change to the workspace made here on the server (alerts, the phone link): time-stamp it so the
+// other computer and the cloud copy take it, then send it on.
+function workspaceChanged({ stamp = false } = {}) {
+  if (people.current().guest) return; // a guest's own files: nothing to sync or stamp
+  if (stamp) store.write("state", { ...store.read("state", {}), savedAt: Date.now() });
+  sync.saveSoon();
+  peer.pushSoon();
+}
+
+// ---------- routes ----------
+async function handle(req, res) {
+  if (!allowed(req))
+    return send(
+      res,
+      403,
+      "Forbidden: Quant Terminal only answers to this computer.",
+    );
+  const url = new URL(req.url, "http://localhost");
+  let p;
+  try {
+    p = decodeURIComponent(url.pathname);
+  } catch {
+    return send(res, 400, "Bad URL");
+  }
+  const q = Object.fromEntries(url.searchParams);
+
+  // Who's asking (lib/people.js). Until you add a person nobody signs in and it's all yours, as
+  // before. After that each device signs in once, and this PC's own scripts show the local key.
+  let user = people.OWNER;
+  if (!people.isLocal(req) && people.signInNeeded()) {
+    user = people.fromRequest(req);
+    if (!user && !openToAll(p)) {
+      if (p.startsWith("/api/")) return send(res, 401, { error: "Sign in first.", signIn: true });
+      res.writeHead(302, { ...SAFE, Location: "/login.html", "Cache-Control": "no-store" });
+      return res.end();
+    }
+  }
+  if (user?.guest && ownerOnly(p, req.method)) return send(res, 403, { error: "Only the owner can do this." });
+  // Without a sign-in nothing private is shown, except to your other Quant Terminal (the cloud
+  // copy), whose requests carry its own key (checked in lib/peer.js) and work on your workspace.
+  const as = user || (p.startsWith("/api/peer/") ? people.OWNER : { id: "nobody", guest: true });
+  return people.runAs(as, () => route(req, res, url, p, q, user));
+}
+
+// What answers without signing in: the sign-in page and the app's files (no data in them), and the
+// other Quant Terminal (the cloud copy), which shows its own key. Not your own indicators' code
+// (/custom/): that's for people you let in only.
+function openToAll(p) {
+  if (!p.startsWith("/api/")) return p !== "/" && p !== "/index.html" && !p.startsWith("/custom/");
+  return ["/api/login", "/api/login/new-password", "/api/login/recover", "/api/me", "/api/health"].includes(p) || p.startsWith("/api/peer/");
+}
+// Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
+// custom indicator code (it runs on this PC), stopping the app, and updating it.
+function ownerOnly(p, method) {
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|ninjatrader|share-ninjatrader)(\/|$)/.test(p)) return true;
+  if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
+  return p.startsWith("/api/peer/") && p !== "/api/peer/public";
+}
+// Whether the page came over HTTPS (Tailscale), so the sign-in cookie is marked to stay on it.
+function viaHttps(req) {
+  const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+  return req.headers["x-forwarded-proto"] === "https" || remoteHosts().includes(host);
+}
+
+async function route(req, res, url, p, q, user) {
+  const isOwner = !!user && !user.guest;
+  if (!p.startsWith("/api/")) {
+    if (p === "/" || p === "/index.html")
+      return serveStatic(res, PUBLIC, "index.html");
+    if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
+    return serveStatic(res, PUBLIC, p.slice(1));
+  }
+
+  try {
+    if (p === "/api/health") {
+      // the details (folders, keys set up, alerts) are yours; anyone else sees that it's running
+      if (!isOwner) return send(res, 200, { ok: true, app: "quant-terminal", version: VERSION });
+      return send(res, 200, {
+        ok: true,
+        app: "quant-terminal",
+        root: ROOT,
+        version: VERSION,
+        commit: (await commitNow())?.short || null,
+        started: STARTED,
+        node: process.version,
+        platform: process.platform,
+        providers: data.health,
+        feeds: feeds.configured(),
+        peer: peer.role() ? { role: peer.role(), alertsRunning: alerts.running_ } : null,
+        yahoo: data.yahooAvailable() ? "available" : "rate limited",
+        alerts: alerts.list().filter((a) => a.active).length,
+      });
+    }
+    if (p === "/api/probe") return send(res, 200, await data.probeAll());
+    if (p === "/api/resolve")
+      return send(res, 200, await data.resolve(q.symbol));
+    if (p === "/api/search") return send(res, 200, await data.search(q.q));
+    if (p === "/api/spread") return send(res, 200, await data.getSpread(q.symbol));
+    if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
+    // a guest's futures are always the delayed ones: the state of your bridge isn't theirs to see
+    if (p === "/api/bridge") return send(res, 200, user?.guest ? { guest: true } : { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby() });
+    // NinjaTrader on your other computers (Settings > Live data): added from the code their
+    // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
+    if (p === "/api/ninjatrader/others") {
+      if (req.method === "GET") return send(res, 200, await feeds.otherNinjaTraders());
+      if (req.method === "POST") {
+        const r = await feeds.addOtherNinjaTrader((await readBody(req)).code);
+        peer.pushSoon(0);
+        return send(res, 200, r);
+      }
+      if (req.method === "DELETE") {
+        const r = feeds.removeOtherNinjaTrader(q.url);
+        peer.pushSoon(0);
+        return send(res, 200, r);
+      }
+    }
+    // This computer sharing its own NinjaTrader (scripts/share-ninjatrader.js turns it on and off).
+    if (p === "/api/share-ninjatrader" && (req.method === "POST" || req.method === "DELETE")) {
+      await new Promise((done) => (relay ? relay.close(done) : done()));
+      relay = req.method === "POST" ? ntshare.startRelay() : null;
+      return send(res, 200, { ok: true, sharing: !!relay });
+    }
+    // ---------- signing in, and the people you let in ----------
+    if (p === "/api/me") {
+      if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });
+      return send(res, 200, { name: user.name || "", owner: isOwner, signInNeeded: people.signInNeeded(), ownerReady: people.ownerReady(), hasRecovery: !!user.hasRecovery });
+    }
+    // Signing in. With a password you were given, there's no session yet: the page asks for your
+    // own (new-password). Forgot it? Your recovery code sets a new one (recover). Each of these
+    // that signs you in may hand back a recovery code, shown once on the next page.
+    if ((p === "/api/login" || p === "/api/login/new-password" || p === "/api/login/recover") && req.method === "POST") {
+      const body = await readBody(req);
+      const r = p === "/api/login" ? people.signIn(body) : p === "/api/login/recover" ? people.recover(body) : people.chooseOwnPassword(body);
+      if (r.mustChange) return send(res, 200, { mustChange: true, ticket: r.ticket, name: r.user.name });
+      res.setHeader("Set-Cookie", people.cookieHeader(r.token, { secure: viaHttps(req) }));
+      return send(res, 200, { name: r.user.name, owner: !r.user.guest, recoveryCode: r.recoveryCode || null });
+    }
+    // A new recovery code (Settings > You), with your password.
+    if (p === "/api/me/recovery" && req.method === "POST") {
+      if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });
+      return send(res, 200, people.newRecoveryCode(user.guest ? user.id : "owner", await readBody(req)));
+    }
+    // Anyone changing their own password (Settings > You): the current one, then the new one.
+    if (p === "/api/me/password" && req.method === "POST") {
+      if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });
+      return send(res, 200, people.changeOwnPassword(user.guest ? user.id : "owner", await readBody(req), people.cookieOf(req)));
+    }
+    if (p === "/api/logout" && req.method === "POST") {
+      people.signOut(people.cookieOf(req));
+      res.setHeader("Set-Cookie", people.cookieHeader("", { secure: viaHttps(req) }));
+      return send(res, 200, { ok: true });
+    }
+    if (p === "/api/people") {
+      if (req.method === "GET")
+        return send(res, 200, { ...people.list(), signInNeeded: people.signInNeeded(), addresses: remoteHosts().map((h) => `https://${h}`) });
+      if (req.method === "POST") {
+        const first = !people.signInNeeded();
+        const r = people.addPerson(await readBody(req));
+        alerts.reload();
+        // the first person turns sign-in on: the browser that added them stays signed in as you
+        if (first && !people.fromRequest(req))
+          res.setHeader("Set-Cookie", people.cookieHeader(people.startSession("owner"), { secure: viaHttps(req) }));
+        return send(res, 200, r);
+      }
+    }
+    if (p === "/api/people/owner" && req.method === "PUT") return send(res, 200, people.setOwner(await readBody(req), people.cookieOf(req)));
+    if (p.startsWith("/api/people/")) {
+      const id = p.split("/")[3];
+      if (req.method === "PATCH") return send(res, 200, people.resetPassword(id, (await readBody(req)).password));
+      if (req.method === "DELETE") {
+        const r = people.removePerson(id);
+        alerts.reload();
+        return send(res, 200, r);
+      }
+    }
+    if (p === "/api/candles")
+      return send(
+        res,
+        200,
+        await data.getCandles(q.symbol, q.tf || "1D", q.limit),
+      );
+    if (p === "/api/quotes")
+      return send(
+        res,
+        200,
+        await data.getQuotes(
+          (q.symbols || "").split(",").filter(Boolean).slice(0, 200),
+        ),
+      );
+    if (p === "/api/calendar")
+      return send(res, 200, await data.economicCalendar());
+    if (p === "/api/earnings") return send(res, 200, await info.earnings(Number(q.days) || 5));
+    if (p === "/api/dividends") return send(res, 200, await info.dividends(Number(q.days) || 5));
+    if (p === "/api/news") return send(res, 200, await info.news(q.symbol));
+    if (p === "/api/financials") return send(res, 200, await info.financials(q.symbol, q.frequency));
+    if (p === "/api/screener") {
+      const u = q.universe || "crypto";
+      const rows =
+        u === "crypto"
+          ? await data.cryptoScreener()
+          : u === "india"
+            ? await data.indiaScreener()
+            : await data.nasdaqScreener(u === "etf" ? "etf" : "stocks");
+      return send(res, 200, rows);
+    }
+    if (p === "/api/scan" && req.method === "POST") {
+      const body = await readBody(req);
+      if (!Array.isArray(body.symbols) || !Array.isArray(body.rules ?? []))
+        throw httpError(400, "Send { symbols: [...], rules: [...] }");
+      const symbols = body.symbols.slice(0, 150);
+      const rules = body.rules || [];
+      const results = await mapLimit(symbols, 4, async (symbol) => {
+        try {
+          const { candles, symbol: id } = await data.getCandles(
+            symbol,
+            body.tf || "1D",
+            400,
+          );
+          const make = conditionFn(candles, body.indicators || {});
+          const i = candles.length - 1;
+          const passes = withSession(sessionOf(id), () => rules.map((r) => make(r)(i)));
+          return {
+            symbol,
+            pass: passes.every(Boolean),
+            passes,
+            close: candles[i].close,
+          };
+        } catch (e) {
+          return { symbol, error: e.message };
+        }
+      });
+      return send(res, 200, results);
+    }
+    // The strategy tester on the server, for your own code (docs/api.md). Same rule format as the tester.
+    if (p === "/api/backtest" && req.method === "POST") {
+      const body = await readBody(req);
+      const strategy = body.strategy;
+      if (!body.symbol || !strategy || typeof strategy !== "object" || Array.isArray(strategy))
+        throw httpError(400, "Send { symbol, tf, strategy: { indicators, entryLong, exitLong, ... } }");
+      const tf = body.tf || "1D";
+      const { symbol, provider, candles } = await data.getCandles(body.symbol, tf, body.limit || 1500);
+      if (candles.length < 2) throw httpError(422, "Not enough bars to test on");
+      let subBars = null;
+      if (strategy.intrabar === "magnifier") {
+        const sec = parseTf(tf).seconds;
+        const span = candles.at(-1).time - candles[0].time + sec;
+        const m = magnifierTf(sec, span);
+        if (m) {
+          const r = await data.getCandles(symbol, m.tf, Math.ceil(span / m.seconds) + 10);
+          subBars = r.candles.filter((c) => c.time >= candles[0].time && c.time < candles.at(-1).time + sec);
+        }
+      }
+      let r, q;
+      try {
+        withSession(sessionOf(symbol), () => {
+          r = backtest(candles, strategy, { subBars });
+          if (body.quantChecks) q = quantChecks(candles, strategy, { subBars });
+        });
+      } catch (e) {
+        throw httpError(400, e.message);
+      }
+      return send(res, 200, {
+        symbol,
+        tf,
+        provider,
+        bars: candles.length,
+        from: candles[0].time,
+        to: candles.at(-1).time,
+        stats: r.stats,
+        trades: r.trades,
+        ...(body.equity ? { equity: r.equity } : {}),
+        ...(q
+          ? {
+              quantChecks: {
+                passed: q.passed,
+                total: q.gates.length,
+                gates: q.gates.map(({ label, value, pass }) => ({ label, value, pass })),
+                walkForward: q.walkForward,
+                monteCarlo: q.monteCarlo,
+              },
+            }
+          : {}),
+      });
+    }
+    // Your own data files (lib/imports.js): bars chart as CSV:<NAME>; a signal becomes an indicator.
+    if (p === "/api/imports") return send(res, 200, imports.listImports());
+    if (p === "/api/import/bars" && req.method === "POST")
+      return send(res, 200, imports.importBars(q.name, await readText(req)));
+    if (p === "/api/import/signal" && req.method === "POST") {
+      const name = imports.cleanName(q.name);
+      const sig = imports.parseSignals(await readText(req, 100e6));
+      const file = `signal-${name.toLowerCase()}.js`;
+      const full = path.join(CUSTOM, file);
+      fs.mkdirSync(CUSTOM, { recursive: true });
+      const before = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+      fs.writeFileSync(full, imports.signalIndicatorSource(name, sig, q.name));
+      await loadCustom(file);
+      const error = customErrors[file];
+      if (error) {
+        if (before == null) fs.rmSync(full, { force: true });
+        else fs.writeFileSync(full, before);
+        delete customErrors[file];
+        throw httpError(400, error);
+      }
+      const id = `custom:${file.replace(/\.js$/, "")}`;
+      return send(res, 200, { ok: true, name, id, file, rows: sig.rows, changes: sig.changes.length, from: sig.from, to: sig.to, strategy: imports.signalStrategy(id) });
+    }
+    if (p === "/api/indicators")
+      return send(
+        res,
+        200,
+        INDICATORS.map((d) => ({
+          id: d.id,
+          name: d.name,
+          inputs: (d.inputs || []).map(({ key, type, default: def, options }) => ({ key, type, default: def, ...(options ? { options } : {}) })),
+          outputs: (d.outputs || []).map((o) => o.key),
+        })),
+      );
+    if (p === "/api/state" && user?.guest) {
+      // a guest's own views, watchlists, drawings and settings, in data/people/<id>/state.json
+      const file = people.fileOf("state");
+      if (req.method === "GET") return send(res, 200, store.read(file, {}));
+      if (req.method === "PUT") {
+        const next = { ...store.read(file, {}), ...(await readBody(req, 5e6)) }; // yours may be bigger
+        delete next.pickedUp;
+        store.write(file, next);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (p === "/api/state") {
+      if (req.method === "GET") {
+        // A newer workspace in your sync folder (from another computer) is picked up on opening.
+        let pickedUp = null;
+        try {
+          pickedUp = sync.pickUp();
+          if (pickedUp) alerts.reload();
+        } catch (e) {
+          console.error(`Couldn't read the sync folder: ${e.message}`);
+        }
+        return send(res, 200, pickedUp ? { ...store.read("state", {}), pickedUp } : store.read("state", {}));
+      }
+      if (req.method === "PUT") {
+        const patch = await readBody(req, 20e6);
+        const next = { ...store.read("state", {}), ...patch };
+        delete next.pickedUp;
+        store.write("state", next);
+        workspaceChanged();
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (p === "/api/sync") {
+      if (req.method === "GET") return send(res, 200, sync.status());
+      if (req.method === "PUT") return send(res, 200, sync.setFolder((await readBody(req)).folder));
+    }
+    if (p === "/api/sync/save" && req.method === "POST") return send(res, 200, sync.save());
+    // When the workspace was last changed: open pages reload when another device changed it.
+    if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read(people.fileOf("state"), {}).savedAt) || 0 });
+    // The always-on cloud copy and the PC (lib/peer.js).
+    // Where your cloud copy is, for your devices' can't-reach-the-PC page. Not for guests: the
+    // cloud copy has no sign-in of its own, so it stays yours alone.
+    if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
+    if (p.startsWith("/api/peer/")) {
+      if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
+      if (p === "/api/peer/ping") return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null });
+      if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
+      if (p === "/api/peer/workspace" && req.method === "PUT") {
+        const adopted = peer.adopt(await readBody(req, 20e6));
+        if (adopted) {
+          alerts.reload();
+          sync.saveSoon();
+        }
+        return send(res, 200, { adopted });
+      }
+    }
+    if (p === "/api/events") {
+      // one per open page; a few dozen at most per person (the oldest goes), a few hundred in all
+      const who = user?.guest ? user.id : "owner";
+      const theirs = [...clients].filter((c) => c.qtUser === who);
+      if (theirs.length >= EVENTS_PER_PERSON) {
+        clients.delete(theirs[0]);
+        theirs[0].end();
+      }
+      if (clients.size >= EVENTS_IN_ALL) return send(res, 503, { error: "Too many pages open on this Quant Terminal. Close a few." });
+      res.writeHead(200, {
+        ...SAFE,
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write("retry: 3000\n\n");
+      res.qtUser = who;
+      clients.add(res);
+      req.on("close", () => clients.delete(res));
+      return;
+    }
+    if (p === "/api/alerts") {
+      if (req.method === "GET") return send(res, 200, alerts.list());
+      if (req.method === "POST") {
+        const a = alerts.add(await readBody(req));
+        workspaceChanged({ stamp: true });
+        return send(res, 200, a);
+      }
+    }
+    if (p === "/api/alerts/log") return send(res, 200, alerts.history());
+    if (p === "/api/notify") {
+      if (req.method === "GET") return send(res, 200, alerts.notifySettings());
+      if (req.method === "PUT") {
+        const r = alerts.setNotify(await readBody(req));
+        workspaceChanged({ stamp: true });
+        return send(res, 200, r);
+      }
+    }
+    if (p === "/api/alerts/check" && req.method === "POST") {
+      await alerts.evaluate();
+      return send(res, 200, { ok: true });
+    }
+    if (p.startsWith("/api/alerts/")) {
+      const id = p.split("/")[3];
+      if (req.method === "DELETE") {
+        alerts.remove(id);
+        workspaceChanged({ stamp: true });
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === "PATCH") {
+        const a = alerts.update(id, await readBody(req));
+        workspaceChanged({ stamp: true });
+        return send(res, 200, a);
+      }
+    }
+    if (p === "/api/webhook-test" && req.method === "POST") {
+      const { url: hook } = await readBody(req);
+      if (!/^https?:\/\/[^\s]+$/i.test(String(hook || "")))
+        throw httpError(400, "Webhook must be an http(s) URL");
+      if (user?.guest && !alerts.guestHookOk(hook)) throw httpError(400, "Use a Discord, Telegram or Slack link.");
+      const r = await fetch(hook, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: "Quant Terminal test alert",
+          content: "Quant Terminal test alert",
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      return send(res, 200, { ok: r.ok, status: r.status });
+    }
+    if (p === "/api/custom") {
+      if (req.method === "GET") return send(res, 200, listCustom());
+      if (req.method === "POST") {
+        let { name, code } = await readBody(req);
+        code = String(code || "");
+        // Agents often write CommonJS; it means the same thing, so take it.
+        if (!/export\s+default/.test(code) && /module\.exports\s*=/.test(code))
+          code = code.replace(/module\.exports\s*=/, "export default");
+        if (!/export\s+default/.test(code))
+          throw httpError(
+            400,
+            /\/\/\s*@version|^\s*(indicator|study|strategy)\s*\(/m.test(code)
+              ? "This is Pine Script. Quant Terminal indicators are JavaScript, so it can't run as is. Ask your Claude or Codex: \"turn this Pine Script into a Quant Terminal custom indicator\" and paste the code it writes here, or let it save the file for you."
+              : "The file must `export default { name, calc(bars, params, ta) { ... } }`. Start from the template (New indicator), or ask your Claude or Codex to write it in the format in docs/custom-indicators.md.",
+          );
+        const file = `${slug(name)}.js`;
+        const full = path.join(CUSTOM, file);
+        fs.mkdirSync(CUSTOM, { recursive: true });
+        const before = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : null;
+        fs.writeFileSync(full, code);
+        await loadCustom(file);
+        const error = customErrors[file];
+        if (error) {
+          // Refused: put back what was there (or nothing), so a broken save never replaces a working file.
+          // The refused code never registered, so the working version is still the one loaded.
+          if (before == null) fs.rmSync(full, { force: true });
+          else fs.writeFileSync(full, before);
+          delete customErrors[file];
+          return send(res, 400, { error, file });
+        }
+        return send(res, 200, { ok: true, file, id: `custom:${file.replace(/\.js$/, "")}` });
+      }
+    }
+    if (p.startsWith("/api/custom/") && req.method === "DELETE") {
+      const file = path.basename(p.slice(12));
+      fs.rmSync(path.join(CUSTOM, file), { force: true });
+      return send(res, 200, { ok: true });
+    }
+    // Settings > Updates: what's new on GitHub, update to it, or go back a version. Both restart
+    // the app on the same port (scripts/restart.js), so the page reloads on its own.
+    if (p === "/api/update" && req.method === "GET") return send(res, 200, { ...(await update.check()), auto: autoupdate.status() });
+    if (p === "/api/update/auto" && req.method === "POST") return send(res, 200, autoupdate.setOn((await readBody(req)).on));
+    if ((p === "/api/update" || p === "/api/update/undo") && req.method === "POST") {
+      const done = p === "/api/update" ? await update.apply(undefined, { skipTests: q.skipTests === "1" }) : await update.undo();
+      send(res, 200, { ok: true, ...done, restarting: true });
+      update.restart(req.socket.localPort);
+      return;
+    }
+    if (p === "/api/shutdown" && req.method === "POST") {
+      // Lets the installer stop a running copy before updating it, on any OS.
+      send(res, 200, { ok: true });
+      setTimeout(() => process.exit(0), 100);
+      return;
+    }
+    return send(res, 404, { error: "Unknown endpoint" });
+  } catch (e) {
+    // Upstream failures are a bad gateway, whatever status the provider used.
+    const code = e.upstream ? 502 : e.status >= 400 && e.status < 600 ? e.status : 500;
+    // Something unexpected: the details (which can name folders on this PC) go to the log, and to you.
+    if (code === 500) console.error(`${new Date().toISOString()} ${req.method} ${p}: ${e.stack || e.message}`);
+    return send(res, code, { error: code === 500 && !isOwner ? "Something went wrong on the PC. Try again." : e.message });
+  }
+}
+
+// The relay sharing this computer's NinjaTrader, when it does (lib/ntshare.js).
+let relay = null;
+
+// The version this copy runs (its git commit), looked up once.
+let commitP = null;
+const commitNow = () => (commitP ??= update.current());
+
+// ---------- start ----------
+function openBrowser(url) {
+  const cmd =
+    process.platform === "win32"
+      ? ["cmd", ["/c", "start", '""', url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  try {
+    const child = spawn(cmd[0], cmd[1], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    /* no desktop: the URL is printed anyway */
+  }
+}
+
+export function start(port = START_PORT, tries = 20) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      handle(req, res).catch((e) => {
+        console.error(`${new Date().toISOString()} ${req.method} ${req.url}: ${e.stack || e.message}`);
+        if (!res.headersSent) send(res, 500, { error: "Something went wrong on the PC. Try again." });
+      });
+    });
+    server.once("error", (e) => {
+      if (e.code === "EADDRINUSE" && tries > 0)
+        resolve(start(port + 1, tries - 1));
+      else reject(e);
+    });
+    server.listen(port, HOST, () => {
+      people.makeLocalKey(); // for this PC's own scripts (stop, launch, remote)
+      resolve({ server, port });
+    });
+  });
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const relaunched = isMain ? relaunchForProxy() : null;
+if (relaunched) process.exit(await relaunched);
+if (isMain) {
+  for (const c of listCustom()) await loadCustom(c.file);
+  const { port } = await start();
+  const url = `http://localhost:${port}`;
+  // an error nothing caught: logged, and it starts itself again (lib/crash.js)
+  crash.guard({ port, root: ROOT });
+  // The cloud copy's alerts wait while the PC answers; the two keep each other up to date.
+  alerts.setGate(peer.alertsShouldRun);
+  const seeded = alerts.seedMyAlerts();
+  if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
+  alerts.start();
+  peer.startPeerSync(() => alerts.reload());
+  relay = ntshare.startRelay();
+  // updates by themselves at the futures break, and the cloud copy follows (lib/autoupdate.js)
+  autoupdate
+    .autoUpdater({
+      restart: () => update.restart(port),
+      notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
+      peerRole: peer.role,
+      peerUrl: () => peer.peerConfig()?.peer,
+      cloudBuild: peer.peerBuild,
+    })
+    .start();
+  const crashNote = crash.takeNote();
+  if (crashNote) people.runAs(people.OWNER, () => alerts.tellOwner(crashNote)).catch(() => {});
+  if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);
+  console.log(
+    `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,
+  );
+  if (proxyNote()) console.log(`  ${proxyNote()}\n`);
+  if (HOST !== "127.0.0.1" && HOST !== "localhost")
+    console.log(
+      `  Also on your network: ${lanAddresses()
+        .filter((a) => a.includes(".") && a !== "127.0.0.1")
+        .map((a) => `http://${a}:${port}`)
+        .join("  ")}\n`,
+    );
+  if (process.argv.includes("--open") || process.env.QT_OPEN === "1")
+    openBrowser(url);
+  const bye = () => {
+    console.log("\n  Stopped.");
+    process.exit(0);
+  };
+  process.on("SIGINT", bye);
+  process.on("SIGTERM", bye);
+}

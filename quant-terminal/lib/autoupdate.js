@@ -1,0 +1,180 @@
+// Updates by themselves (Settings > Updates > Install updates by themselves; on unless you turn it off).
+//
+// - When: only while futures are closed, so a restart never lands while you're trading: the CME
+//   daily break (Monday to Thursday, 5:00 to 5:45 PM New York time) and the weekend (Friday 5:00 PM
+//   to Sunday 5:45 PM). "Update now" on the Updates page still works any time.
+// - What: the newest version on GitHub, the same way as Update now (lib/update.js): its own tests
+//   on a separate copy first, then the start-up check, then a restart that goes back by itself if
+//   the new version won't answer. A version that failed is left alone until a newer one is on GitHub.
+// - Telling you: a message to your Discord (Settings > Alerts to my phone) after each one, sent by
+//   the new version once it's running, or saying it went back and why.
+// - The cloud copy follows: in those same hours, the PC copies its version to the cloud copy
+//   (scripts/cloud.js deploy) whenever the two differ, so a cloud copy that was off catches up too.
+//   Turning this off stops both.
+//
+// Only on a git copy that isn't the cloud copy (that one has no git; the PC brings it its updates).
+import { spawn } from "node:child_process";
+import path from "node:path";
+import * as store from "./store.js";
+import * as update from "./update.js";
+
+const EVERY_MS = Number(process.env.QT_AUTOUPDATE_MS) || 10 * 60000;
+const CLOUD_RETRY_MS = 6 * 3600000; // a cloud copy that didn't take a version is tried again after this
+const NY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23" });
+
+// New York weekday and time for a moment: { day: 0 (Sun) to 6, mins: minutes since midnight }
+export function nyTime(d = new Date()) {
+  const parts = Object.fromEntries(NY.formatToParts(d).map((p) => [p.type, p.value]));
+  return { day: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday), mins: Number(parts.hour) * 60 + Number(parts.minute) };
+}
+
+// Futures closed, with time to spare before they open again at 6 PM.
+export function quietNow(d = new Date()) {
+  const { day, mins } = nyTime(d);
+  const FIVE = 17 * 60, LAST = 17 * 60 + 45;
+  if (day === 6) return true; // Saturday
+  if (day === 5) return mins >= FIVE; // Friday from 5 PM
+  if (day === 0) return mins < LAST; // Sunday until 5:45 PM
+  return mins >= FIVE && mins < LAST; // Monday to Thursday, the daily break
+}
+
+// The next time quietNow() turns true (to the minute), for "installs at …" on the Updates page.
+export function nextQuiet(d = new Date()) {
+  if (quietNow(d)) return d;
+  const t = new Date(Math.ceil(d.getTime() / 60000) * 60000);
+  for (let i = 0; i < 8 * 24 * 60; i++, t.setTime(t.getTime() + 60000)) if (quietNow(t)) return new Date(t);
+  return null;
+}
+
+export const settings = () => ({ on: true, ...(store.read("autoupdate", {}) || {}) });
+export function setOn(on) {
+  store.write("autoupdate", { ...settings(), on: !!on });
+  return status();
+}
+
+// What the Updates page shows about it.
+export function status(d = new Date()) {
+  const s = settings();
+  return { on: s.on, quietNow: quietNow(d), next: nextQuiet(d)?.toISOString() || null, last: s.last || null, cloud: s.cloud || null };
+}
+const remember = (patch) => store.write("autoupdate", { ...settings(), ...patch });
+
+// The machine name of the cloud copy, from its address (https://qt-cloud.tail1234.ts.net → qt-cloud).
+export const cloudName = (url) => /^https:\/\/([a-z0-9-]+)\./.exec(String(url || ""))?.[1] || null;
+
+// Copy this PC's version to the cloud copy. Resolves { ok, text }.
+export function deployCloud(name, root = update.ROOT) {
+  return new Promise((resolve) => {
+    let out = "";
+    const child = spawn(process.execPath, [path.join(root, "scripts", "cloud.js"), "deploy", name, "--auto"], { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const kill = setTimeout(() => child.kill(), 6 * 60000);
+    child.stdout.on("data", (b) => (out += b));
+    child.stderr.on("data", (b) => (out += b));
+    child.on("error", (e) => (out += e.message));
+    child.on("close", (code) => {
+      clearTimeout(kill);
+      const lines = out.trim().split("\n").filter(Boolean);
+      resolve({ ok: code === 0, text: code === 0 ? "" : lines.slice(-2).join(" ") || "It didn't finish in 6 minutes (Tailscale may want you to confirm it's you)." });
+    });
+  });
+}
+
+// The updater. Everything it uses can be swapped in tests.
+export function autoUpdater({
+  root = update.ROOT,
+  now = () => new Date(),
+  check = () => update.check(root),
+  apply = () => update.apply(root),
+  current = () => update.current(root),
+  restart = () => {},
+  notify = async () => {},
+  peerRole = () => null,
+  peerUrl = () => null,
+  cloudBuild = async () => undefined, // the cloud copy's version (sha), null when it has none, undefined when it's off
+  deploy = deployCloud,
+} = {}) {
+  const say = (text, kind = "info") => {
+    remember({ last: { at: now().toISOString(), text, kind } });
+    return notify(text).catch(() => {});
+  };
+
+  // Once running after an automatic update: say how it went. A version that wouldn't start was put
+  // back by scripts/restart.js, so this is the version before.
+  async function afterRestart() {
+    const pending = settings().pending;
+    if (!pending) return null;
+    remember({ pending: null });
+    const me = await current();
+    const text =
+      me?.sha === pending.sha
+        ? `Quant Terminal updated itself to ${me.short}${pending.tests ? ` (all ${pending.tests} tests passed)` : ""} and it's running.${pending.commits?.length ? ` New: ${pending.commits.slice(0, 5).join("; ")}${pending.commits.length > 5 ? "; …" : ""}` : ""}`
+        : `Quant Terminal tried to update itself to ${pending.sha.slice(0, 7)}, but that version didn't start, so it went back to ${me?.short || "the one before"}, which is running. Nothing was lost; it waits for a fixed version.`;
+    await say(text, me?.sha === pending.sha ? "good" : "bad");
+    return text;
+  }
+
+  async function cloudFollow() {
+    if (peerRole() !== "primary") return null;
+    const me = await current();
+    const name = cloudName(peerUrl());
+    if (!me || !name) return null;
+    const theirs = await cloudBuild();
+    if (theirs === undefined || theirs === me.sha) return null; // off, or already the same
+    const tried = settings().cloud;
+    if (tried?.sha === me.sha && !tried.ok && now() - new Date(tried.at) < CLOUD_RETRY_MS) return null;
+    const r = await deploy(name, root);
+    remember({ cloud: { sha: me.sha, ok: r.ok, at: now().toISOString(), text: r.text } });
+    if (!r.ok) await notify(`Your cloud copy didn't take version ${me.short}: ${r.text} At the PC, run: node scripts/cloud.js deploy`).catch(() => {});
+    return r;
+  }
+
+  let running = false;
+  async function tick() {
+    if (running) return null;
+    running = true;
+    try {
+      if (peerRole() === "standby" || !quietNow(now()) || !settings().on) return null;
+      {
+        const st = await check();
+        const skip = settings().skip;
+        if (st.ok && st.canUpdate && st.latest?.sha && st.latest.sha !== skip) {
+          let r;
+          try {
+            r = await apply();
+          } catch (e) {
+            if (e.status === 409) return null; // Update now is running this minute
+            remember({ skip: st.latest.sha });
+            await say(`Quant Terminal didn't update itself to ${st.latest.short}: ${e.message} It tries again when a newer version is on GitHub.`, "bad");
+            return "failed";
+          }
+          remember({ pending: { sha: r.sha, tests: r.tests, commits: r.commits, at: now().toISOString() }, skip: null });
+          restart();
+          return "updated";
+        }
+      }
+      await cloudFollow();
+      return null;
+    } finally {
+      running = false;
+    }
+  }
+
+  let timer = null;
+  return {
+    tick,
+    afterRestart,
+    cloudFollow,
+    start() {
+      afterRestart().catch(() => {});
+      const loop = () => {
+        timer = setTimeout(() => tick().catch(() => {}).finally(loop), EVERY_MS);
+        timer.unref?.();
+      };
+      timer = setTimeout(() => tick().catch(() => {}).finally(loop), 60000); // a minute after start
+      timer.unref?.();
+    },
+    stop() {
+      clearTimeout(timer);
+    },
+  };
+}

@@ -1,0 +1,65 @@
+// Remote access through Tailscale: the app answers your own Tailscale name (data/remote.json) and
+// nothing else, changes from the phone are accepted only from that HTTPS page with the app header,
+// and the files a phone needs to install the app are served.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+
+process.env.QT_OFFLINE = "1";
+process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-remote-"));
+fs.writeFileSync(path.join(process.env.QT_DATA_DIR, "remote.json"), JSON.stringify({ hosts: ["Trading-PC.tail1234.ts.net.", "evil.example.com"] }));
+const { start } = await import("../server.js");
+let server, port;
+before(async () => {
+  const s = await start(40000 + Math.floor(Math.random() * 1000));
+  server = s.server;
+  port = s.port;
+});
+after(() => server.close());
+
+const req = (pathname, { method = "GET", headers = {}, body } = {}) =>
+  new Promise((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port, path: pathname, method, headers }, (res) => {
+      let data = "";
+      res.on("data", (d) => (data += d));
+      res.on("end", () => resolve({ status: res.statusCode, type: res.headers["content-type"], data }));
+    });
+    r.on("error", reject);
+    if (body) r.write(body);
+    r.end();
+  });
+const TS = "trading-pc.tail1234.ts.net";
+
+test("your Tailscale name gets the app; other names don't, even if listed", async () => {
+  assert.equal((await req("/", { headers: { Host: TS } })).status, 200);
+  assert.equal((await req("/api/health", { headers: { Host: TS } })).status, 200);
+  assert.equal((await req("/", { headers: { Host: "evil.example.com" } })).status, 403, "only .ts.net names count");
+  assert.equal((await req("/", { headers: { Host: "other-pc.tail1234.ts.net" } })).status, 403);
+});
+
+test("changes from the phone need the app header and the HTTPS Tailscale page", async () => {
+  const H = { "Content-Type": "application/json", "x-qt": "1" };
+  const put = (headers) => req("/api/state", { method: "PUT", headers: { ...H, ...headers }, body: "{}" });
+  // tailscale serve can pass the request on as 127.0.0.1: the page's own Tailscale name still counts.
+  assert.equal((await put({ Host: `127.0.0.1:${port}`, Origin: `https://${TS}` })).status, 200);
+  assert.equal((await put({ Host: TS, Origin: `https://${TS}` })).status, 200);
+  assert.equal((await put({ Host: `127.0.0.1:${port}`, Origin: `http://${TS}` })).status, 403, "HTTPS only");
+  assert.equal((await put({ Host: `127.0.0.1:${port}`, Origin: "https://evil.example.com" })).status, 403);
+  const noHeader = await req("/api/state", { method: "PUT", headers: { "Content-Type": "application/json", Host: TS, Origin: `https://${TS}` }, body: "{}" });
+  assert.equal(noHeader.status, 403);
+});
+
+test("the phone can install it: app details, icons, service worker and the can't-reach page", async () => {
+  const m = await req("/manifest.webmanifest");
+  assert.equal(m.status, 200);
+  assert.match(m.type, /manifest\+json/);
+  const manifest = JSON.parse(m.data);
+  assert.equal(manifest.display, "standalone");
+  for (const icon of manifest.icons) assert.equal((await req(icon.src)).status, 200, icon.src);
+  assert.equal((await req("/sw.js")).status, 200);
+  assert.match((await req("/offline.html")).data, /Can't reach your PC/);
+  assert.match((await req("/")).data, /rel="manifest"/);
+});

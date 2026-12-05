@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#131722" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Quant" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <title>Quant Terminal</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232962ff'/%3E%3Cpath d='M7 21l6-7 5 4 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fragment+Mono&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@1&display=swap" />
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand" title="Quant Terminal">
+        <svg viewBox="0 0 32 32" width="22" height="22">
+          <rect width="32" height="32" rx="7" fill="var(--accent)" />
+          <path
+            d="M7 21l6-7 5 4 7-9"
+            stroke="#fff"
+            stroke-width="3"
+            fill="none"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </div>
+      <button
+        id="symbolBtn"
+        class="tb symbol-btn"
+        title="Change symbol (or just start typing)"
+      >
+        <span id="symbolLabel">NQ1!</span>
+      </button>
+      <div class="sep"></div>
+      <button id="tfBtn" class="tb tf-btn" title="Timeframe: click for every one. On a phone, swipe up or down on it to step through them">
+        <span id="tfLabel">15m</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      <button id="viewSwap" class="tb view-swap" hidden>
+        <svg viewBox="0 0 24 24"><path d="M7 7h12l-3-3M17 17H5l3 3" /></svg><span></span>
+      </button>
+      <div class="sep"></div>
+      <select id="chartType" class="tb" title="Chart type"></select>
+      <button id="candleBtn" class="tb icon" title="Candle colours: presets and your own, on every chart">
+        <svg viewBox="0 0 24 24" class="candle-ico">
+          <path class="w-up" d="M8 3v18" /><rect class="b-up" x="5.5" y="7" width="5" height="10" rx="1" />
+          <path class="w-down" d="M16 4v16" /><rect class="b-down" x="13.5" y="9" width="5" height="8" rx="1" />
+        </svg>
+      </button>
+      <button id="indicatorsBtn" class="tb" title="Indicators">
+        <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 3" /></svg
+        ><span>Indicators</span>
+      </button>
+      <button id="compareBtn" class="tb" title="Compare symbols">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 6v12M6 12h12" /></svg
+        ><span>Compare</span>
+      </button>
+      <div class="sep"></div>
+      <button id="layoutBtn" class="tb icon layout-btn" title="Chart layout and sync"></button>
+      <button id="replayBtn" class="tb" title="Bar replay">
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4" /></svg
+        ><span>Replay</span>
+      </button>
+      <button id="alertBtn" class="tb" title="Create alert">
+        <svg viewBox="0 0 24 24">
+          <path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4" /></svg
+        ><span>Alert</span>
+      </button>
+      <div class="spacer"></div>
+      <button id="logBtn" class="tb" title="Logarithmic price scale">
+        Log
+      </button>
+      <button id="snapBtn" class="tb icon" title="Download chart image">
+        <svg viewBox="0 0 24 24">
+          <rect x="3" y="6" width="18" height="14" rx="2" />
+          <circle cx="12" cy="13" r="3.5" />
+          <path d="M8 6l2-3h4l2 3" />
+        </svg>
+      </button>
+      <button id="csvBtn" class="tb icon" title="Export chart data (CSV)">
+        <svg viewBox="0 0 24 24">
+          <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+        </svg>
+      </button>
+      <button id="settingsBtn" class="tb icon" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <button id="themeBtn" class="tb icon" title="Light / dark">
+        <svg viewBox="0 0 24 24">
+          <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+        </svg>
+      </button>
+      <button id="bridgeBtn" class="bridge-pill" title="Checking the NinjaTrader bridge…"><i></i><b>BRIDGE</b></button>
+      <span id="status" class="status" title="Data status"></span>
+    </header>
+  <div class="main">
+      <section class="center">
+        <div id="grid" class="grid"></div>
+      </section>
+      <aside class="side">
+        <div class="side-head">
+          <b id="sideTitle">Watchlist</b>
+          <button id="sideClose" class="icon" title="Close the panel (or click its icon on the left again)">
+            <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        <div class="tab-body" id="sideBody"></div>
+        <div class="tab-body" id="bottomBody" hidden></div>
+      </aside>
+      <nav class="rightbar" id="rightbar" aria-label="Side panel: click an icon to open it, again to close it">
+        <button data-side="views" title="Views: your saved sets of charts (NQ, GC, Mobile). Switch, add one, or Save">
+          <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" /></svg>
+        </button>
+        <button data-side="watchlist" title="Watchlist">
+          <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.6" /></svg>
+        </button>
+        <button data-side="alerts" title="Alerts">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7" /><path d="M12 9.5V13l2.5 2M5 4.5 3 6.5M19 4.5l2 2" /></svg>
+        </button>
+        <button data-side="draw" title="Drawing tools">
+          <svg viewBox="0 0 24 24"><path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z" /><path d="M13.5 7l3.5 3.5" /></svg>
+        </button>
+        <button data-side="book" title="Order book (Level 2)">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16M4 19h16" /><path d="M12 8v8" /><path d="M5 9h5M7 12h3M6 15h4M14 9h3M14 12h6M14 15h4" /></svg>
+        </button>
+        <button data-side="calendar" title="Calendar: earnings, dividends and economic events">
+          <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></svg>
+        </button>
+        <button data-side="news" title="News">
+          <svg viewBox="0 0 24 24"><path d="M5 5h11v14H6.5A1.5 1.5 0 0 1 5 17.5z" /><path d="M16 9h3v8.5a1.5 1.5 0 0 1-3 0M8 9h5M8 12.5h5M8 16h3" /></svg>
+        </button>
+        <hr />
+        <button data-side="tester" title="Strategy tester">
+          <svg viewBox="0 0 24 24"><path d="M4 19h16" /><path d="M5 15l4-4 3 3 6-7" /><path d="M15 7h3v3" /></svg>
+        </button>
+        <button data-side="screener" title="Screener">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z" /></svg>
+        </button>
+        <button data-side="heatmap" title="Heatmap">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="9" rx="1" /><rect x="13" y="4" width="7" height="5" rx="1" /><rect x="13" y="11" width="7" height="9" rx="1" /><rect x="4" y="15" width="7" height="5" rx="1" /></svg>
+        </button>
+        <button data-side="seasonals" title="Seasonals">
+          <svg viewBox="0 0 24 24"><path d="M3 13c3-6 6-6 9 0s6 6 9 0" /><path d="M3 20h18" /></svg>
+        </button>
+        <button data-side="financials" title="Financials">
+          <svg viewBox="0 0 24 24"><path d="M5 20V11M10 20V5M15 20v-8M20 20v-5" /></svg>
+        </button>
+        <button data-side="editor" title="Indicator editor">
+          <svg viewBox="0 0 24 24"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4" /></svg>
+        </button>
+      </nav>
+    </div>
+
+    <div id="modal" class="modal hidden">
+      <div class="modal-card" id="modalCard"></div>
+    </div>
+    <div id="toasts" class="toasts"></div>
+
+    <script src="/vendor/lightweight-charts.standalone.production.js"></script>
+    <script src="js/boot.js"></script>
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,115 @@
+# Quant Terminal on my phone and laptop
+
+## How it works
+
+Quant Terminal keeps running on my **home PC**, with NinjaTrader. My phone and laptop open it through **Tailscale**, a free app that links my own devices privately. They see the same charts, watchlist, alerts and views as the PC.
+
+- **BRIDGE ON** (NinjaTrader running on the PC): live futures, the same as on the PC.
+- **BRIDGE OFF**: everything still works, with futures about 10 minutes delayed.
+- **PC off**: the phone switches to the always-on cloud copy by itself (delayed data, with a small "Delayed · cloud copy" tag on the charts), and back to the PC when it's on again ([CLOUD.md](CLOUD.md)). Without the cloud copy set up, it says "Can't reach your PC".
+
+Nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires.
+
+### Why not a store app or a website?
+
+- **App Store or Play Store app:** needs developer accounts, fees and reviews, and would show the same screens.
+- **A website (Netlify or similar):** would be public, and live CME data can't go on a public site. The bridge and alerts live on the PC anyway.
+- **What we use instead:** Chrome installs Quant Terminal as an app (a PWA). It gets an icon on the home screen, opens full-screen with no address bar, and updates itself whenever the PC's copy is updated.
+
+## Setting it up (after the PC install works)
+
+On the **PC**:
+
+1. Install Tailscale from https://tailscale.com/download and sign in (Google or Microsoft account is fine).
+2. In the `quant-terminal` folder, with Quant Terminal running, run:
+
+   ```
+   node scripts/remote.js setup
+   ```
+
+   It connects Quant Terminal to Tailscale and prints my address, like `https://my-pc.tail1234.ts.net`. If Tailscale asks to allow HTTPS for my devices the first time, I click its link and say yes.
+
+On the **phone** (and the laptop):
+
+3. Install Tailscale from the app store and sign in with the **same account**.
+4. Open Chrome and go to the address from step 2.
+5. Tap the menu (three dots), then **Add to Home screen**, then **Install**. Quant Terminal is now an app icon.
+
+To stop sharing it: `node scripts/remote.js off`. To see what's shared: `node scripts/remote.js status`.
+
+Every alert reaches the phone through Discord: Settings > **Alerts to my phone** (steps in [CLOUD.md](CLOUD.md#alerts-on-my-phone-through-discord)).
+
+### Letting someone else in
+
+Settings > **People and sign-in**: set my own name and password, then add the person. They get their own charts and alerts, with futures about 10 minutes delayed and no order book (my NinjaTrader data is licensed to me). They start plain (one NQ chart, no indicators) and set up their own; my views, watchlist and alerts stay mine.
+
+1. In Tailscale's admin page (https://login.tailscale.com/admin/machines), click **…** next to my PC, then **Share…**, and send them the invite. Only the PC: never the cloud copy, which has no sign-in.
+2. They install Tailscale, sign in with their own account and accept.
+3. They open the same address as mine (`https://my-pc.tail1234.ts.net`) and sign in with the name and password I gave them. That password works once: the next screen has them choose their own, then shows their **recovery code** (like `7KQM-2XPA-9GHT-4WNE`) to save somewhere safe, such as a photo or a note on their own phone.
+
+Once anyone is added, my own phone and laptop sign in once too, with my name and password. I get a recovery code too, shown once; Settings > You says whether I have one and makes a new one.
+
+Passwords later, without me doing anything:
+
+- **They want a new password**: Settings > You > **Change my password**. Their other devices sign in again with it.
+- **They forgot it**: on the sign-in page, **Forgot your password?** Their name, their recovery code and a new password, and they're in. The code works once and they get a new one on the next screen. Five wrong codes lock that name for 15 minutes, like wrong passwords.
+- **They lost the code too**: Settings > People and sign-in > **New password** next to their name, and tell them the new one. It works once, and they choose their own and get a new code.
+- **I forgot mine**: **Forgot your password?** with my recovery code, the same way. Without the code: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
+- **A lost phone**: change my password (Settings > You). Every other device has to sign in again. A device nobody uses for 90 days is signed out by itself.
+
+### Updating from the phone
+
+Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.
+
+- **Updates install by themselves** (the switch at the top, on unless I turn it off), only while futures are closed so nothing restarts while I trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. I get a Discord message after each one, sent by the new version once it's running (or saying it went back, and why). The cloud copy is brought along in the same hours.
+- **Every update runs the new version's own tests first** (400-odd of them, on a separate copy, about a minute on the PC). If one fails, nothing changes, the page and Discord say which, and the automatic one waits for a newer version. **Install anyway, without the tests** appears then, for when I know why (say, a test that only fails on the PC).
+- Then it checks the new version starts, and restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to the one before by itself and says so. **Go back to the version before** undoes the last update by hand.
+- It never overwrites files changed on the PC; it stops and says which.
+- **If Quant Terminal stops on an error** on the PC, it starts itself again within seconds and tells me on Discord. Three times in ten minutes and it stops trying (the PC's `data/server.log` says why); `node scripts/launch.js` starts it again.
+
+## The phone screens (next project, after the PC works)
+
+Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the left edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
+
+| Bottom tab | What's on it |
+|---|---|
+| **Watchlist** | My list with symbol, name, price and change in green or red, like TradingView. Tap a symbol to open its chart |
+| **Chart** | One full-screen chart. Symbol and price at the top (tap to change symbol), the timeframe button I swipe up or down (already in), indicators, drawing tools in a pop-up, the BRIDGE dot, and a full-width chart when the phone is turned sideways |
+| **Alerts** | My alerts like TradingView's list (name, symbol and timeframe, Active, last fired), the Log, and Create alert |
+| **Book** | The order book for the chart's future |
+| **Menu** | My views, Save and sync, settings |
+
+The same app serves both: a phone gets the phone screens and the PC keeps the desktop, from the same settings and data. My views, drawings and alerts are shared between them.
+
+### Matching TradingView's app, screen by screen
+
+From my TradingView screenshots in [docs/phone-reference](docs/phone-reference):
+
+**Chart** ([collapsed](docs/phone-reference/tv-chart-collapsed.jpg), [indicators open](docs/phone-reference/tv-chart-indicators-open.jpg))
+
+- **Top left:** the symbol with its round icon (NQ1!), and under it the change in points and percent in green or red, plus volume ("+34.00 (+0.12%) Vol 646").
+- **Indicators:** a small "∨ 8" button shows how many indicators are on. Tapping it opens the list, one indicator a line with its settings ("UT Bot 2 300"), and an alarm-clock mark on any with an alert. Tapping one gives eye (hide), settings, delete and more. A "∧" closes the list.
+- **Price scale on the right:** the last price in a red or green box with a countdown to the bar's close underneath ("27,291.75 / 03:05"). Indicator levels have their own labels on the scale ("ORB:ORB High 27,265.75", "TP1 27206").
+- **Chart area:** the full screen width. One finger on the chart shows the crosshair with the date and time at the bottom ("Tue 01 Dec '26 23:25"). Indicators draw boxes (order blocks), lines, and Buy/Sell labels.
+- **Bottom bar:** symbol (NQ1!), timeframe (5m), drawing pencil, drawing tools, indicators, more (…), undo. Swiping the symbol and timeframe up or down steps through my watchlist and timeframes (USDCAD 3m, NQ1! 5m, ES1! 15m).
+- **Tabs at the very bottom:** Watchlist, Chart, then Alerts, Book and Menu in place of TradingView's Explore and Community.
+
+**Watchlist** ([screenshot](docs/phone-reference/tv-watchlist.jpg))
+
+- One row per symbol: round icon, symbol, full name under it, last price, then change in points and percent in green or red.
+- Coloured flags down the left edge (red, green, yellow), and a flag filter at the top.
+- For US stocks, the after-hours price on a second line with a moon icon ("☾ 418.99 −5.93 −1.4%").
+- "+ Add Symbol" at the bottom.
+
+**Alerts** ([screenshot](docs/phone-reference/tv-alerts.jpg))
+
+- A List / Log switch, with a red count on Log ("100+").
+- Each alert shows its name ("UT BOT Buy"), then symbol and timeframe, Active in green, the condition icon, and the time it last fired ("NQ1!, 3m • Active • ∿ • 01 Dec 23:32:54").
+- A big "Create alert" button at the bottom, plus edit and filter at the top.
+
+**Brought to the PC version already:** the countdown to the bar's close under the last price. Still to add: indicator level labels on the price scale.
+
+### Later, if wanted
+
+- **Alerts as phone notifications** straight from Quant Terminal, without Telegram or Discord.
+- **The always-on copy** on Google Cloud's free server is built and ready to set up: see [CLOUD.md](CLOUD.md).

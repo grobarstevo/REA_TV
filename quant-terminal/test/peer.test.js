@@ -1,0 +1,110 @@
+// The PC and the always-on cloud copy, as two real servers: changes reach the other side, the cloud
+// copy's alerts wait while the PC is up and take over when it's off, changes made while the PC was
+// off reach it when it's back, and nothing gets in without the shared secret.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import net from "node:net";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const freePort = () =>
+  new Promise((resolve) => {
+    const s = net.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 15000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch {
+      /* not yet */
+    }
+    if (Date.now() > end) throw new Error("timed out");
+    await wait(250);
+  }
+};
+
+const token = "t".repeat(48);
+const [pcPort, cloudPort] = [await freePort(), await freePort()];
+const dir = (name, role, peerPort) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), `qt-peer-${name}-`));
+  fs.writeFileSync(path.join(d, "peer.json"), JSON.stringify({ role, peer: `http://127.0.0.1:${peerPort}`, token }));
+  return d;
+};
+const pcDir = dir("pc", "primary", cloudPort);
+const cloudDir = dir("cloud", "standby", pcPort);
+const procs = new Set();
+function run(dataDir, port) {
+  const p = spawn(process.execPath, [path.join(root, "server.js")], {
+    env: { ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000" },
+    stdio: "ignore",
+  });
+  procs.add(p);
+  p.on("exit", () => procs.delete(p));
+  return p;
+}
+after(() => procs.forEach((p) => p.kill()));
+const H = { "x-qt": "1", "Content-Type": "application/json" };
+const get = async (port, p, headers = {}) => (await fetch(`http://127.0.0.1:${port}${p}`, { headers })).json();
+const put = (port, p, body) => fetch(`http://127.0.0.1:${port}${p}`, { method: "PUT", headers: H, body: JSON.stringify(body) });
+
+let pc = run(pcDir, pcPort);
+run(cloudDir, cloudPort);
+await until(() => get(pcPort, "/api/health"));
+await until(() => get(cloudPort, "/api/health"));
+
+test("a change on the PC reaches the cloud copy", async () => {
+  await put(pcPort, "/api/state", { savedAt: Date.now(), activeView: "NQ scalping", views: { "NQ scalping": { layout: "1", panes: [] } } });
+  const s = await until(async () => {
+    const st = await get(cloudPort, "/api/state");
+    return st.activeView === "NQ scalping" && st;
+  });
+  assert.ok(s.views["NQ scalping"]);
+});
+
+test("the cloud copy's alerts wait while the PC is up", async () => {
+  const h = await until(async () => {
+    const x = await get(cloudPort, "/api/health");
+    return x.peer?.alertsRunning === false && x;
+  });
+  assert.equal(h.peer.role, "standby");
+  assert.equal((await get(pcPort, "/api/health")).peer.role, "primary");
+});
+
+test("nothing gets in without the shared secret", async () => {
+  assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`)).status, 403);
+  assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`, { headers: { "x-qt-peer": "x".repeat(48) } })).status, 403);
+  assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/ping`, { headers: { "x-qt-peer": token } })).status, 200);
+});
+
+test("with the PC off, the cloud copy's alerts take over", async () => {
+  pc.kill();
+  await until(async () => (await get(cloudPort, "/api/health")).peer?.alertsRunning === true);
+});
+
+test("a change made while the PC was off reaches it when it's back", async () => {
+  await put(cloudPort, "/api/state", { savedAt: Date.now() + 1000, activeView: "Gold from the phone", views: { "Gold from the phone": { layout: "1", panes: [] } } });
+  pc = run(pcDir, pcPort);
+  const s = await until(async () => {
+    const st = await get(pcPort, "/api/state");
+    return st.activeView === "Gold from the phone" && st;
+  });
+  assert.ok(s.views["Gold from the phone"]);
+  await until(async () => (await get(cloudPort, "/api/health")).peer?.alertsRunning === false);
+});
+
+test("the phone learns where the cloud copy is from the PC, and from the cloud copy when the PC is back", async () => {
+  assert.deepEqual(await get(pcPort, "/api/peer/public"), { standby: `http://127.0.0.1:${cloudPort}` });
+  assert.deepEqual(await get(cloudPort, "/api/peer/public"), { primary: `http://127.0.0.1:${pcPort}`, primaryUp: true });
+  assert.equal((await get(cloudPort, "/api/bridge")).standby, true);
+  assert.equal((await get(pcPort, "/api/bridge")).standby, false);
+});
