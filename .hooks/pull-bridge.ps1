@@ -1,4 +1,4 @@
-﻿git pull --rebase --autostash 2>$null
+git pull --rebase --autostash *>$null
 if (Test-Path "STATE.md") {
     $state = Get-Content "STATE.md" -Raw
     $payload = @{
