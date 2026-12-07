@@ -978,10 +978,17 @@ export function initPanels(app) {
       const pts = r.trades.reduce((a, t) => a + ptsOf(t), 0);
       const gross = pts * fut.pointValue;
       const fees = r.trades.length * 2 * futFee(livePaper());
-      futRow = `<div class="stats">${stat("Net points", signed(pts), pts >= 0 ? "up" : "down")}${stat("Per contract", usd(gross), gross >= 0 ? "up" : "down")}${stat(`After fees ($${fmtNum(2 * futFee(livePaper()), 2)} a round turn)`, usd(gross - fees), gross - fees >= 0 ? "up" : "down")}${stat("Avg trade", `${signed(pts / r.trades.length)} pts`)}${stat("Best", `${signed(Math.max(...r.trades.map(ptsOf)))} pts`)}${stat("Worst", `${signed(Math.min(...r.trades.map(ptsOf)))} pts`)}</div>`;
+      let ptsPeak = 0, ptsDd = 0, cumPts = 0;
+      for (const t of r.trades) {
+        cumPts += ptsOf(t);
+        if (cumPts > ptsPeak) ptsPeak = cumPts;
+        if (ptsPeak - cumPts > ptsDd) ptsDd = ptsPeak - cumPts;
+      }
+      const ptsDdVal = ptsDd * fut.pointValue;
+      futRow = `<div class="stats">${stat("Net points", signed(pts), pts >= 0 ? "up" : "down")}${stat("Per contract", usd(gross), gross >= 0 ? "up" : "down")}${stat(`After fees (${fmtNum(2 * futFee(livePaper()), 2)} a round turn)`, usd(gross - fees), gross - fees >= 0 ? "up" : "down")}${stat("Max DD (pts)", `-${fmtNum(ptsDd, 2)} pts`, "down")}${stat("Max DD ($)", usd(-ptsDdVal), "down")}${stat("Avg trade", `${signed(pts / r.trades.length)} pts`)}${stat("Best", `${signed(Math.max(...r.trades.map(ptsOf)))} pts`)}${stat("Worst", `${signed(Math.min(...r.trades.map(ptsOf)))} pts`)}</div>`;
     }
     out.innerHTML = `<div class="row-flex"><b>${esc(ticker(r.symbol))} ${esc(r.tf)}</b><span class="hint-text">${r.bars.length} bars · ${new Date(r.bars[0].time * 1000).toLocaleDateString()} to ${new Date(r.bars.at(-1).time * 1000).toLocaleDateString()} · ${esc(s.feesAndSlippage)} · ${esc(s.fills)}</span><span class="spacer"></span><button class="btn small" id="tCsv">Export trades (CSV)</button><button class="btn small" id="tClear">Clear chart marks</button></div>
-      <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max drawdown", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
+      <div class="stats">${stat("Net profit", pc(s.netProfitPct), s.netProfitPct >= 0 ? "up" : "down")}${stat("Buy and hold", pc(s.buyHoldPct), s.buyHoldPct >= 0 ? "up" : "down")}${stat("Max DD (unrealized)", s.maxDrawdownPct == null ? "—" : `-${s.maxDrawdownPct}%`, "down")}${stat("Max DD (realized)", s.maxRealizedDrawdownPct == null ? "—" : `-${s.maxRealizedDrawdownPct}%`, "down")}${stat("Trades", s.totalTrades)}${stat("Win rate", s.winRatePct == null ? "—" : `${s.winRatePct}%`)}${stat("Profit factor", s.profitFactor)}${stat("Sharpe", s.sharpe)}${stat("Sortino", s.sortino)}${stat("Avg trade", pc(s.avgTradePct))}${stat("Time in market", s.exposurePct == null ? "—" : `${s.exposurePct}%`)}</div>
       ${futRow}
       <div class="equity" id="tEq"></div>
       <div id="tQuant"></div>
@@ -1535,22 +1542,23 @@ export function initPanels(app) {
     const eq = equity();
     const el = $("#ppEq");
     if (el) {
-      el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${fmtPrice(p.cash)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${eq >= p.initial ? "up" : "down"}">${fmtPrice(eq - p.initial)} (${fmtPct(((eq - p.initial) / p.initial) * 100)})</div></div>`;
-    }
-    const pos = $("#ppPos");
-    if (pos) {
-      pos.innerHTML =
-        Object.entries(p.positions)
-          .map(([s, x]) => {
-            const px = price(s) ?? x.avg,
-              pnl = openPnl(s, x, px),
-              fut = contractOf(s);
-            const pts = (px - x.avg) * Math.sign(x.qty);
-            const move = fut ? `${pts >= 0 ? "+" : ""}${fmtNum(pts, 2)} pts` : fmtPct(((px - x.avg) / x.avg) * 100 * Math.sign(x.qty));
-            return `<tr data-s="${esc(s)}"><td><b>${esc(ticker(s))}</b></td><td>${x.qty > 0 ? "Long" : "Short"}</td><td>${fut ? Math.abs(x.qty) : fmtNum(Math.abs(x.qty), 4)}</td><td>${fmtPrice(x.avg)}</td><td>${fmtPrice(px)}</td><td class="${pnl >= 0 ? "up" : "down"}">${fmtPrice(pnl)} (${move})</td><td><button class="btn small" data-close="${esc(s)}">Close</button></td></tr>`;
-          })
-          .join("") ||
-        '<tr><td colspan="7" class="l muted">No open positions.</td></tr>';
+      const realizedPnl = (p.history || []).reduce((a, h) => a + (h.realized ?? 0), 0);
+      const unrealizedPnl = Object.entries(p.positions).reduce(
+        (a, [s, pos]) => a + openPnl(s, pos, price(s) ?? pos.avg),
+        0,
+      );
+      const totalPnl = eq - p.initial;
+
+      const realizedBal = p.initial + realizedPnl;
+      p.peakRealized = Math.max(p.peakRealized || p.initial, realizedBal);
+      const rDd = Math.max(0, p.peakRealized - realizedBal);
+      const rDdPct = p.peakRealized > 0 ? (rDd / p.peakRealized) * 100 : 0;
+
+      p.peakEquity = Math.max(p.peakEquity || p.initial, eq);
+      const uDd = Math.max(0, p.peakEquity - eq);
+      const uDdPct = p.peakEquity > 0 ? (uDd / p.peakEquity) * 100 : 0;
+
+      el.innerHTML = `<div class="stat"><div class="k">Equity</div><div class="v">${fmtPrice(eq)}</div></div><div class="stat"><div class="k">Cash</div><div class="v">${fmtPrice(p.cash)}</div></div><div class="stat"><div class="k">Realized P&amp;L</div><div class="v ${realizedPnl >= 0 ? "up" : "down"}">${fmtPrice(realizedPnl)}</div></div><div class="stat"><div class="k">Unrealized P&amp;L</div><div class="v ${unrealizedPnl >= 0 ? "up" : "down"}">${fmtPrice(unrealizedPnl)}</div></div><div class="stat"><div class="k">Total P&amp;L</div><div class="v ${totalPnl >= 0 ? "up" : "down"}">${fmtPrice(totalPnl)} (${fmtPct((totalPnl / p.initial) * 100)})</div></div><div class="stat"><div class="k">Realized DD</div><div class="v ${rDd > 0 ? "down" : ""}">${rDd > 0 ? `-${fmtPrice(rDd)} (-${rDdPct.toFixed(1)}%)` : "$0.00 (0%)"}</div></div><div class="stat"><div class="k">Unrealized DD</div><div class="v ${uDd > 0 ? "down" : ""}">${uDd > 0 ? `-${fmtPrice(uDd)} (-${uDdPct.toFixed(1)}%)` : "$0.00 (0%)"}</div></div>`;
     }
   }
   function renderPaper() {

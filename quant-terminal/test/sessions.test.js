@@ -85,3 +85,29 @@ test("the chart's time axis can show New York, Chicago, London or UTC time, dayl
   assert.equal(zoneOffsetSeconds("Europe/London", summer), 3600);
   assert.equal(zoneOffsetSeconds("", winter), -new Date(winter).getTimezoneOffset() * 60);
 });
+
+test("isMarketOpen correctly identifies open and closed market hours across CME, US stocks, forex, and crypto", async () => {
+  const { isMarketOpen, marketStatus } = await import("../public/lib/sessions.js");
+
+  // CME Futures: Sun 6pm - Fri 5pm ET, Mon-Thu break 5pm - 6pm ET
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-12T18:00:00Z")), false, "CME closed on Saturday");
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-06T22:30:00Z")), false, "CME closed on Sunday 5:30pm ET");
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-06T23:30:00Z")), true, "CME open on Sunday 6:30pm ET");
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-07T19:00:00Z")), true, "CME open on Monday 2pm ET");
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-07T22:30:00Z")), false, "CME closed during Monday 5:30pm ET daily break");
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-11T22:30:00Z")), false, "CME closed on Friday 5:30pm ET");
+
+  // US Equities: 23/5 extended hours (Sun 9pm - Fri 8pm ET, Mon-Thu break 8-9pm ET)
+  assert.equal(isMarketOpen("US:AAPL", new Date("2026-12-12T18:00:00Z")), false, "US stocks closed on Saturday");
+  assert.equal(isMarketOpen("US:AAPL", new Date("2026-12-07T01:30:00Z")), false, "US stocks closed on Sunday 8:30pm ET");
+  assert.equal(isMarketOpen("US:AAPL", new Date("2026-12-07T02:30:00Z")), true, "US stocks open on Sunday 9:30pm ET");
+  assert.equal(isMarketOpen("US:AAPL", new Date("2026-12-07T19:00:00Z")), true, "US stocks open during regular hours");
+
+  // Forex: Sun 5pm - Fri 5pm ET
+  assert.equal(isMarketOpen("FX:EURUSD", new Date("2026-12-12T18:00:00Z")), false, "Forex closed on Saturday");
+  assert.equal(isMarketOpen("FX:EURUSD", new Date("2026-12-06T22:30:00Z")), true, "Forex open Sunday 5:30pm ET");
+
+  // Crypto: 24/7
+  assert.equal(isMarketOpen("BINANCE:BTCUSDT", new Date("2026-12-12T18:00:00Z")), true, "Crypto open on Saturday");
+  assert.equal(marketStatus("BINANCE:BTCUSDT").open, true);
+});

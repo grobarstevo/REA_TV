@@ -26,7 +26,7 @@ import crypto from "node:crypto";
 import { getCandles, resolve } from "./providers.js";
 import { conditionFn, resolveSeries } from "../public/lib/backtest.js";
 import { withSession } from "../public/lib/indicators.js";
-import { sessionOf } from "../public/lib/sessions.js";
+import { sessionOf, isMarketOpen } from "../public/lib/sessions.js";
 import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
@@ -412,6 +412,7 @@ async function evaluateOnce(only) {
     const [scope, symbol, tf] = k.split("|");
     const pub = scope === "public";
     if (only && (pub || !(await only(symbol)))) continue; // the quick checks are for your live feed
+    if (!isMarketOpen(symbol)) continue; // No alerts when market hours are closed
     let bars, id;
     try {
       const load = () => getCandles(symbol, tf, ALERT_BARS);
@@ -420,6 +421,7 @@ async function evaluateOnce(only) {
       continue;
     }
     if (bars.length < 3) continue;
+    if (!isMarketOpen(id || symbol)) continue; // No alerts when market hours are closed
     for (const a of group) {
       const key = `${a.id}|${symbol}`;
       const seen = ticks.get(key);

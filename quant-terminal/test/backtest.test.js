@@ -157,3 +157,28 @@ test('the magnifier picks the finest timeframe that covers the test in 20,000 ba
   assert.equal(magnifierTf(3600, 500 * 3600).tf, '5m');
   assert.equal(magnifierTf(60, 1000 * 60), null);
 });
+
+test('realized and unrealized drawdown are accurately calculated and baseline from initial capital', () => {
+  const b = [
+    { time: 0, open: 100, high: 100, low: 100, close: 100, volume: 1 },
+    { time: 86400, open: 100, high: 100, low: 90, close: 90, volume: 1 },
+    { time: 172800, open: 90, high: 90, low: 90, close: 90, volume: 1 },
+    { time: 259200, open: 110, high: 120, low: 110, close: 120, volume: 1 },
+    { time: 345600, open: 120, high: 120, low: 120, close: 120, volume: 1 },
+  ];
+  const s = {
+    initialCapital: 10000,
+    positionPct: 100,
+    feePct: 0,
+    slippagePct: 0,
+    entryLong: [{ left: 'close', op: '>=', right: 100 }],
+    exitLong: [{ left: 'close', op: '<=', right: 90 }],
+  };
+  const r = backtest(b, s);
+  assert.equal(r.trades.length, 2);
+  assert.ok(r.trades[0].pnl < 0);
+  assert.ok(r.stats.maxDrawdownPct > 0, 'drawdown from initial capital must be captured even if first trade loses');
+  assert.ok(r.stats.maxRealizedDrawdownPct > 0, 'realized drawdown must be captured');
+  assert.equal(r.stats.maxDrawdownPct, 10);
+  assert.equal(r.stats.maxRealizedDrawdownPct, 10);
+});

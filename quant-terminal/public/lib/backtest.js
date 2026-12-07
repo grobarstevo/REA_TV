@@ -362,11 +362,29 @@ export function backtest(bars, strategy, { subBars = null } = {}) {
 export function stats(bars, trades, equity, s) {
   const start = s.initialCapital,
     end = equity.at(-1)?.value ?? start;
-  let peak = -Infinity,
-    maxDd = 0;
+  // Unrealized / mark-to-market drawdown (equity curve peak-to-trough)
+  let peak = start,
+    maxDd = 0,
+    maxDdAmt = 0;
   for (const e of equity) {
-    peak = Math.max(peak, e.value);
-    maxDd = Math.max(maxDd, (peak - e.value) / peak);
+    if (e.value > peak) peak = e.value;
+    const dd = peak - e.value;
+    if (dd > maxDdAmt) maxDdAmt = dd;
+    const pct = peak > 0 ? dd / peak : 0;
+    if (pct > maxDd) maxDd = pct;
+  }
+  // Realized / closed-trade drawdown (closed equity peak-to-trough)
+  let realizedEq = start,
+    realizedPeak = start,
+    maxRealizedDd = 0,
+    maxRealizedDdAmt = 0;
+  for (const t of trades) {
+    realizedEq += t.pnl;
+    if (realizedEq > realizedPeak) realizedPeak = realizedEq;
+    const rDd = realizedPeak - realizedEq;
+    if (rDd > maxRealizedDdAmt) maxRealizedDdAmt = rDd;
+    const rPct = realizedPeak > 0 ? rDd / realizedPeak : 0;
+    if (rPct > maxRealizedDd) maxRealizedDd = rPct;
   }
   const rets = equity.slice(1).map((e, i) => e.value / equity[i].value - 1);
   const mean = rets.reduce((a, b) => a + b, 0) / (rets.length || 1);
@@ -403,6 +421,9 @@ export function stats(bars, trades, equity, s) {
     profitFactor:
       grossLoss > 0 ? round(grossWin / grossLoss) : wins.length ? null : 0,
     maxDrawdownPct: round(maxDd * 100),
+    maxDrawdown: round(maxDdAmt),
+    maxRealizedDrawdownPct: round(maxRealizedDd * 100),
+    maxRealizedDrawdown: round(maxRealizedDdAmt),
     avgTradePct: trades.length
       ? round(trades.reduce((a, t) => a + t.pnlPct, 0) / trades.length)
       : null,

@@ -164,3 +164,77 @@ export function barEnd(time, seconds, anchor) {
   const close = s + ((((anchor.close - anchor.start) % 86400) + 86400) % 86400 || 86400);
   return close > time ? Math.min(end, close) : end;
 }
+
+// ---------- market hours and status ----------
+// CME Group Futures (NQ, ES, YM, RTY, CL, GC, etc.):
+//   Sunday 6:00 PM ET to Friday 5:00 PM ET.
+//   Daily maintenance break: Mon-Thu 5:00 PM to 6:00 PM ET.
+//   Weekend closure: Friday 5:00 PM ET to Sunday 6:00 PM ET.
+// US Equities (Stocks, ETFs):
+//   RTH: Monday - Friday 9:30 AM to 4:00 PM ET.
+//   23/5 Extended Trading (updated Dec 6, 2026 NYSE Arca / Nasdaq overnight session):
+//     Sunday 9:00 PM ET to Friday 8:00 PM ET.
+//     Daily break: Mon-Thu 8:00 PM to 9:00 PM ET.
+//     Weekend closure: Friday 8:00 PM ET to Sunday 9:00 PM ET.
+// Forex & Spot Metals:
+//   Sunday 5:00 PM ET to Friday 5:00 PM ET.
+//   Weekend closure: Friday 5:00 PM ET to Sunday 5:00 PM ET.
+// Crypto:
+//   24/7/365, always open.
+
+export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) {
+  const s = String(symbol || "").toUpperCase();
+  if (/^(BINANCE|COINBASE|KRAKEN|BYBIT|CRYPTO):/.test(s) || /^(BTC|ETH|SOL)/.test(s)) return true;
+
+  const d = typeof at === "number" ? (at > 1e11 ? new Date(at) : new Date(at * 1000)) : new Date(at);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      weekday: "short",
+      hour: "numeric",
+      minute: "numeric",
+      hourCycle: "h23",
+    }).formatToParts(d).map((p) => [p.type, p.value]),
+  );
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
+  const mins = Number(parts.hour) * 60 + Number(parts.minute);
+
+  // CME Futures
+  if (sessionOf(symbol) === "cme" || s.startsWith("CME:") || /(^|[s:])CME:/.test(s)) {
+    if (day === 6) return false; // Saturday
+    if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
+    if (day === 0 && mins < 18 * 60) return false; // Sunday before 6:00 PM ET
+    if (day >= 1 && day <= 4 && mins >= 17 * 60 && mins < 18 * 60) return false; // Mon-Thu 5:00-6:00 PM ET break
+    return true;
+  }
+
+  // Forex & Metals
+  if (/^(FX|OANDA):/.test(s)) {
+    if (day === 6) return false; // Saturday
+    if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
+    if (day === 0 && mins < 17 * 60) return false; // Sunday before 5:00 PM ET
+    return true;
+  }
+
+  // US Equities
+  if (/^US:/.test(s) || (!s.includes(":") && /^[A-Z]{1,5}$/.test(s))) {
+    if (extended) {
+      // 23/5 overnight session (effective Dec 6, 2026 NYSE Arca / Nasdaq)
+      if (day === 6) return false; // Saturday
+      if (day === 5 && mins >= 20 * 60) return false; // Friday after 8:00 PM ET
+      if (day === 0 && mins < 21 * 60) return false; // Sunday before 9:00 PM ET
+      if (day >= 1 && day <= 4 && mins >= 20 * 60 && mins < 21 * 60) return false; // Mon-Thu 8:00-9:00 PM ET break
+      return true;
+    } else {
+      if (day === 0 || day === 6) return false;
+      return mins >= 9 * 60 + 30 && mins < 16 * 60;
+    }
+  }
+
+  return true;
+}
+
+export function marketStatus(symbol, at = Date.now()) {
+  const open = isMarketOpen(symbol, at);
+  return { open, label: open ? "Market open" : "Market closed" };
+}

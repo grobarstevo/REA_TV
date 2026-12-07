@@ -407,7 +407,48 @@ class App {
     this.renderViews();
   }
   // The Views list, at the top of the icons on the right: open one, add one, rename, delete, Save.
+  renderTopTabs() {
+    const bar = $("#topTabBar");
+    if (!bar) return;
+    const views = this.state.views || {};
+    const names = Object.keys(views);
+    bar.innerHTML = "";
+    names.forEach((name) => {
+      const tab = document.createElement("button");
+      tab.className = `top-tab ${name === this.state.activeView ? "active" : ""}`;
+      tab.title = `${name}: ${this.viewSummary(views[name])}`;
+
+      const label = document.createElement("span");
+      label.textContent = name;
+      tab.appendChild(label);
+
+      if (names.length > 1) {
+        const close = document.createElement("span");
+        close.className = "tab-close";
+        close.textContent = "×";
+        close.title = `Close ${name}`;
+        close.onclick = (e) => {
+          e.stopPropagation();
+          this.deleteView(name);
+        };
+        tab.appendChild(close);
+      }
+
+      tab.onclick = () => {
+        if (name !== this.state.activeView) this.switchView(name);
+      };
+      bar.appendChild(tab);
+    });
+
+    const addBtn = document.createElement("button");
+    addBtn.className = "top-tab-add";
+    addBtn.innerHTML = "+";
+    addBtn.title = "New chart view/tab";
+    addBtn.onclick = () => this.addView();
+    bar.appendChild(addBtn);
+  }
   renderViews() {
+    this.renderTopTabs();
     this.panels?.refreshPicker("views");
     const b = $('#rightbar [data-side="views"]');
     if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, copy one, or Save`;
@@ -1934,10 +1975,17 @@ class App {
         return;
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Tab" && !e.shiftKey && $("#modal").classList.contains("hidden") && !document.activeElement?.closest?.(".side, .candle-pop, .tf-menu")) {
+      if (e.key === "Tab" && $("#modal").classList.contains("hidden") && !document.activeElement?.closest?.(".side, .candle-pop, .tf-menu")) {
         e.preventDefault();
         document.activeElement?.blur?.();
-        this.swapView();
+        const names = Object.keys(this.state.views || {});
+        if (names.length > 1) {
+          const idx = names.indexOf(this.state.activeView);
+          const nextIdx = e.shiftKey
+            ? (idx - 1 + names.length) % names.length
+            : (idx + 1) % names.length;
+          this.switchView(names[nextIdx]);
+        }
         return;
       }
       if (

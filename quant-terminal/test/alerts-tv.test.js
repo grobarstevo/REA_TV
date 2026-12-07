@@ -64,3 +64,12 @@ test("once per minute is a trigger, and alerts have no expiry date", () => {
 test("alerts work out indicators on enough bars to match the chart", () => {
   assert.ok(A.ALERT_BARS >= 1500);
 });
+
+test("no alerts evaluate or fire when market hours are closed", async () => {
+  const { isMarketOpen } = await import("../public/lib/sessions.js");
+  // When CME is closed (e.g. Saturday or daily maintenance break), isMarketOpen returns false
+  const saturday = new Date("2026-12-12T18:00:00Z");
+  assert.equal(isMarketOpen("CME:NQ1!", saturday), false);
+  // Crypto remains 24/7 open
+  assert.equal(isMarketOpen("BINANCE:BTCUSDT", saturday), true);
+});

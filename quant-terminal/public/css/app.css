@@ -1308,3 +1308,105 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .pane.has-clock .ind-panels.bottom.left { bottom: 60px; }
 @media (max-width: 700px) { .live-clock { font-size: 12px; left: 6px; } }
 .hint-text.err-text { color: var(--down); }
+
+/* Top Tab Bar (next to brand) */
+.top-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  max-width: 440px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  margin-right: 4px;
+}
+.top-tab-bar::-webkit-scrollbar {
+  display: none;
+}
+.top-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+  flex-shrink: 0;
+}
+.top-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.top-tab.active {
+  background: var(--panel-2);
+  color: #fff;
+  border-color: var(--border);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.top-tab .tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted);
+  margin-left: 2px;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.top-tab .tab-close:hover {
+  background: rgba(242, 54, 69, 0.25);
+  color: var(--down);
+  opacity: 1;
+}
+.top-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.top-tab-add:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--hover);
+}
+
+@media (max-width: 768px) {
+  .top-tab-bar {
+    max-width: 150px;
+    gap: 3px;
+    margin-right: 2px;
+  }
+  .top-tab {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .top-tab .tab-close {
+    display: none;
+  }
+}
