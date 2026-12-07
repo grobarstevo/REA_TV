@@ -10,4 +10,5 @@
   - **Tab Navigation & Shortcuts**: Added `#topTabBar` next to brand for multi-tab view switching, close, and add; added `Tab` (next) and `Shift+Tab` (previous) keyboard shortcuts cycling across any number of tabs.
   - **NinjaTrader Direct Cloud API**: Added automated credentials configuration and token renewal in `lib/feeds.js` for live Level 2 streaming on cloud VM when desktop NinjaTrader is closed.
 - **Tests**: All 63 unit tests pass cleanly across backtest, sessions, feeds, alerts, look, and layouts.
+- **Cloud Instance**: qt-cloud deployed with latest build (commit `8e910f3`), serving both HTTP (port 80) and HTTPS (port 443) over Tailscale.
 - **Dual-Engine Handoff**: Ready for Claude or Gemini CLI.
