@@ -37,7 +37,7 @@ const CUSTOM = path.join(ROOT, "custom");
 const VERSION = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ).version;
-const HOST = process.env.HOST || "127.0.0.1";
+const HOST = process.env.HOST || "0.0.0.0";
 const STARTED = new Date().toISOString(); // tells the Updates page the app restarted
 const START_PORT = Number(process.env.PORT) || 3777;
 

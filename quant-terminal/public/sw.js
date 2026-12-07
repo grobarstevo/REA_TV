@@ -3,7 +3,7 @@
 // is one. It never keeps prices or pages: everything else comes straight from your PC.
 const OFFLINE = "/offline.html";
 const PEER = "/api/peer/public"; // where the always-on copy is (no secrets)
-const CACHE = "qt-offline-v4";
+const CACHE = "qt-offline-v5";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll([OFFLINE, "/offline.js", PEER])).then(() => self.skipWaiting()));

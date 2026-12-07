@@ -3,6 +3,7 @@
 - **Branch**: `ccr-4383961c-jlemgm`
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
 - **Completed Changes**:
+  - **Local Wi-Fi (No Tailscale Needed)**: Updated `server.js` default `HOST` to `0.0.0.0` so the phone connects directly over local Wi-Fi at `http://192.168.86.186:3777` without needing Tailscale. Bumped service worker to `qt-offline-v5`.
   - **Drawdown Calculations & MAE**: Fixed initial capital baseline in `backtest.js`; added Max Realized Drawdown (closed-trade) and Max Unrealized Drawdown (MTM + intrabar adverse excursion); displayed both in Strategy Tester and Paper Trading with futures point drawdown and magnifier hint.
   - **Market Hours & Alert Silencing**: Updated `sessions.js` with `isMarketOpen` (CME Globex, Forex, 24/7 Crypto, Dec 6 2026 NYSE 23/5 update, and full CME holiday halt calendar); silenced alerts during closed market hours in `alerts.js`.
   - **Dark Mode Styling**: Background updated to near-black navy (`#070a12` with coordinated panels and borders).
