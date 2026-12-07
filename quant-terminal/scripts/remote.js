@@ -36,7 +36,7 @@ async function appPort() {
   const first = Number(process.env.PORT) || 3777;
   for (let p = first; p < first + 21; p++) {
     try {
-      const j = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(700) })).json();
+      const j = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(3000) })).json();
       if (j.app === "quant-terminal" && same(j.root, root)) return p;
     } catch {
       /* not this port */
