@@ -111,3 +111,13 @@ test("isMarketOpen correctly identifies open and closed market hours across CME,
   assert.equal(isMarketOpen("BINANCE:BTCUSDT", new Date("2026-12-12T18:00:00Z")), true, "Crypto open on Saturday");
   assert.equal(marketStatus("BINANCE:BTCUSDT").open, true);
 });
+
+test("isMarketOpen respects CME holiday closures and early halts", async () => {
+  const { isMarketOpen } = await import("../public/lib/sessions.js");
+  // Thanksgiving 2026: Nov 26. Early halt at 1pm ET. At 2pm ET (19:00 UTC), CME should be closed.
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-11-26T19:00:00Z")), false, "Thanksgiving afternoon early halt");
+  // Thanksgiving 2026 morning 11am ET (16:00 UTC), CME should be open.
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-11-26T16:00:00Z")), true, "Thanksgiving morning open");
+  // Christmas 2026: Dec 25. Closed all day.
+  assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-25T18:00:00Z")), false, "Christmas Day closed");
+});

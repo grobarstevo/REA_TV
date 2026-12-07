@@ -343,7 +343,12 @@ export function backtest(bars, strategy, { subBars = null } = {}) {
         ? pos.qty * b.close
         : pos.qty * (2 * pos.entry - b.close)
       : 0;
-    equity.push({ time: b.time, value: cash + mtm });
+    const mtmTrough = pos
+      ? pos.side === 1
+        ? pos.qty * b.low
+        : pos.qty * (2 * pos.entry - b.high)
+      : mtm;
+    equity.push({ time: b.time, value: cash + mtm, trough: cash + mtmTrough });
   }
   if (pos) closePos(bars.length - 1, exitQuote(bars.at(-1).close), "End of data");
   if (equity.length) equity[equity.length - 1].value = cash;
@@ -368,7 +373,8 @@ export function stats(bars, trades, equity, s) {
     maxDdAmt = 0;
   for (const e of equity) {
     if (e.value > peak) peak = e.value;
-    const dd = peak - e.value;
+    const val = e.trough != null ? Math.min(e.value, e.trough) : e.value;
+    const dd = peak - val;
     if (dd > maxDdAmt) maxDdAmt = dd;
     const pct = peak > 0 ? dd / peak : 0;
     if (pct > maxDd) maxDd = pct;

@@ -625,6 +625,12 @@ export function probes() {
         },
       );
   for (const src of ntSources()) out[src.local ? "NinjaTrader (your add-on)" : `NinjaTrader on ${src.name}`] = () => ntAsk(src, "/health", {});
+  if (hasNtApi()) {
+    out["NinjaTrader (Direct Cloud API)"] = async () => {
+      const tok = await ntApiToken();
+      return { ok: Boolean(tok) };
+    };
+  }
   if (oandaCfg())
     out["OANDA (your key)"] = () =>
       getFeed("OANDA", `${oandaHost()}/v3/instruments/EUR_USD/candles?granularity=D&count=1`, {

@@ -191,6 +191,9 @@ export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) 
     new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
       weekday: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
       hour: "numeric",
       minute: "numeric",
       hourCycle: "h23",
@@ -200,11 +203,12 @@ export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) 
   const mins = Number(parts.hour) * 60 + Number(parts.minute);
 
   // CME Futures
-  if (sessionOf(symbol) === "cme" || s.startsWith("CME:") || /(^|[s:])CME:/.test(s)) {
+  if (sessionOf(symbol) === "cme" || s.startsWith("CME:") || s.includes("CME:")) {
     if (day === 6) return false; // Saturday
     if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
     if (day === 0 && mins < 18 * 60) return false; // Sunday before 6:00 PM ET
     if (day >= 1 && day <= 4 && mins >= 17 * 60 && mins < 18 * 60) return false; // Mon-Thu 5:00-6:00 PM ET break
+    if (isCmeHolidayHalt(Number(parts.year), Number(parts.month), Number(parts.day), mins)) return false;
     return true;
   }
 
@@ -237,4 +241,47 @@ export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) 
 export function marketStatus(symbol, at = Date.now()) {
   const open = isMarketOpen(symbol, at);
   return { open, label: open ? "Market open" : "Market closed" };
+}
+
+// CME Holiday halts and closures (New Year, MLK, Presidents' Day, Good Friday, Memorial Day, Juneteenth, July 4, Labor Day, Thanksgiving, Christmas)
+export function isCmeHolidayHalt(year, month, date, mins) {
+  if (month === 1 && date === 1 && mins < 18 * 60) return true;
+  if (month === 1 && isNthWeekday(year, 1, 1, 3, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 2 && isNthWeekday(year, 2, 1, 3, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (isGoodFriday(year, month, date) && mins >= 12 * 60 + 15) return true;
+  if (month === 5 && isLastWeekday(year, 5, 1, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 6 && date === 19 && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 7 && (date === 3 || date === 4) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 9 && isNthWeekday(year, 9, 1, 1, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 11 && isNthWeekday(year, 11, 4, 4, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
+  if (month === 11 && isNthWeekday(year, 11, 4, 4, date - 1) && mins >= 13 * 60 + 15) return true;
+  if (month === 12 && date === 24 && mins >= 13 * 60 + 15) return true;
+  if (month === 12 && date === 25) return true;
+  return false;
+}
+
+function isNthWeekday(year, month, weekday, n, date) {
+  const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const targetDate = 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+  return date === targetDate;
+}
+
+function isLastWeekday(year, month, weekday, date) {
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const day = new Date(Date.UTC(year, month - 1, lastDay)).getUTCDay();
+  const targetDate = lastDay - ((day - weekday + 7) % 7);
+  return date === targetDate;
+}
+
+function isGoodFriday(year, month, date) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const easterMonth = Math.floor((h + l - 7 * m + 114) / 31);
+  const easterDay = ((h + l - 7 * m + 114) % 31) + 1;
+  const easterDate = new Date(Date.UTC(year, easterMonth - 1, easterDay));
+  const goodFriday = new Date(easterDate.getTime() - 2 * 86400e3);
+  return month === goodFriday.getUTCMonth() + 1 && date === goodFriday.getUTCDate();
 }
