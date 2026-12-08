@@ -203,4 +203,27 @@ test("GitHub not answering is said plainly", async () => {
   assert.match(st.reason, /GitHub wants a sign-in/);
 });
 
+// The PC case: Git installed after Quant Terminal started (it keeps the PATH it started with), or
+// set up for Git Bash only. Git is still found where it's installed, or where QT_GIT says.
+const findIn = (env) =>
+  JSON.parse(
+    execFileSync(
+      process.execPath,
+      ["--input-type=module", "-e", `const U = await import(${JSON.stringify(new URL("../lib/update.js", import.meta.url).href)}); const g = await U.findGit(); const c = await U.current(${JSON.stringify(pc)}); console.log(JSON.stringify({ g, sha: c?.sha || null }));`],
+      { env: { QT_OFFLINE: "1", QT_DATA_DIR: process.env.QT_DATA_DIR, ...env }, encoding: "utf8" },
+    ),
+  );
+const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+test("Git that isn't on the PATH is still found, so updates work", { skip: process.platform === "win32" || !["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"].includes(realGit) }, () => {
+  const r = findIn({ PATH: "/no-such-folder" });
+  assert.equal(r.g, realGit);
+  assert.match(r.sha, /^[0-9a-f]{40}$/);
+});
+
+test("QT_GIT names git directly", { skip: process.platform === "win32" }, () => {
+  const r = findIn({ PATH: "/no-such-folder", QT_GIT: realGit });
+  assert.equal(r.g, realGit);
+  assert.match(r.sha, /^[0-9a-f]{40}$/);
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

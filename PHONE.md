@@ -65,6 +65,7 @@ Settings > **Updates** (only on my own sign-in). It shows what the PC runs and w
 - **Every update runs the new version's own tests first** (400-odd of them, on a separate copy, about a minute on the PC). If one fails, nothing changes, the page and Discord say which, and the automatic one waits for a newer version. **Install anyway, without the tests** appears then, for when I know why (say, a test that only fails on the PC).
 - Then it checks the new version starts, and restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to the one before by itself and says so. **Go back to the version before** undoes the last update by hand.
 - It never overwrites files changed on the PC; it stops and says which.
+- It finds Git even when Quant Terminal can't see it on the PATH (Git installed after Quant Terminal first started, or set up for Git Bash only): it also looks where Windows says the PATH is now, and where Git for Windows, GitHub Desktop and Scoop put `git.exe`. Git somewhere else: `set QT_GIT=<full path to git.exe>` in `quant-terminal/start.bat`, before the `node` line.
 - **If Quant Terminal stops on an error** on the PC, it starts itself again within seconds and tells me on Discord. Three times in ten minutes and it stops trying (the PC's `data/server.log` says why); `node scripts/launch.js` starts it again.
 
 ## The phone screens (next project, after the PC works)

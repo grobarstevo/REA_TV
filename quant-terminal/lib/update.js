@@ -31,12 +31,68 @@ function run(cmd, args, { cwd = ROOT, timeout = 60000, env = ENV } = {}) {
     ),
   );
 }
-const git = (args, opts) => run("git", args, opts);
+
+// Where git is. Usually plain "git" on the PATH. But on Windows this app keeps the PATH it started
+// with (every restart after an update inherits it), so Git installed after it first started isn't
+// on it; and Git set up for Git Bash only (as Claude Code uses it) is never on it. So it also looks
+// in the PATH Windows has now, and where Git for Windows, GitHub Desktop and Scoop put git.exe.
+// QT_GIT can name git directly. Found once, then kept.
+const isWin = process.platform === "win32";
+let gitPath = null;
+const expand = (s) => s.replace(/%([^%]+)%/g, (m, k) => process.env[k] ?? m);
+async function gitPlaces() {
+  const env = process.env;
+  const out = [];
+  if (env.QT_GIT) out.push(env.QT_GIT);
+  out.push("git");
+  if (!isWin) return out.concat(["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"]);
+  for (const key of ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"]) {
+    try {
+      const m = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)$/im.exec(await run("reg", ["query", key, "/v", "Path"], { timeout: 5000 }));
+      if (m) for (const dir of m[1].split(";")) if (dir.trim()) out.push(path.join(expand(dir.trim()), "git.exe"));
+    } catch {
+      /* no such value */
+    }
+  }
+  for (const base of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")])
+    if (base) out.push(path.join(base, "Git", "cmd", "git.exe"), path.join(base, "Git", "bin", "git.exe"));
+  if (env.USERPROFILE) out.push(path.join(env.USERPROFILE, "scoop", "shims", "git.exe"));
+  if (env.LOCALAPPDATA) {
+    const desk = path.join(env.LOCALAPPDATA, "GitHubDesktop"); // its own git, newest version first
+    try {
+      const apps = fs.readdirSync(desk).filter((n) => n.startsWith("app-"));
+      apps.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const a of apps) out.push(path.join(desk, a, "resources", "app", "git", "cmd", "git.exe"));
+    } catch {
+      /* no GitHub Desktop */
+    }
+  }
+  return out;
+}
+export async function findGit() {
+  if (gitPath) return gitPath;
+  for (const cmd of new Set(await gitPlaces())) {
+    if (cmd !== "git" && !fs.existsSync(cmd)) continue;
+    try {
+      await run(cmd, ["--version"], { timeout: 15000 });
+      return (gitPath = cmd);
+    } catch {
+      /* not this one */
+    }
+  }
+  return null;
+}
+async function git(args, opts) {
+  const cmd = await findGit();
+  if (!cmd) throw Object.assign(new Error("git wasn't found"), { code: "ENOENT" });
+  return run(cmd, args, opts);
+}
 
 // Plain words for what git said.
 function why(e) {
   const out = String(e.out || e.message || "");
-  if (e.code === "ENOENT") return "Git isn't installed on this PC, so it can't update itself. Once, at the PC, ask Claude Code: \"install Git and make my REA_TV folder a git copy of my GitHub repository, so Quant Terminal can update itself\".";
+  if (e.code === "ENOENT")
+    return "Quant Terminal can't find Git on this PC, so it can't update itself. It looked on the PATH and in the folders Git for Windows, GitHub Desktop and Scoop use. If Git isn't installed, once at the PC ask Claude Code: \"install Git and make my REA_TV folder a git copy of my GitHub repository, so Quant Terminal can update itself\". If it is, ask Claude Code: \"Quant Terminal can't find my git.exe: set QT_GIT to its full path in start.bat\".";
   if (/not a git repository/i.test(out)) return "This copy was installed without git (a ZIP download), so it can't update itself. Once, at the PC, ask Claude Code: \"make my REA_TV folder a git copy of my GitHub repository, so Quant Terminal can update itself\". Your charts and settings in the data folder stay as they are.";
   if (/terminal prompts disabled|could not read Username|Authentication failed|403|401|Permission denied|Repository not found|correct access rights|does not appear to be a git repository/i.test(out))
     return "GitHub wants a sign-in, and it can't ask for one from here. Once, at the PC, ask Claude Code: \"make Git remember my GitHub sign-in for REA_TV so Quant Terminal can update itself\".";
@@ -283,7 +339,8 @@ export function restart(port) {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
-    env: process.env,
+    // the git found here, for going back if the new version won't start (and for the new version)
+    env: gitPath && gitPath !== "git" ? { ...process.env, QT_GIT: gitPath } : process.env,
   });
   child.unref();
   setTimeout(() => process.exit(0), 400);
