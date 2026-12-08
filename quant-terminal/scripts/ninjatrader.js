@@ -73,7 +73,7 @@ function setup() {
   }
   console.log(
     "3. In NinjaTrader: New > NinjaScript Editor, press F5 to compile. Then New > NinjaScript Output should say\n" +
-      "   \"Quant Terminal bridge listening on http://127.0.0.1:8789\".\n" +
+      "   \"Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789\".\n" +
       "4. Then run: node scripts/ninjatrader.js check",
   );
 }

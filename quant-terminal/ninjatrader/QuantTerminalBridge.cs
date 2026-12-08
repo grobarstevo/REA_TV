@@ -11,7 +11,7 @@
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789".
 //
 // Your market data
 //   Prices come from the data connection you're logged into in NinjaTrader, under your own data
@@ -54,7 +54,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.0.0";
+		public const string Version = "1.1.0";
 
 		private static readonly object serverLock = new object();
 		private static QtBridgeServer server;
@@ -115,6 +115,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private TcpListener listener;
 		private Thread acceptThread;
 		private volatile bool running;
+		// Requests being answered right now. Each has its own thread, so a chart waiting up to 30
+		// seconds for NinjaTrader to load its history can't hold up the quick ones (/health, prices).
+		// Above MaxBusy, everything but /health is told "busy, try again" at once.
+		private const int MaxBusy = 64;
+		private int busy;
 
 		public QtBridgeServer(int port) { this.port = port; }
 
@@ -145,7 +150,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 					TcpListener l = new TcpListener(IPAddress.Loopback, port);
 					l.Start();
 					listener = l;
-					QuantTerminalBridge.Log("Quant Terminal bridge listening on http://127.0.0.1:" + port);
+					QuantTerminalBridge.Log("Quant Terminal bridge " + QuantTerminalBridge.Version + " listening on http://127.0.0.1:" + port);
 				}
 				catch (SocketException e)
 				{
@@ -167,9 +172,27 @@ namespace NinjaTrader.NinjaScript.AddOns
 					Thread.Sleep(100);
 					continue;
 				}
-				ThreadPool.QueueUserWorkItem(delegate { Handle(client); });
+				TcpClient accepted = client;
+				try
+				{
+					Thread worker = new Thread(new ThreadStart(delegate () { Serve(accepted); }));
+					worker.IsBackground = true;
+					worker.Name = "QuantTerminalBridge request";
+					worker.Start();
+				}
+				catch
+				{
+					try { accepted.Close(); } catch { }
+				}
 			}
 			try { if (listener != null) listener.Stop(); } catch { }
+		}
+
+		private void Serve(TcpClient client)
+		{
+			Interlocked.Increment(ref busy);
+			try { Handle(client); }
+			finally { Interlocked.Decrement(ref busy); }
 		}
 
 		private void Handle(TcpClient client)
@@ -212,6 +235,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 					{
 						path = target.Substring(0, qi);
 						ParseQuery(target.Substring(qi + 1), query);
+					}
+					if (path != "/health" && Interlocked.CompareExchange(ref busy, 0, 0) > MaxBusy)
+					{
+						Send(stream, 503, Error("NinjaTrader is busy loading charts. Trying again in a moment."));
+						return;
 					}
 					int status;
 					string body = Route(path, query, out status);
@@ -287,7 +315,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			byte[] payload = Encoding.UTF8.GetBytes(body);
 			string reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 403 ? "Forbidden"
 				: status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 502 ? "Bad Gateway"
-				: status == 504 ? "Gateway Timeout" : "Error";
+				: status == 503 ? "Service Unavailable" : status == 504 ? "Gateway Timeout" : "Error";
 			string head = "HTTP/1.1 " + status + " " + reason + "\r\n"
 				+ "Content-Type: application/json; charset=utf-8\r\n"
 				+ "Content-Length: " + payload.Length + "\r\n"
@@ -510,8 +538,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private readonly object gate = new object();
 		private readonly object loadGate = new object();
 		private readonly List<QtBar> bars = new List<QtBar>();
-		private BarsRequest request;
-		private int loaded;
+		private volatile BarsRequest request;
+		private volatile int loaded;
 
 		public QtBarsFeed(Instrument instrument, BarsPeriodType type, int value, long stepSeconds, MergePolicy mergePolicy)
 		{
@@ -525,6 +553,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Loads history (again, with more bars, when more are asked for) and waits for NinjaTrader.
 		public void Ensure(int count)
 		{
+			// Enough bars already, kept up to date tick by tick: answer now, without waiting behind a
+			// longer history another chart is loading.
+			if (request != null && loaded >= count) return;
 			lock (loadGate)
 			{
 				if (request != null && loaded >= count) return;

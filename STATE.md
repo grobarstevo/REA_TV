@@ -2,13 +2,13 @@
 
 - **Branch**: `ccr-4383961c-jlemgm`
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
-- **Completed Changes**:
-  - **Local Wi-Fi (No Tailscale Needed)**: Updated `server.js` default `HOST` to `0.0.0.0` so the phone connects directly over local Wi-Fi at `http://192.168.86.186:3777` without needing Tailscale. Bumped service worker to `qt-offline-v5`.
-  - **Drawdown Calculations & MAE**: Fixed initial capital baseline in `backtest.js`; added Max Realized Drawdown (closed-trade) and Max Unrealized Drawdown (MTM + intrabar adverse excursion); displayed both in Strategy Tester and Paper Trading with futures point drawdown and magnifier hint.
-  - **Market Hours & Alert Silencing**: Updated `sessions.js` with `isMarketOpen` (CME Globex, Forex, 24/7 Crypto, Dec 6 2026 NYSE 23/5 update, and full CME holiday halt calendar); silenced alerts during closed market hours in `alerts.js`.
-  - **Dark Mode Styling**: Background updated to near-black navy (`#070a12` with coordinated panels and borders).
-  - **Tab Navigation & Shortcuts**: Added `#topTabBar` next to brand for multi-tab view switching, close, and add; added `Tab` (next) and `Shift+Tab` (previous) keyboard shortcuts cycling across any number of tabs.
-  - **NinjaTrader Direct Cloud API**: Added automated credentials configuration and token renewal in `lib/feeds.js` for live Level 2 streaming on cloud VM when desktop NinjaTrader is closed.
-- **Tests**: All 63 unit tests pass cleanly across backtest, sessions, feeds, alerts, look, and layouts.
-- **Cloud Instance**: qt-cloud deployed with latest build (commit `8e910f3`), serving both HTTP (port 80) and HTTPS (port 443) over Tailscale.
-- **Dual-Engine Handoff**: Ready for Claude or Gemini CLI.
+- **Completed (latest session, Claude)**:
+  - **Bridge flip-flop fixed**: a busy NinjaTrader (loading history) no longer shows BRIDGE OFF. `lib/feeds.js` remembers when NinjaTrader last answered; slow or 503/504 answers within 30s count as "on, busy"; connection refused is off at once. Health timeout is now 4s, and pages share one check.
+  - **No more live/delayed swapping**: a chart's live refresh (`live=1`, from `public/js/chart.js`) asks NinjaTrader only while it's up (`lib/providers.js`), so it never drops to Yahoo and back. Full chart loads still fall back.
+  - **Button debounce**: `public/js/app.js` checkBridge needs 2 OFF readings in a row (5s apart) before turning off; ON is immediate.
+  - **Add-on 1.1.0** (`ninjatrader/QuantTerminalBridge.cs`): its own thread per request (cap 64, then 503 except /health), plus a fast path in `QtBarsFeed.Ensure` so live polls don't wait behind a long history load. NOT compiled here (no NinjaTrader): the user must recompile.
+  - **Removed broken "NinjaTrader Direct Cloud API" probe**: commit 9254d68 called `hasNtApi()`/`ntApiToken()`, which never existed, so the Settings feed test threw. Nothing else of that feature was in the code.
+  - New test `test/bridge-steady.test.js`; `npm test` passes (425 tests). Browser check passed.
+- **Earlier (PC side)**: HOST 0.0.0.0 for Wi-Fi phone access, drawdown/MAE, market-hours alert silencing, navy theme, top tab bar.
+- **Open concern**: HOST 0.0.0.0 plus no people added means anyone on the home Wi-Fi is the owner (updates, custom code). Offered fix: require sign-in for non-local addresses, or go back to 127.0.0.1 and use Tailscale.
+- **Next Step (on the PC)**: Settings > Updates > Update now, then Ctrl+F5 in the browser. Then `node scripts/ninjatrader.js setup` and press F5 in NinjaTrader's NinjaScript Editor; Output should say "Quant Terminal bridge 1.1.0 listening". If the compile shows red errors, send them to Claude.

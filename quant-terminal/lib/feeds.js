@@ -419,6 +419,17 @@ function ntSources(k = ntCfg()) {
   ];
 }
 
+// When each NinjaTrader last answered (any reply at all, even "still loading"). A NinjaTrader that
+// answered in the past half minute is treated as on but busy when it's slow, not as off: while it
+// loads a long history its replies can take a few seconds, and calling it off then made the button
+// flip to BRIDGE OFF and every futures chart jump to Yahoo's delayed prices and back.
+// "Connection refused" is different: NinjaTrader or its add-on is closed, so that counts as off at once.
+const NT_GRACE_MS = Number(process.env.QT_NT_GRACE_MS) || 30000;
+const ntHeard = new Map(); // url -> time it last answered
+const heardRecently = (src) => Date.now() - (ntHeard.get(src.url) || 0) < NT_GRACE_MS;
+// Whether any NinjaTrader answered in the past half minute.
+export const ninjaTraderUp = () => ntSources().some(heardRecently);
+
 async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
   const who = src.local ? "NinjaTrader" : `NinjaTrader on ${src.name}`;
   let res;
@@ -428,25 +439,33 @@ async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
+    const timeout = e.name === "TimeoutError";
+    if (e.cause?.code === "ECONNREFUSED") ntHeard.delete(src.url); // closed: off now, not busy
     throw Object.assign(
       feedError(
-        e.name === "TimeoutError"
+        timeout
           ? `${who} didn't answer in time`
           : src.local
             ? "NinjaTrader isn't running, or its Quant Terminal add-on is off"
             : `${src.name} isn't answering (off, asleep, or not sharing its NinjaTrader)`,
-        e.name === "TimeoutError" ? "timeout" : e.cause?.code,
+        timeout ? "timeout" : e.cause?.code,
       ),
-      { unreachable: true },
+      { unreachable: true, busy: timeout || e.cause?.code === "ECONNRESET" },
     );
   }
+  // 502 and 403 from another computer: its NinjaTrader is off, or the link was turned off
+  if (!(res.status === 502 || res.status === 403)) ntHeard.set(src.url, Date.now());
   let j = null;
   try {
     j = await res.json();
   } catch {
     /* no body */
   }
-  if (!res.ok) throw Object.assign(feedError(`${who} says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status), { unreachable: res.status === 502 || res.status === 403 });
+  if (!res.ok)
+    throw Object.assign(feedError(`${who} says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status), {
+      unreachable: res.status === 502 || res.status === 403,
+      busy: res.status === 503 || res.status === 504, // the add-on is on, just loading
+    });
   return j || {};
 }
 
@@ -534,23 +553,37 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
 }
 
 // Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked
-// every few seconds by each open page, so the answer is kept for two seconds.
+// every few seconds by each open page, so the answer is kept for two seconds and pages asking at
+// the same moment share one check. A NinjaTrader that answered in the past half minute and is only
+// slow now (loading history) stays on, marked busy; one that refuses the connection is off at once.
+const NT_HEALTH_MS = Number(process.env.QT_NT_HEALTH_MS) || 4000;
+const NT_STATUS_MEMO_MS = Number(process.env.QT_NT_STATUS_MS ?? 2000);
 let ntStatusMemo = { at: 0, value: null };
+let ntStatusCheck = null;
+const ntDemo = new Map(); // url -> whether its add-on is the demo bridge, from its last health answer
 export async function ninjaTraderStatus() {
   if (!ntCfg()) return { setUp: false, connected: false };
-  if (Date.now() - ntStatusMemo.at < 2000 && ntStatusMemo.value) return ntStatusMemo.value;
-  let value;
-  try {
+  if (Date.now() - ntStatusMemo.at < NT_STATUS_MEMO_MS && ntStatusMemo.value) return ntStatusMemo.value;
+  ntStatusCheck ??= (async () => {
+    let value;
     const src = await ntSource();
-    const h = await ntAsk(src, "/health", {}, src.local ? 1500 : 4000);
     // "via": the other computer the prices come from, when it isn't this one
-    value = { setUp: true, connected: true, demo: Boolean(h.demo), via: src.local ? null : src.name };
-  } catch (e) {
-    value = { setUp: true, connected: false, reason: e.message };
-    picked.at = 0; // look again next time
-  }
-  ntStatusMemo = { at: Date.now(), value };
-  return value;
+    const via = src && !src.local ? src.name : null;
+    try {
+      const h = await ntAsk(src, "/health", {}, NT_HEALTH_MS);
+      ntDemo.set(src.url, Boolean(h.demo));
+      value = { setUp: true, connected: true, demo: Boolean(h.demo), via };
+    } catch (e) {
+      if (e.busy && heardRecently(src)) value = { setUp: true, connected: true, busy: true, demo: ntDemo.get(src.url) || false, via };
+      else {
+        value = { setUp: true, connected: false, reason: e.message };
+        picked.at = 0; // look again next time
+      }
+    }
+    ntStatusMemo = { at: Date.now(), value };
+    return value;
+  })().finally(() => (ntStatusCheck = null));
+  return ntStatusCheck;
 }
 
 // The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root or named contract.
@@ -625,12 +658,6 @@ export function probes() {
         },
       );
   for (const src of ntSources()) out[src.local ? "NinjaTrader (your add-on)" : `NinjaTrader on ${src.name}`] = () => ntAsk(src, "/health", {});
-  if (hasNtApi()) {
-    out["NinjaTrader (Direct Cloud API)"] = async () => {
-      const tok = await ntApiToken();
-      return { ok: Boolean(tok) };
-    };
-  }
   if (oandaCfg())
     out["OANDA (your key)"] = () =>
       getFeed("OANDA", `${oandaHost()}/v3/instruments/EUR_USD/candles?granularity=D&count=1`, {

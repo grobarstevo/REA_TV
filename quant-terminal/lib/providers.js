@@ -1279,7 +1279,8 @@ async function spreadCandles(sym, tf, limit) {
 
 const BRIDGE_WHERE = "with BRIDGE ON (on the PC, or on your phone while the PC is on)";
 
-export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
+// live: a chart's twice-a-second refresh, which only needs the newest bars. See the CME chain below.
+export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = false } = {}) {
   try {
     parseTf(tf);
   } catch (e) {
@@ -1306,7 +1307,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
   }
   // NinjaTrader is on this PC: its charts refresh twice a second
   const ttl = sym.exchange === "CME" && feeds.hasNinjaTrader() ? 400 : ttlFor(tf);
-  return cached(`candles:${sym.id}:${tf}:${limit}`, ttl, async () => {
+  return cached(`candles:${sym.id}:${tf}:${limit}${live ? ":live" : ""}`, ttl, async () => {
     const t = sym.ticker;
     const notes = [];
     let chain;
@@ -1366,6 +1367,10 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500) {
         : feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
             ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit, { anchor: BAR_ANCHORS.cme })],
           ]);
+      // A live refresh while NinjaTrader is on asks NinjaTrader only. When it's slow for a moment
+      // (loading a long history), the refresh fails and the chart just tries again; falling back
+      // to Yahoo here made the chart swap to delayed prices and straight back, over and over.
+      if (live && feeds.ninjaTraderUp()) chain = chain.filter(([name]) => name === "NinjaTrader");
     } else if (sym.exchange === "US") {
       // Your own keys (data/feeds.json) go first; the public sources stay behind them.
       chain = feeds.stockChain(t, tf, limit).concat(isIntraday(tf)

@@ -1403,7 +1403,7 @@ export class ChartPane {
         : 10000;
     const tick = async () => {
       try {
-        const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5);
+        const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5, true);
         // NQ1! rolled to the next contract (or the source changed): reload the whole chart, so it
         // shows one contract's history joined the way the source joins them, not two mixed together.
         if (r.contract && this.contract && r.contract !== this.contract) {

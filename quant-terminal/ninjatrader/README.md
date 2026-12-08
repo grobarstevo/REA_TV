@@ -20,7 +20,7 @@ This connects Quant Terminal to NinjaTrader 8 on the same Windows PC. Your CME f
 
 2. In NinjaTrader, open **New > NinjaScript Editor** and press **F5** to compile. Wait for the sound or the "compiled" message.
 3. Open **New > NinjaScript Output**. It should say:
-   `Quant Terminal bridge listening on http://127.0.0.1:8789`
+   `Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789`
 4. Back in the `quant-terminal` folder, run:
 
    ```
@@ -35,6 +35,12 @@ If step 2 shows red errors, copy them and send them to Claude. This add-on was w
 ## Every day
 
 Open NinjaTrader and log in to your data connection first, then start Quant Terminal. The button at the top right says **BRIDGE ON** (green) or **BRIDGE OFF** (red); hover over it for details. With the bridge off, CME charts fall back to the free data, about 10 minutes delayed; hover over a chart's name to see where its prices come from. When the bridge comes back, they switch back to live by themselves.
+
+While NinjaTrader loads a long history (the first chart of the day, or right after it starts) it can answer slowly for a few seconds. The button stays **BRIDGE ON** through that, and live charts keep their live prices and just wait for the next update; they don't drop to the delayed data and back. The button only turns **BRIDGE OFF** when NinjaTrader or the add-on is closed, or hasn't answered for half a minute.
+
+## Updating the add-on
+
+When Quant Terminal updates and the add-on changed with it, copy the new one in and compile it again: in a terminal in the `quant-terminal` folder, `node scripts/ninjatrader.js setup`, then in NinjaTrader **New > NinjaScript Editor** and press **F5**. NinjaScript Output then shows the new version number, and `http://127.0.0.1:8789/health` in a browser on the PC shows it too. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones.
 
 ## Markets
 

@@ -406,7 +406,7 @@ async function route(req, res, url, p, q, user) {
       return send(
         res,
         200,
-        await data.getCandles(q.symbol, q.tf || "1D", q.limit),
+        await data.getCandles(q.symbol, q.tf || "1D", q.limit, { live: q.live === "1" }),
       );
     if (p === "/api/quotes")
       return send(

@@ -316,7 +316,8 @@ class App {
 
   // The NinjaTrader bridge button: live futures data when it's connected, Yahoo's 10-minute delayed
   // data when it isn't. When that changes, CME charts reload so each one shows where its prices
-  // come from now.
+  // come from now. Going off takes two checks in a row (5 seconds apart), so one slow answer
+  // doesn't flip the button and reload every futures chart; coming on shows at once.
   async checkBridge() {
     let s;
     try {
@@ -325,6 +326,12 @@ class App {
       s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
     }
     const state = s.guest ? "guest" : s.standby ? (s.connected && !s.demo ? "cloudLive" : "cloud") : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const isOn = (x) => x === "live" || x === "demo" || x === "cloudLive";
+    if (isOn(this.bridgeState) && !isOn(state) && !this.bridgeDoubt) {
+      this.bridgeDoubt = true; // ask again next time before believing it
+      return;
+    }
+    this.bridgeDoubt = false;
     const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
