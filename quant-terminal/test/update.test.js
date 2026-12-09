@@ -203,6 +203,17 @@ test("GitHub not answering is said plainly", async () => {
   assert.match(st.reason, /GitHub wants a sign-in/);
 });
 
+test("a PC following some other branch than GitHub's own is told to switch, not that it's up to date", async () => {
+  const stray = path.join(tmp, "stray");
+  git(tmp, "clone", "-q", hub, stray);
+  git(stray, "switch", "-q", "-c", "old");
+  git(stray, "push", "-q", "-u", "origin", "old");
+  const st = await U.check(stray);
+  assert.equal(st.ok, false);
+  assert.equal(st.canUpdate, false);
+  assert.match(st.reason, /follows the branch "old", but Quant Terminal's new versions go to "main".*switch REA_TV to the main branch/);
+});
+
 // The PC case: Git installed after Quant Terminal started (it keeps the PATH it started with), or
 // set up for Git Bash only. Git is still found where it's installed, or where QT_GIT says.
 const findIn = (env) =>

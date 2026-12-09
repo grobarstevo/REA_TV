@@ -2,3 +2,6 @@ node_modules/
 quant-terminal/data/
 .DS_Store
 *.tmp
+# Your Pine scripts stay on your PC: this repository is public
+pine/*
+!pine/README.md

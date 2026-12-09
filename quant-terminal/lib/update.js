@@ -135,6 +135,17 @@ async function upstream(root) {
   }
 }
 
+// GitHub's own main branch for the repository (what a fresh copy would follow), or null if it
+// can't say.
+async function defaultBranch(root, remote) {
+  try {
+    const out = await git(["ls-remote", "--symref", remote, "HEAD"], { cwd: root, timeout: 30000 });
+    return /^ref:\s*refs\/heads\/(\S+)\s+HEAD/m.exec(out)?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
 // Ask GitHub what's new. { ok, current, behind, commits: [subjects], ahead, changed: [files], canUpdate, reason }
 export async function check(root = ROOT) {
   try {
@@ -142,6 +153,13 @@ export async function check(root = ROOT) {
     const up = await upstream(root);
     const [remote] = up.split("/");
     await git(["fetch", "--quiet", remote], { cwd: root, timeout: 90000 });
+    // A copy following some other branch than GitHub's own (an old "main", say) never sees new
+    // versions: it would say "up to date" forever. Say so instead.
+    const home = await defaultBranch(root, remote);
+    if (home && up !== `${remote}/${home}`)
+      throw fail(
+        `This PC follows the branch "${up.slice(remote.length + 1)}", but Quant Terminal's new versions go to "${home}" (GitHub's main branch for this repository), so it can't update. Once, at the PC, ask Claude Code: "switch REA_TV to the ${home} branch and restart Quant Terminal".`,
+      );
     const now = await current(root);
     const behind = Number(await git(["rev-list", "--count", `HEAD..${up}`], { cwd: root }));
     const ahead = Number(await git(["rev-list", "--count", `${up}..HEAD`], { cwd: root }));
