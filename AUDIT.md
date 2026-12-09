@@ -14,9 +14,9 @@ An audit of Quant Terminal for one job: **day trading CME futures, with live dat
 
 **Overall: 10 out of 10 (9 Dec 2026), on Stevo's checks at the PC.** Live data through the NinjaTrader bridge for a trading
 session, the alerts, and his indicators side by side with TradingView: all clean. 464 tests pass. Quant is for charting only
-since 3 Dec 2026, so the order book, paper trading and strategy tester rows below no longer count toward the score. The last
-thing still to see: add-on 1.1.0 puts itself in at the 5 PM New York break on 9 Dec, and `node quant-terminal/scripts/pc.js`
-should then end "All good".
+since 3 Dec 2026, so the order book, paper trading and strategy tester rows below no longer count toward the score. Add-on
+1.1.0 put in by hand and compiled in NinjaTrader the same afternoon (its first compile anywhere): the check answered and
+`scripts/pc.js` ended "All good".
 
 The table below is from 4 Dec 2026, kept as it was:
 

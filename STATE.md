@@ -2,7 +2,7 @@
 
 - **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC is on it). `main` is a stale Dec 6 copy with unrelated history: don't use it.
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
-- **PC (Dec 9)**: running the current code, starts with Windows (Startup folder), public link live (`remote.js public`). Add-on 1.1.0 waits for the 5 PM NY break to put itself in (not compiled here: no C# compiler, needs NinjaTrader's files).
+- **PC (Dec 9)**: running the current code, starts with Windows (Startup folder), public link live (`remote.js public`). Add-on 1.1.0 compiled in NinjaTrader and answering.
 - **Completed (Dec 9, Claude, latest)**:
   - Pin bug: only one tab could stay pinned. `pinTab` in `public/js/app.js` set the flag on the open tab's old record, which `captureView` then replaced; now it reads the record after. Several pinned tabs browser-checked, kept after reload.
   - ⇄ view-swap button removed (index.html, app.css, app.js `otherView/swapView/lastView`); Tab / Shift+Tab still step through tabs.
@@ -13,4 +13,4 @@
   - 464 tests pass.
 - **Earlier**: tabs strip at the very top / title bar (WCO), public link via Tailscale Funnel, public-link safety, pc.js, one copy per folder.
 - **Score**: 10/10 (9 Dec), on the user's checks at the PC: bridge through a trading session, alerts, indicators vs TradingView all clean. Recorded in AUDIT.md.
-- **Next Step (on the PC)**: nothing needed: at 5 PM NY it pulls, restarts and puts add-on 1.1.0 in by itself; afterwards `node quant-terminal/scripts/pc.js` should end "All good" (if not, paste it). In the installed app: close and reopen it, then click the small arrow by the window buttons ("Hide title bar") once.
+- **Next Step**: nothing open. Add-on 1.1.0 installed by hand on 9 Dec (setup + F5), `ninjatrader.js check` answers and `pc.js` says "All good". In the installed app, "Hide title bar" (small arrow by the window buttons) once if not done.
