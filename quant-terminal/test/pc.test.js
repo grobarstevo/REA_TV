@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict } from "../scripts/pc.js";
+import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict, restartsItself } from "../scripts/pc.js";
 
 const R = "C:\\Users\\me\\REA_TV";
 const files = (map) => (f) => (f in map ? map[f] : null);
@@ -113,10 +113,32 @@ test("a task it doesn't know shows what it runs, when, and its script, with secr
   assert.equal(c.unknown, true);
   const out = taskDetails(t, c).join("\n");
   assert.match(out, /When: Logon, Time every PT5M/);
-  assert.match(out, /guardian\.ps1 \(2 lines\)/);
-  assert.match(out, /Get-Process NinjaTrader/);
-  assert.match(out, /https:\/\/discord\.com\/…/);
-  assert.doesNotMatch(out, /secretpart|abc123|keeps NinjaTrader up/);
+  assert.match(out, /guardian\.ps1 \(2 lines\), where it mentions Quant Terminal/);
+  assert.match(out, /# keeps NinjaTrader up \(REA_TV\)/, "the line that ties it to Quant Terminal");
+  assert.doesNotMatch(out, /secretpart|abc123/);
+  // no mention in the script (only in the command): its first working lines instead
+  const t2 = { run: `powershell.exe -File ${R}\\other.ps1`, dir: "" };
+  const out2 = taskDetails(t2, classifyTask(t2, files({ [`${R}\\other.ps1`]: `# note\n$hook = "https://discord.com/api/webhooks/1/secretpart"\nStart-Sleep 5\n` }))).join("\n");
+  assert.match(out2, /other\.ps1 \(2 lines\):/);
+  assert.match(out2, /https:\/\/discord\.com\/…/);
+  assert.doesNotMatch(out2, /secretpart/);
+});
+
+test("NinjaTrader's own guardian tasks aren't Quant Terminal's, even named ...Watchdog", () => {
+  const dir = "C:\\Users\\me\\Documents\\NinjaTrader 8 Backup\\NT-Autologin";
+  const guard = { run: `powershell.exe -NoProfile -File "${dir}\\GuardianWatchdog.ps1"`, dir };
+  assert.equal(classifyTask(guard, files({ [`${dir}\\GuardianWatchdog.ps1`]: '$guardianTask = "NinjaGuardian"\n$ownLog = "$env:TEMP\\GuardianWatchdog.log"' })), null);
+  const ninja = { run: `"${dir}\\HiddenLauncher.exe" "${dir}\\NinjaGuardian.ps1"`, dir: "" };
+  assert.equal(classifyTask(ninja, files({ [`${dir}\\NinjaGuardian.ps1`]: "# restarted by GuardianWatchdog\nStart-Process NinjaTrader" })), null);
+  // the old Quant Terminal watchdog still counts
+  assert.ok(classifyTask({ run: "powershell.exe -File C:\\x\\watchdog.ps1", dir: "" }, files({}))?.remove);
+});
+
+test("an older copy restarts itself at the break only on a newer commit, with automatic updates on", () => {
+  assert.equal(restartsItself({ commit: "aaaaaaa" }, "bbbbbbb", true), true);
+  assert.equal(restartsItself({ commit: "aaaaaaa" }, "bbbbbbb", false), false);
+  assert.equal(restartsItself({ commit: "bbbbbbb" }, "bbbbbbb", true), false, "files edited by hand: same commit");
+  assert.equal(restartsItself({}, "bbbbbbb", true), false);
 });
 
 test("passwords, tokens, keys and links are blanked; ordinary words stay", () => {
@@ -126,6 +148,12 @@ test("passwords, tokens, keys and links are blanked; ordinary words stay", () =>
   assert.equal(redact("x".repeat(40)), "***");
   assert.equal(redact("foreach ($key in $keys) { $key }"), "foreach ($key in $keys) { $key }");
   assert.equal(redact("node C:\\REA_TV\\quant-terminal\\launch.js"), "node C:\\REA_TV\\quant-terminal\\launch.js");
+  assert.equal(redact('$PushoverUserKey = "uQiRzpo4DXghDmr9QzzfQu27cmVRsG"'), '$PushoverUserKey = "***"');
+  assert.equal(redact("$AppToken=abc"), "$AppToken=***");
+  assert.equal(redact("Send -UserKey uQiRzpo4DXghDmr9QzzfQu27cmVRsG -Msg hi"), "Send -UserKey *** -Msg hi");
+  assert.equal(redact("token for later: uQiRzpo4DXghDmr9QzzfQu27"), "token for later: ***", "a long code on its own");
+  assert.equal(redact('$MaxOwnLogBytes = 1MB'), '$MaxOwnLogBytes = 1MB');
+  assert.equal(redact('$guardianLog = "$env:TEMP\\NinjaGuardian.log"'), '$guardianLog = "$env:TEMP\\NinjaGuardian.log"');
 });
 
 test("a newer add-on is a wait, not a fix, unless NinjaTrader couldn't load it by itself", () => {

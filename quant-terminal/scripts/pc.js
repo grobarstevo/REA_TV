@@ -39,6 +39,7 @@ const ps = (command) => run("powershell", ["-NoProfile", "-NonInteractive", "-En
 const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 // ---------- scheduled tasks left over from before ----------
+const OURS = /REA_TV|quant-terminal|(?<![\w-])watchdog\.ps1/i;
 // A task is judged by what it runs, and by the script file it runs, if any.
 export function classifyTask(task, readText = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null)) {
   const text = `${task.run || ""} ${task.dir || ""}`;
@@ -48,7 +49,9 @@ export function classifyTask(task, readText = (f) => (fs.existsSync(f) ? fs.read
   const files = [...new Set([...full, ...bare])];
   const bodies = files.map((f) => readText(f));
   const all = `${text}\n${bodies.filter(Boolean).join("\n")}`;
-  if (!/REA_TV|quant-terminal|watchdog/i.test(all)) return null; // not ours
+  // ours: it names this app's folder, or the old watchdog.ps1 (not any task with "watchdog" in its
+  // name, such as NinjaTrader's own GuardianWatchdog)
+  if (!OURS.test(all)) return null;
   const gone = files.filter((_, i) => bodies[i] === null);
   if (/\bgit(\.exe)?["']?\s[^\r\n]*\b(pull|fetch|reset|checkout|switch|merge)\b/i.test(all))
     return { remove: true, why: "it pulls from GitHub by itself at any hour, skipping the tests and the futures-closed hours. Quant Terminal's own automatic updates do this now" };
@@ -61,9 +64,10 @@ export function classifyTask(task, readText = (f) => (fs.existsSync(f) ? fs.read
 export const redact = (t) =>
   String(t)
     .replace(/https?:\/\/([^/\s'"]+)[^\s'"]*/gi, (_, host) => `https://${host}/…`)
-    .replace(/\b(pass(?:word)?|pwd|token|secret|api[-_]?key|key|authorization|webhook\w*)(\s*[:=]\s*)(['"]?)[^\s'";]+/gi, "$1$2$3***")
-    .replace(/(\s-{1,2}(?:pass(?:word)?|pwd|token|secret|api[-_]?key|key|webhook\w*))\s+(['"]?)[^\s'";]+/gi, "$1 $2***")
-    .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, "***");
+    .replace(/\b(\w*(?:pass(?:word)?|pwd|token|secret|key|authorization|webhook\w*))(\s*[:=]\s*)(['"]?)[^\s'";]+/gi, "$1$2$3***")
+    .replace(/(\s-{1,2}\w*(?:pass(?:word)?|pwd|token|secret|key|webhook\w*))\s+(['"]?)[^\s'";]+/gi, "$1 $2***")
+    .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, "***")
+    .replace(/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}\b/g, "***");
 
 // What an unknown task does, in a few lines: what it runs, when, and the working lines of its script.
 export function taskDetails(task, c) {
@@ -74,13 +78,14 @@ export function taskDetails(task, c) {
   (c.files || []).forEach((f, i) => {
     const body = c.bodies?.[i];
     if (body == null) return out.push(`${path.win32.basename(f)}: not found`);
-    const keep = body
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !/^(#|::|rem\b|'|\/\/|@echo)/i.test(l));
-    out.push(`${path.win32.basename(f)} (${keep.length} line${keep.length === 1 ? "" : "s"}):`);
-    for (const l of keep.slice(0, 12)) out.push(`  ${redact(l).slice(0, 150)}`);
-    if (keep.length > 12) out.push(`  … ${keep.length - 12} more`);
+    const all = body.split(/\r?\n/).map((l) => l.trim());
+    const lines = all.filter((l) => l && !/^(#|::|rem\b|'|\/\/|@echo)/i.test(l));
+    // the lines that mention Quant Terminal (why it's listed), or else how it starts
+    const hits = all.filter((l) => OURS.test(l));
+    const show = hits.length ? hits : lines;
+    out.push(`${path.win32.basename(f)} (${lines.length} line${lines.length === 1 ? "" : "s"})${hits.length ? `, where it mentions Quant Terminal` : ""}:`);
+    for (const l of show.slice(0, 12)) out.push(`  ${redact(l).slice(0, 150)}`);
+    if (show.length > 12) out.push(`  … ${show.length - 12} more`);
   });
   return out;
 }
@@ -168,6 +173,10 @@ export function codeChangedAt(root = ROOT) {
   return newest;
 }
 
+// A copy on an older commit restarts onto the files here by itself at the futures break, while
+// automatic updates are on (lib/autoupdate.js). Files edited by hand, same commit: it doesn't.
+export const restartsItself = (h, head, autoOn) => !!(autoOn && head && h.commit && h.commit !== head);
+
 // Is the copy answering older than the files here? (h: its /api/health answer)
 export function stale(h, head, changedAt) {
   if (head && h.commit && h.commit !== head) return `${h.commit}, while this folder has ${head}`;
@@ -241,7 +250,16 @@ async function running(head) {
   const changedAt = codeChangedAt();
   const mine = found.mine.map((h) => ({ ...h, old: stale(h, head, changedAt) }));
   const old = mine.filter((h) => h.old);
-  for (const h of old) bad(`Quant Terminal on port ${h.port} is still running older code (${h.old}): it needs a restart.`);
+  const autoOn = (await import("../lib/autoupdate.js")).settings().on;
+  for (const h of old) {
+    const text = `Quant Terminal on port ${h.port} is still running older code (${h.old}).`;
+    if (!restartsItself(h, head, autoOn)) {
+      bad(`${text} It needs a restart.`);
+      continue;
+    }
+    wait(text);
+    if (!FIX) note("Nothing to do: it restarts onto the new version by itself at the next futures break (5 PM New York, or the weekend). To do it now instead: node scripts/pc.js fix (the charts blank for a few seconds).");
+  }
   if (mine.length > 1) bad(`This folder's Quant Terminal is running ${mine.length} times (ports ${mine.map((h) => h.port).join(", ")}). One is enough.`);
   else if (mine.length && !old.length) ok(`Quant Terminal is running from this folder on port ${mine[0].port}, on this folder's version (${mine[0].commit || head || "?"}).`);
   if (!mine.length) bad("Quant Terminal isn't running from this folder.");
@@ -326,6 +344,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await running(head);
   await addon().catch((e) => note(`NinjaTrader's add-on couldn't be checked: ${e.message}`));
   console.log(lines.join("\n"));
-  console.log(problems ? `\n${problems} thing${problems > 1 ? "s" : ""} to fix.${FIX ? " DONE lines show what was fixed; run it again to check." : " Run: node scripts/pc.js fix"}\n` : "\nAll good.\n");
+  console.log(problems ? `\n${problems} thing${problems > 1 ? "s" : ""} to fix.${FIX ? " DONE lines show what was fixed; run it again to check." : " Run: node scripts/pc.js fix"}\n` : `\nAll good.${lines.some((l) => l.startsWith("WAIT")) ? " WAIT lines sort themselves out." : ""}\n`);
   process.exit(problems && !FIX ? 1 : 0);
 }
