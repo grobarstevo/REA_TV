@@ -1,0 +1,106 @@
+// scripts/pc.js: what it makes of the PC's scheduled tasks, the Startup entry it writes, and how it
+// tells a copy still running older code.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { classifyTask, startupScript, stale, codeChangedAt } from "../scripts/pc.js";
+
+const R = "C:\\Users\\me\\REA_TV";
+const files = (map) => (f) => (f in map ? map[f] : null);
+
+test("an old task that pulls from GitHub by itself goes", () => {
+  const c = classifyTask({ run: `cmd.exe /c "cd /d ${R} && git pull"`, dir: "" }, files({}));
+  assert.equal(c.remove, true);
+  assert.match(c.why, /pulls from GitHub/);
+  const viaScript = classifyTask({ run: `powershell.exe -File ${R}\\update.ps1`, dir: "" }, files({ [`${R}\\update.ps1`]: `Set-Location ${R}\ngit -C ${R} pull --rebase` }));
+  assert.equal(viaScript.remove, true);
+  const exe = classifyTask({ run: `"C:\\Program Files\\Git\\cmd\\git.exe" -C ${R} pull`, dir: "" }, files({}));
+  assert.equal(exe.remove, true);
+});
+
+test("a task running the deleted watchdog goes; one that starts Quant Terminal stays", () => {
+  const gone = classifyTask({ run: `powershell.exe -WindowStyle Hidden -File ${R}\\quant-terminal\\scripts\\watchdog.ps1`, dir: "" }, files({}));
+  assert.equal(gone.remove, true);
+  assert.match(gone.why, /watchdog\.ps1, which isn't there/);
+  const relative = classifyTask({ run: "powershell.exe -File watchdog.ps1", dir: `${R}\\quant-terminal\\scripts` }, files({}));
+  assert.equal(relative.remove, true);
+  const watchdog = `${R}\\quant-terminal\\scripts\\watchdog.ps1`;
+  const there = classifyTask(
+    { run: `powershell.exe -File ${watchdog}`, dir: "" },
+    files({ [watchdog]: '$portOpen = (Test-NetConnection -ComputerName 127.0.0.1 -Port 3777).TcpTestSucceeded\nStart-Process node -ArgumentList "scripts/launch.js"' }),
+  );
+  assert.deepEqual([there.remove, there.starts], [false, true]);
+  const launch = `${R}\\quant-terminal\\scripts\\launch.js`;
+  const starts = classifyTask({ run: `"C:\\Program Files\\nodejs\\node.exe" ${launch} --no-open`, dir: "" }, files({ [launch]: "// launch" }));
+  assert.deepEqual([starts.remove, starts.starts], [false, true]);
+});
+
+test("other programs' tasks are left alone", () => {
+  assert.equal(classifyTask({ run: '"C:\\Program Files\\Google\\Update\\GoogleUpdate.exe" /c', dir: "" }, files({})), null);
+  assert.equal(classifyTask({ run: "git -C C:\\work\\other pull", dir: "" }, files({})), null);
+});
+
+test("the Startup entry starts this folder's copy in the background", () => {
+  const s = startupScript("C:\\Users\\me\\REA_TV\\quant-terminal", "C:\\Program Files\\nodejs\\node.exe");
+  assert.match(s, /^@echo off\r\n/);
+  assert.match(s, /cd \/d "C:\\Users\\me\\REA_TV\\quant-terminal"\r\n/);
+  assert.match(s, /"C:\\Program Files\\nodejs\\node\.exe" scripts\\launch\.js --no-open\r\n/);
+});
+
+test("a copy still running older code is told apart", () => {
+  const t = Date.parse("2026-12-09T10:00:00Z");
+  assert.match(stale({ commit: "aaaaaaa", started: new Date(t).toISOString() }, "bbbbbbb", t - 60000), /aaaaaaa, while this folder has bbbbbbb/);
+  // names this folder's version (looked up after the switch) but started before the files changed
+  assert.match(stale({ commit: "bbbbbbb", started: new Date(t).toISOString() }, "bbbbbbb", t + 60000), /before the files here last changed/);
+  assert.equal(stale({ commit: "bbbbbbb", started: new Date(t).toISOString() }, "bbbbbbb", t - 60000), "");
+  assert.equal(stale({ started: new Date(t).toISOString() }, null, 0), "");
+});
+
+test("the newest change to the server's code is found", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qt-pc-"));
+  try {
+    fs.mkdirSync(path.join(dir, "lib", "deep"), { recursive: true });
+    for (const f of ["server.js", "package.json", "lib/a.js", "lib/deep/b.js", "lib/notes.txt"]) fs.writeFileSync(path.join(dir, f), "x");
+    const old = new Date("2026-01-01T00:00:00Z");
+    for (const f of ["server.js", "package.json", "lib/a.js", "lib/notes.txt"]) fs.utimesSync(path.join(dir, f), old, old);
+    const newer = new Date("2026-06-01T00:00:00Z");
+    fs.utimesSync(path.join(dir, "lib/deep/b.js"), newer, newer);
+    assert.equal(codeChangedAt(dir), newer.getTime());
+    fs.utimesSync(path.join(dir, "lib/notes.txt"), new Date("2026-09-01"), new Date("2026-09-01")); // not code
+    assert.equal(codeChangedAt(dir), newer.getTime());
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a second start of the same folder opens the copy already running instead of running twice", async () => {
+  const { spawn } = await import("node:child_process");
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "qt-once-"));
+  const port = 43000 + Math.floor(Math.random() * 1000);
+  const env = { ...process.env, QT_DATA_DIR: data, PORT: String(port), QT_OFFLINE: "1", QT_NO_OPEN: "1", HOST: "127.0.0.1" };
+  const server = fileURLToPath(new URL("../server.js", import.meta.url));
+  const first = spawn(process.execPath, [server], { env, stdio: "ignore" });
+  try {
+    let up = false;
+    for (let i = 0; i < 60 && !up; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      up = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false);
+    }
+    assert.ok(up, "the first copy started");
+    const second = spawn(process.execPath, [server], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    second.stdout.on("data", (d) => (out += d));
+    const code = await new Promise((r) => second.on("exit", r));
+    assert.equal(code, 0);
+    assert.match(out, new RegExp(`already running: http://localhost:${port}`));
+    const next = await fetch(`http://127.0.0.1:${port + 1}/api/health`).then(() => true, () => false);
+    assert.equal(next, false, "no second copy on the next port");
+  } finally {
+    first.kill();
+    await new Promise((r) => first.once("exit", r));
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});

@@ -185,3 +185,51 @@ test("deployCloud reports what the deploy said when it didn't work", async () =>
   assert.deepEqual(await A.deployCloud("qt-cloud", root), { ok: true, text: "" });
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+// A git pull by hand (or Claude Code's at the start of a session) changes the files under the
+// running copy: it keeps the old code, and GitHub's side says "up to date".
+function pulledByHand({ when = MON_510PM, checkFails = null } = {}) {
+  const r = { clock: at(when), restarts: 0, updates: 0, notes: [], checks: 0 };
+  r.u = A.autoUpdater({
+    now: () => r.clock,
+    check: async () => ({ ok: true, canUpdate: false, latest: null }),
+    apply: async () => r.updates++,
+    current: async () => ({ sha: "d".repeat(40), short: "ddddddd" }),
+    runningBuild: async () => ({ sha: "c".repeat(40), short: "ccccccc" }),
+    restart: () => r.updates++,
+    restartOnly: () => r.restarts++,
+    startupCheck: async () => {
+      r.checks++;
+      if (checkFails) throw new Error(checkFails);
+    },
+    notify: async (t) => r.notes.push(t),
+    peerRole: () => null,
+  });
+  return r;
+}
+
+test("files pulled by hand under the running copy: it restarts onto them at the break, and says so after", async () => {
+  reset();
+  const busy = pulledByHand({ when: MON_3PM });
+  assert.equal(await busy.u.tick(), null, "never while trading");
+  assert.equal(busy.restarts, 0);
+  const r = pulledByHand();
+  assert.equal(await r.u.tick(), "restarted");
+  assert.deepEqual([r.checks, r.restarts, r.updates], [1, 1, 0]);
+  // the new process, running the files here
+  const after = A.autoUpdater({ current: async () => ({ sha: "d".repeat(40), short: "ddddddd" }), notify: async (t) => r.notes.push(t) });
+  assert.match(await after.afterRestart(), /restarted itself to run the version already on this PC \(ddddddd\)/);
+  assert.equal(r.notes.length, 1);
+  // tried once per version: no loop if it comes back up on the old one somehow
+  assert.equal(await pulledByHand().u.tick(), null);
+});
+
+test("files pulled by hand that don't load: it keeps running and says why, once", async () => {
+  reset();
+  const r = pulledByHand({ checkFails: "The new version didn't pass its start-up check, so nothing changed: SyntaxError" });
+  assert.equal(await r.u.tick(), "failed");
+  assert.equal(r.restarts, 0);
+  assert.match(r.notes[0], /files on this PC changed to ddddddd, but it kept running the version before: .*SyntaxError/);
+  assert.equal(await r.u.tick(), null, "said once");
+  assert.equal(r.notes.length, 1);
+});

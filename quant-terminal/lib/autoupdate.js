@@ -87,6 +87,9 @@ export function autoUpdater({
   apply = () => update.apply(root),
   current = () => update.current(root),
   restart = () => {},
+  runningBuild = async () => null, // the version this process runs (looked up when it started)
+  restartOnly = () => {}, // a restart with no version to go back to
+  startupCheck = () => update.startupCheck(root),
   notify = async () => {},
   peerRole = () => null,
   peerUrl = () => null,
@@ -105,6 +108,11 @@ export function autoUpdater({
     if (!pending) return null;
     remember({ pending: null });
     const me = await current();
+    if (pending.files) {
+      const text = `Quant Terminal restarted itself to run the version already on this PC (${me?.short || pending.sha.slice(0, 7)}); it had been running an older one.`;
+      await say(text, "good");
+      return text;
+    }
     const text =
       me?.sha === pending.sha
         ? `Quant Terminal updated itself to ${me.short}${pending.tests ? ` (all ${pending.tests} tests passed)` : ""} and it's running.${pending.commits?.length ? ` New: ${pending.commits.slice(0, 5).join("; ")}${pending.commits.length > 5 ? "; …" : ""}` : ""}`
@@ -151,6 +159,22 @@ export function autoUpdater({
           restart();
           return "updated";
         }
+      }
+      // The files here changed under the running copy (a git pull or a branch switch by hand, or
+      // Claude Code's pull at the start of a session): it still runs the code from before, and the
+      // check above calls that up to date. Restart it onto the files here, once per version.
+      const [ran, disk] = [await runningBuild(), await current()];
+      if (ran?.sha && disk?.sha && ran.sha !== disk.sha && settings().filesTried !== disk.sha) {
+        remember({ filesTried: disk.sha });
+        try {
+          await startupCheck();
+        } catch (e) {
+          await say(`Quant Terminal's files on this PC changed to ${disk.short}, but it kept running the version before: ${e.message}`, "bad");
+          return "failed";
+        }
+        remember({ pending: { sha: disk.sha, files: true, at: now().toISOString() } });
+        restartOnly();
+        return "restarted";
       }
       await cloudFollow();
       return null;

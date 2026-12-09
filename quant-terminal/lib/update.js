@@ -164,7 +164,7 @@ export async function check(root = ROOT) {
     const behind = Number(await git(["rev-list", "--count", `HEAD..${up}`], { cwd: root }));
     const ahead = Number(await git(["rev-list", "--count", `${up}..HEAD`], { cwd: root }));
     const commits = behind ? (await git(["log", "--format=%s", "-n", "30", `HEAD..${up}`], { cwd: root })).split("\n").filter(Boolean) : [];
-    const changed = (await git(["status", "--porcelain", "--untracked-files=no"], { cwd: root })).split("\n").filter(Boolean).map((l) => l.slice(3));
+    const changed = (await git(["status", "--porcelain", "--untracked-files=no"], { cwd: root })).split("\n").filter(Boolean).map((l) => l.replace(/^\s*\S{1,2}\s+/, ""));
     const latest = behind ? await git(["log", "-1", "--format=%H%n%h%n%cI", up], { cwd: root }).then((t) => t.split("\n")) : null;
     const upd = store.read("update", {}) || {};
     const failed = upd.failed;
@@ -352,8 +352,9 @@ export const undo = once(async (root = ROOT) => {
 
 // Start the version now on disk in place of this one, on the same port. scripts/restart.js outlives
 // this process: it waits for the port, starts the new one, and goes back a version if it won't run.
-export function restart(port) {
-  const child = spawn(process.execPath, [path.join(ROOT, "scripts", "restart.js"), String(port), String(process.pid)], {
+// mode "files": onto files already here (nothing to go back to)
+export function restart(port, mode) {
+  const child = spawn(process.execPath, [path.join(ROOT, "scripts", "restart.js"), String(port), String(process.pid), ...(mode ? [mode] : [])], {
     cwd: ROOT,
     detached: true,
     stdio: "ignore",

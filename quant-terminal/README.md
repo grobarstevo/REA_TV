@@ -159,11 +159,12 @@ Add `--listen` to either one to print alerts as they fire.
 | `npm start` | Start and open your browser (http://localhost:3777, or the next free port) |
 | `npm run serve` | Start without opening a browser |
 | `npm run doctor` | Check Node and which data sources you can reach |
+| `node scripts/pc.js` | Check this PC is set up to run smoothly: Git and the branch it follows, the running copy is this folder's current version (not an old one, not two), automatic updates, starting with Windows, old scheduled tasks in the way, NinjaTrader's add-on. `node scripts/pc.js fix` puts right what it can and says what it did |
 | `npm test` | Offline tests (indicators, backtester, server) |
 | `npm run smoke` | Start the server and check it serves live data |
 | `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |
 
-`PORT=4000 npm start` picks a port. Quant Terminal also answers on your home network (`http://<this PC's address>:3777`), so a phone on the same Wi-Fi can open it without Tailscale. A device on the Wi-Fi always signs in once with your name and password (set them first at the PC: Settings > People and sign-in), even before you add anyone; this PC itself and Tailscale don't ask until you add someone. `HOST=127.0.0.1 npm start` keeps it to this PC only.
+Only one copy runs per folder: starting it again (start.bat while it's already running, say) opens the one running, so alerts are never sent twice. `PORT=4000 npm start` picks a port. Quant Terminal also answers on your home network (`http://<this PC's address>:3777`), so a phone on the same Wi-Fi can open it without Tailscale. A device on the Wi-Fi always signs in once with your name and password (set them first at the PC: Settings > People and sign-in), even before you add anyone; this PC itself and Tailscale don't ask until you add someone. `HOST=127.0.0.1 npm start` keeps it to this PC only.
 
 ## Limits
 

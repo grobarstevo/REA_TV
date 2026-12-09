@@ -5,6 +5,7 @@
 // What happened goes in data/update.log.
 //   node scripts/restart.js <port> <old process id>          after an update
 //   node scripts/restart.js <port> <old process id> again    after an error (lib/crash.js)
+//   node scripts/restart.js <port> <old process id> files    onto files already on this PC (a pull by hand)
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -65,14 +66,16 @@ function startServer() {
 
 for (let i = 0; i < 40 && oldPid && alive(oldPid); i++) await sleep(250);
 for (let i = 0; i < 40 && !(await portFree()); i++) await sleep(250);
-// "again": after an error (lib/crash.js), not an update, so there's no version to go back to
-const again = process.argv[4] === "again";
+// "again": after an error (lib/crash.js), and "files": onto files already here; not an update, so
+// there's no version to go back to
+const mode = process.argv[4];
+const again = mode === "again" || mode === "files";
 if (await answers(startServer())) {
-  note(again ? `Started again on port ${port} after an error.` : `Started the new version on port ${port}.`);
+  note(mode === "again" ? `Started again on port ${port} after an error.` : mode === "files" ? `Started the version on this PC on port ${port}.` : `Started the new version on port ${port}.`);
   process.exit(0);
 }
 if (again) {
-  note("Quant Terminal didn't start again after an error. See data/server.log, or run: node scripts/launch.js");
+  note("Quant Terminal didn't start again. See data/server.log, or run: node scripts/launch.js");
   process.exit(1);
 }
 // The new version won't run: back to the one before, and start that.

@@ -69,7 +69,7 @@ async function running() {
   const first = Number(process.env.PORT) || 3777;
   for (let p = first; p < first + 21; p++) {
     try {
-      const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(700) })).json();
+      const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(5000) })).json();
       if (h.app === "quant-terminal" && same(h.root, root)) return p;
     } catch {
       /* nothing here */

@@ -794,14 +794,41 @@ export function start(port = START_PORT, tries = 20) {
   });
 }
 
+// This folder's copy, if it's running already (it answers this PC's own key and names this folder).
+async function alreadyRunning() {
+  const key = store.read("local-key", {})?.key;
+  if (!key) return null;
+  for (let p = START_PORT; p < START_PORT + 21; p++) {
+    try {
+      const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: { "x-qt-local": key }, signal: AbortSignal.timeout(5000) })).json();
+      if (h.app === "quant-terminal" && h.root && path.resolve(h.root).toLowerCase() === path.resolve(ROOT).toLowerCase()) return p;
+    } catch {
+      /* not here */
+    }
+  }
+  return null;
+}
+
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const relaunched = isMain ? relaunchForProxy() : null;
 if (relaunched) process.exit(await relaunched);
+// One copy per folder: a second (start.bat double-clicked while it runs by itself) would send
+// every alert twice. It opens the one running instead.
+const runningPort = isMain ? await alreadyRunning() : null;
+if (runningPort) {
+  const url = `http://localhost:${runningPort}`;
+  console.log(`\n  Quant Terminal is already running: ${url}\n  (Only one copy runs at a time, so alerts aren't sent twice.)\n`);
+  if (process.argv.includes("--open") || process.env.QT_OPEN === "1") openBrowser(url);
+  process.exit(0);
+}
 if (isMain) {
   for (const c of listCustom()) await loadCustom(c.file);
   const { port } = await start();
+  // Which version this is, looked up now: asked later, after a branch switch or a pull, it would
+  // name the files on disk rather than the code running (and the first health check would wait on git).
+  commitNow();
   const url = `http://localhost:${port}`;
   // an error nothing caught: logged, and it starts itself again (lib/crash.js)
   crash.guard({ port, root: ROOT });
@@ -816,6 +843,8 @@ if (isMain) {
   autoupdate
     .autoUpdater({
       restart: () => update.restart(port),
+      runningBuild: commitNow,
+      restartOnly: () => update.restart(port, "files"),
       notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
       peerRole: peer.role,
       peerUrl: () => peer.peerConfig()?.peer,

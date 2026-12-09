@@ -11,7 +11,7 @@ const first = Number(process.env.PORT) || 3777;
 let stopped = 0;
 for (let p = first; p < first + 21; p++) {
   try {
-    const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(700) })).json();
+    const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(5000) })).json();
     if (h.app !== 'quant-terminal' || (!all && !same(h.root, root))) continue;
     await fetch(`http://127.0.0.1:${p}/api/shutdown`, { method: 'POST', headers: { 'x-qt': '1', ...localHeaders() } });
     console.log(`Stopped Quant Terminal on port ${p}`);

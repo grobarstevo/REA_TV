@@ -165,6 +165,7 @@ test("going back puts the version before the update back", async () => {
 
 test("files changed on the PC are never overwritten", async () => {
   write(PC, "lib/two.js", "export const two = () => 2; // changed on the PC\n");
+  assert.deepEqual((await U.check(PC)).changed, ["app/lib/two.js"]); // named in full
   commit(dev, "Touch two.js", { "app/lib/two.js": "export const two = () => 2 * 1;\n" });
   const before = head();
   await assert.rejects(U.apply(PC), /changed on this PC would be overwritten/);
