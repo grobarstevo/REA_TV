@@ -1,17 +1,16 @@
 # REA TV — State
 
-- **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC must be on it). `main` is a stale Dec 6 copy with unrelated history: don't use it.
+- **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC is on it since Dec 9). `main` is a stale Dec 6 copy with unrelated history: don't use it.
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
-- **Completed (latest session, Claude)**:
-  - **Bridge flip-flop fixed**: a busy NinjaTrader (loading history) no longer shows BRIDGE OFF. `lib/feeds.js` remembers when NinjaTrader last answered; slow or 503/504 answers within 30s count as "on, busy"; connection refused is off at once. Health timeout is now 4s, and pages share one check.
-  - **No more live/delayed swapping**: a chart's live refresh (`live=1`, from `public/js/chart.js`) asks NinjaTrader only while it's up (`lib/providers.js`), so it never drops to Yahoo and back. Full chart loads still fall back.
-  - **Button debounce**: `public/js/app.js` checkBridge needs 2 OFF readings in a row (5s apart) before turning off; ON is immediate.
-  - **Add-on 1.1.0** (`ninjatrader/QuantTerminalBridge.cs`): its own thread per request (cap 64, then 503 except /health), plus a fast path in `QtBarsFeed.Ensure` so live polls don't wait behind a long history load. NOT compiled here (no NinjaTrader): the user must recompile.
-  - **Removed broken "NinjaTrader Direct Cloud API" probe**: commit 9254d68 called `hasNtApi()`/`ntApiToken()`, which never existed, so the Settings feed test threw. Nothing else of that feature was in the code.
-  - New test `test/bridge-steady.test.js`; `npm test` passes (425 tests). Browser check passed.
-  - **"Git isn't installed" on the Updates page, with Git installed**: the app only ran plain `git` from the PATH it started with. `lib/update.js` `findGit()` now also checks the PATH Windows has now (registry), Git for Windows, GitHub Desktop and Scoop folders, and `QT_GIT`; `scripts/restart.js` uses `QT_GIT`. 427 tests pass.
-- **Earlier (PC side)**: HOST 0.0.0.0 for Wi-Fi phone access, drawdown/MAE, market-hours alert silencing, navy theme, top tab bar.
-  - **Audit fixes (Dec 9)**: Wi-Fi devices (non-loopback) always sign in, even with no people added (`server.js` `onThisPC`); sign-in with no owner set says to set one at the PC. Own alerts read NinjaTrader only while it's up (`live`), and skip the first check after a change of source (no false crossings from delayed prices). Bridge tooltip says when NinjaTrader is busy. Git lookup ignores relative PATH entries. New `test/wifi.test.js`; 432 tests pass.
-  - **Hands-free after updates (Dec 9)**: open pages reload themselves when the running build changes (`build` on `/api/bridge`, `public/js/app.js`); `lib/ntaddon.js` copies a changed add-on into NinjaTrader during the quiet window, nudges once, puts the old one back if NinjaTrader doesn't load it, tells Discord. `test/ntaddon.test.js`; 440 tests pass.
-  - **PC was on `main` (Dec 9)**: so `git pull` and auto-updates never saw any fix. `lib/update.js` now compares with GitHub's default branch (`ls-remote --symref`) and says to switch. `.hooks/pull-bridge.ps1` and `push-bridge.ps1` brought over from `main` (push now saves STATE.md only: the repo is public); `pine/*` ignored. 441 tests.
-- **Next Step (on the PC)**: `git fetch origin; git switch ccr-4383961c-jlemgm; git pull --ff-only`, then `node quant-terminal/scripts/stop.js` and `node quant-terminal/scripts/launch.js`. Then: Settings > Updates should show the version, not a Git or branch message. The phone on Wi-Fi (http://192.168.86.186:3777) now signs in once with the owner name and password. The add-on then updates itself at the next futures break (5:00-5:45 PM NY) if NinjaTrader is open; Discord confirms. Only this one `git pull` is manual; later updates are fully automatic.
+- **Completed (Dec 9, Claude)**:
+  - Bridge steady (no OFF flip-flop while NinjaTrader is busy; live polls never drop to Yahoo); add-on 1.1.0 (thread per request), not compiled here.
+  - Git found anywhere on Windows (`lib/update.js` `findGit`, `QT_GIT`); updates say when the PC follows the wrong branch.
+  - Wi-Fi devices always sign in; own alerts never judged on delayed prices.
+  - Hands-free after updates: pages reload on a new build; `lib/ntaddon.js` keeps NinjaTrader's add-on current in the quiet window.
+  - **Runs smoothly (latest, 0072759)**: `scripts/pc.js` (`node scripts/pc.js fix`) checks and fixes the PC: Git/branch, the running copy is this folder's current code (not old, not two), auto-updates on, starts with Windows (Startup-folder `Quant Terminal.cmd`, replaces the deleted watchdog), removes old scheduled tasks that `git pull` by themselves or run missing files, add-on version.
+  - One copy per folder: `server.js` opens the running one instead of starting a second (no doubled alerts). Version looked up at start.
+  - Files pulled by hand (or by the session hook) under a running copy: the updater restarts onto them in the quiet window, after the start-up check (`lib/autoupdate.js`, restart mode `files`).
+  - stop/password/share scripts wait 5s for health (was 0.7s: stop.js said "not running" while it was). Changed-file names no longer lose their first letter.
+  - 450 tests pass.
+- **Watchdog**: not needed. Crashes restart by themselves (lib/crash.js), updates restart by themselves; starting after a reboot is the Startup entry pc.js adds.
+- **Next Step (on the PC)**: `git pull`, then `node quant-terminal/scripts/pc.js fix`, then `node quant-terminal/scripts/pc.js` should say "All good". Paste its output back if not.
