@@ -31,6 +31,9 @@ test("on this PC, nobody signs in until you add a person, as before", async () =
   const r = await at("127.0.0.1", "/api/me");
   assert.equal(r.status, 200);
   assert.equal((await r.json()).owner, true);
+  // the running version, so open pages reload themselves after an update
+  const b = await (await at("127.0.0.1", "/api/bridge")).json();
+  assert.ok(b.build === null || /^[0-9a-f]{7,}$/.test(b.build), String(b.build));
 });
 
 test("from the Wi-Fi, a device signs in first, even with nobody added", { skip: !lan && "no network address here" }, async () => {

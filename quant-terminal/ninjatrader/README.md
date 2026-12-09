@@ -40,7 +40,11 @@ While NinjaTrader loads a long history (the first chart of the day, or right aft
 
 ## Updating the add-on
 
-When Quant Terminal updates and the add-on changed with it, copy the new one in and compile it again: in a terminal in the `quant-terminal` folder, `node scripts/ninjatrader.js setup`, then in NinjaTrader **New > NinjaScript Editor** and press **F5**. NinjaScript Output then shows the new version number, and `http://127.0.0.1:8789/health` in a browser on the PC shows it too. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones.
+Nothing to do: it follows updates by itself. When an update brings a new add-on, Quant Terminal copies it into NinjaTrader's folder while futures are closed (the same hours updates install), and NinjaTrader compiles a changed file by itself while it's running. Once the new version answers, Discord says so, and Settings > Updates shows it. The one it replaced is kept in `data/ntaddon-previous.cs`.
+
+If NinjaTrader doesn't load the new one within a few minutes (say it can't compile it), the one before is put back, so the bridge and your own NinjaScript keep working, and Discord says what to do: in the `quant-terminal` folder, `node scripts/ninjatrader.js setup`, then **F5** in NinjaTrader's **NinjaScript Editor**, and send any red errors to Claude. That version isn't tried again by itself.
+
+To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones.
 
 ## Markets
 

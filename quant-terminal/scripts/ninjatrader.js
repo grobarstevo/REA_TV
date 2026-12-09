@@ -5,10 +5,10 @@
 //   node scripts/ninjatrader.js demo    run the demo bridge (made-up prices) to try it without NinjaTrader
 //   node scripts/ninjatrader.js off     turn the connection off (charts go back to the free delayed data)
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA_DIR } from "../lib/store.js";
+import { ninjaTraderFolders } from "../lib/ntaddon.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ADDON = path.join(ROOT, "ninjatrader", "QuantTerminalBridge.cs");
@@ -32,18 +32,6 @@ const bridgeUrl = () => {
   const n = readFeeds().ninjatrader;
   return (n && typeof n === "object" && n.url) || DEFAULT_URL;
 };
-
-// NinjaTrader 8 keeps its custom code in Documents\NinjaTrader 8, which OneDrive sometimes moves.
-function ninjaTraderFolders() {
-  const home = os.homedir();
-  const docs = [path.join(home, "Documents")];
-  try {
-    for (const d of fs.readdirSync(home)) if (/^OneDrive/i.test(d)) docs.push(path.join(home, d, "Documents"));
-  } catch {
-    /* no home listing */
-  }
-  return docs.map((d) => path.join(d, "NinjaTrader 8")).filter((d) => fs.existsSync(path.join(d, "bin", "Custom")));
-}
 
 function setup() {
   const feeds = readFeeds();
@@ -72,7 +60,9 @@ function setup() {
     console.log(`2. The add-on is ${same ? "already" : "now"} in ${dir}`);
   }
   console.log(
-    "3. In NinjaTrader: New > NinjaScript Editor, press F5 to compile. Then New > NinjaScript Output should say\n" +
+    "3. In NinjaTrader: New > NinjaScript Editor, press F5 to compile (only this first time: after updates,\n" +
+      "   Quant Terminal copies the new add-on in by itself while futures are closed, and NinjaTrader compiles it).\n" +
+      "   Then New > NinjaScript Output should say\n" +
       "   \"Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789\".\n" +
       "4. Then run: node scripts/ninjatrader.js check",
   );

@@ -146,7 +146,8 @@ test("a guest can't reach your files, keys, sync folder, people list, or the cod
   }
   assert.equal((await get("/api/custom", "sam")).status, 200, "they can use your indicators");
   assert.equal((await get("/custom/not-there.js", "sam")).status, 404, "and load their code (this one isn't there)");
-  assert.deepEqual(await (await get("/api/bridge", "sam")).json(), { guest: true }, "they don't see your bridge");
+  // they don't see your bridge: only that they're a guest, and the version running (to reload after updates)
+  assert.deepEqual(Object.keys(await (await get("/api/bridge", "sam")).json()).sort(), ["build", "guest"], "they don't see your bridge");
   assert.deepEqual(await (await get("/api/peer/public", "sam")).json(), {}, "nor where your cloud copy is");
   assert.equal((await (await get("/api/health", "sam")).json()).providers, undefined);
 });

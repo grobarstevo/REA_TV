@@ -325,6 +325,16 @@ class App {
     } catch {
       s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
     }
+    // Quant Terminal was updated (it restarted on a new version): reload, so this page runs it too.
+    // Not while a change made here is waiting to be saved; the next check tries again.
+    if (s.build) {
+      if (this.build && s.build !== this.build && !this.saveTimer && !this.reloading) {
+        this.reloading = true;
+        this.toast("Quant Terminal was updated. Loading the new version…");
+        setTimeout(() => location.reload(), 1500);
+      }
+      this.build ||= s.build;
+    }
     const state = s.guest ? "guest" : s.standby ? (s.connected && !s.demo ? "cloudLive" : "cloud") : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
     const isOn = (x) => x === "live" || x === "demo" || x === "cloudLive";
     if (isOn(this.bridgeState) && !isOn(state) && !this.bridgeDoubt) {

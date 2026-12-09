@@ -24,6 +24,7 @@ import * as update from "./lib/update.js";
 import * as ntshare from "./lib/ntshare.js";
 import * as autoupdate from "./lib/autoupdate.js";
 import * as crash from "./lib/crash.js";
+import * as ntaddon from "./lib/ntaddon.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
 import { sessionOf } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
@@ -336,7 +337,11 @@ async function route(req, res, url, p, q, user) {
     if (p === "/api/spread") return send(res, 200, await data.getSpread(q.symbol));
     if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
     // a guest's futures are always the delayed ones: the state of your bridge isn't theirs to see
-    if (p === "/api/bridge") return send(res, 200, user?.guest ? { guest: true } : { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby() });
+    // build: the version running, so open pages reload themselves after an update (no Ctrl+F5)
+    if (p === "/api/bridge") {
+      const build = (await commitNow())?.short || null;
+      return send(res, 200, user?.guest ? { guest: true, build } : { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build });
+    }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
     // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
     if (p === "/api/ninjatrader/others") {
@@ -721,7 +726,7 @@ async function route(req, res, url, p, q, user) {
     }
     // Settings > Updates: what's new on GitHub, update to it, or go back a version. Both restart
     // the app on the same port (scripts/restart.js), so the page reloads on its own.
-    if (p === "/api/update" && req.method === "GET") return send(res, 200, { ...(await update.check()), auto: autoupdate.status() });
+    if (p === "/api/update" && req.method === "GET") return send(res, 200, { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() });
     if (p === "/api/update/auto" && req.method === "POST") return send(res, 200, autoupdate.setOn((await readBody(req)).on));
     if ((p === "/api/update" || p === "/api/update/undo") && req.method === "POST") {
       const done = p === "/api/update" ? await update.apply(undefined, { skipTests: q.skipTests === "1" }) : await update.undo();
@@ -817,6 +822,12 @@ if (isMain) {
       cloudBuild: peer.peerBuild,
     })
     .start();
+  // NinjaTrader's add-on follows updates by itself, while futures are closed (lib/ntaddon.js)
+  ntaddon.keepUpToDate({
+    bridge: feeds.localNinjaTrader,
+    quiet: () => autoupdate.quietNow(),
+    notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
+  });
   const crashNote = crash.takeNote();
   if (crashNote) people.runAs(people.OWNER, () => alerts.tellOwner(crashNote)).catch(() => {});
   if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);

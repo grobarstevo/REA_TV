@@ -43,6 +43,10 @@
     $("autoLast").textContent = a.last ? `Last: ${a.last.text} (${when(a.last.at)})` : "";
     $("autoCloud").textContent = a.cloud && !a.cloud.ok ? `Cloud copy: didn't take version ${a.cloud.sha.slice(0, 7)} (${when(a.cloud.at)}): ${a.cloud.text}` : "";
   }
+  // NinjaTrader's add-on follows updates by itself (lib/ntaddon.js): what it did last.
+  function showAddon(nt) {
+    $("autoAddon").textContent = nt?.waiting ? `NinjaTrader add-on: ${nt.waiting} copied in, waiting for NinjaTrader to load it.` : nt?.last ? `NinjaTrader add-on: ${nt.last.text} (${when(nt.last.at)})` : "";
+  }
   $("auto").onchange = async () => {
     $("auto").disabled = true;
     try {
@@ -75,6 +79,7 @@
     }
     showNow(st.current);
     showAuto(st.auto);
+    showAddon(st.addon);
     $("nowWhen").textContent += st.lastNote ? ` · Last restart ${when(st.lastNote.at)}: ${st.lastNote.text}` : "";
     $("back").hidden = !st.previous;
     $("again").hidden = false;

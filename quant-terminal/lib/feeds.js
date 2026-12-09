@@ -586,6 +586,17 @@ export async function ninjaTraderStatus() {
   return ntStatusCheck;
 }
 
+// This computer's own add-on: its health answer (with its version), or null when it isn't answering.
+export async function localNinjaTrader() {
+  const src = ntSources().find((s) => s.local);
+  if (!src) return null;
+  try {
+    return await ntAsk(src, "/health", {}, NT_HEALTH_MS);
+  } catch {
+    return null;
+  }
+}
+
 // The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root or named contract.
 export const ninjaTraderContract = (key) => NT_LAST.get(key) || null;
 
