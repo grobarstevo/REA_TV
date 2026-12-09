@@ -335,7 +335,7 @@ class App {
     const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
-      live: ["on", "BRIDGE ON", `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
+      live: ["on", "BRIDGE ON", s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
       cloudLive: ["on", "BRIDGE ON", `Your always-on cloud copy: your PC can't be reached, so futures are live from NinjaTrader${via}. This switches back to your PC by itself when it's on again.`],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
       down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],

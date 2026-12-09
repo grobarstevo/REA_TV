@@ -227,6 +227,7 @@ export function signIn({ name, password }) {
   const n = String(name || "").trim().toLowerCase();
   const t = checkLock(n);
   const p = readPeople();
+  if (!p.owner) throw bad("No sign-in is set up yet. At the PC, open Settings > People and sign-in, set your name and password, then sign in here.");
   let user = null;
   if (p.owner && sameName(p.owner.name, n) && matches(p.owner, password)) user = "owner";
   const person = p.people.find((x) => sameName(x.name, n));

@@ -57,6 +57,10 @@ Passwords later, without me doing anything:
 - **I forgot mine**: **Forgot your password?** with my recovery code, the same way. Without the code: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
 - **A lost phone**: change my password (Settings > You). Every other device has to sign in again. A device nobody uses for 90 days is signed out by itself.
 
+### On the home Wi-Fi, without Tailscale
+
+At home the phone can also open `http://192.168.86.186:3777` (the PC's address on the Wi-Fi). It asks me to sign in once, with my own name and password, even before I add anyone: anyone on the Wi-Fi can reach that address, not only me. Through Tailscale and on the PC itself nothing changes.
+
 ### Updating from the phone
 
 Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.

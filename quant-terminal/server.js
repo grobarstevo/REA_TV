@@ -253,10 +253,12 @@ async function handle(req, res) {
   }
   const q = Object.fromEntries(url.searchParams);
 
-  // Who's asking (lib/people.js). Until you add a person nobody signs in and it's all yours, as
-  // before. After that each device signs in once, and this PC's own scripts show the local key.
+  // Who's asking (lib/people.js). On this PC (and through Tailscale, which passes requests on from
+  // this PC), nobody signs in until you add a person, and it's all yours. A device on your Wi-Fi
+  // always signs in once, people or not: anyone on the Wi-Fi can reach the app, not only you.
+  // This PC's own scripts show the local key.
   let user = people.OWNER;
-  if (!people.isLocal(req) && people.signInNeeded()) {
+  if (!people.isLocal(req) && (people.signInNeeded() || !onThisPC(req))) {
     user = people.fromRequest(req);
     if (!user && !openToAll(p)) {
       if (p.startsWith("/api/")) return send(res, 401, { error: "Sign in first.", signIn: true });
@@ -269,6 +271,13 @@ async function handle(req, res) {
   // copy), whose requests carry its own key (checked in lib/peer.js) and work on your workspace.
   const as = user || (p.startsWith("/api/peer/") ? people.OWNER : { id: "nobody", guest: true });
   return people.runAs(as, () => route(req, res, url, p, q, user));
+}
+
+// A request from this PC itself: its own browser, its scripts, and Tailscale's HTTPS (tailscale
+// serve passes requests on from this PC). Anything else came over the network (your Wi-Fi).
+function onThisPC(req) {
+  const a = req.socket?.remoteAddress || "";
+  return a === "::1" || a.startsWith("127.") || a.startsWith("::ffff:127.");
 }
 
 // What answers without signing in: the sign-in page and the app's files (no data in them), and the

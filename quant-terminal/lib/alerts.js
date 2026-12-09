@@ -413,10 +413,12 @@ async function evaluateOnce(only) {
     const pub = scope === "public";
     if (only && (pub || !(await only(symbol)))) continue; // the quick checks are for your live feed
     if (!isMarketOpen(symbol)) continue; // No alerts when market hours are closed
-    let bars, id;
+    let bars, id, source;
     try {
-      const load = () => getCandles(symbol, tf, ALERT_BARS);
-      ({ candles: bars, symbol: id } = await (pub ? people.runAs(GUEST_DATA, load) : load()));
+      // Your own alerts read NinjaTrader only while it's on, as live charts do: a slow moment skips
+      // this check rather than judging a crossing on 10-minute-old prices.
+      const load = () => getCandles(symbol, tf, ALERT_BARS, { live: !pub });
+      ({ candles: bars, symbol: id, provider: source } = await (pub ? people.runAs(GUEST_DATA, load) : load()));
     } catch {
       continue;
     }
@@ -426,6 +428,10 @@ async function evaluateOnce(only) {
       const key = `${a.id}|${symbol}`;
       const seen = ticks.get(key);
       try {
+        // The prices just changed source (NinjaTrader went off or came back): live and 10-minute
+        // delayed prices side by side would look like a crossing that never happened. Check again
+        // next time, from these prices.
+        if (seen?.src && source && seen.src !== source) continue;
         const realtime = a.trigger !== "oncePerBarClose";
         const i = realtime ? bars.length - 1 : bars.length - 2;
         const bar = bars[i];
@@ -448,7 +454,7 @@ async function evaluateOnce(only) {
         a.error = e.message;
       } finally {
         const last = bars.at(-1);
-        ticks.set(key, { t: last.time, h: last.high, l: last.low });
+        ticks.set(key, { t: last.time, h: last.high, l: last.low, src: source });
       }
     }
   }

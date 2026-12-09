@@ -49,7 +49,8 @@ async function gitPlaces() {
   for (const key of ["HKCU\\Environment", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"]) {
     try {
       const m = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.+)$/im.exec(await run("reg", ["query", key, "/v", "Path"], { timeout: 5000 }));
-      if (m) for (const dir of m[1].split(";")) if (dir.trim()) out.push(path.join(expand(dir.trim()), "git.exe"));
+      // folders named in full only: a relative one would mean the app's own folder
+      if (m) for (const dir of m[1].split(";").map((d) => expand(d.trim()))) if (path.isAbsolute(dir)) out.push(path.join(dir, "git.exe"));
     } catch {
       /* no such value */
     }

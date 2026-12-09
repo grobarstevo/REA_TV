@@ -163,7 +163,7 @@ Add `--listen` to either one to print alerts as they fire.
 | `npm run smoke` | Start the server and check it serves live data |
 | `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |
 
-`PORT=4000 npm start` picks a port. `HOST=0.0.0.0 npm start` lets a phone on your home network open it (only do that on a network you trust).
+`PORT=4000 npm start` picks a port. Quant Terminal also answers on your home network (`http://<this PC's address>:3777`), so a phone on the same Wi-Fi can open it without Tailscale. A device on the Wi-Fi always signs in once with your name and password (set them first at the PC: Settings > People and sign-in), even before you add anyone; this PC itself and Tailscale don't ask until you add someone. `HOST=127.0.0.1 npm start` keeps it to this PC only.
 
 ## Limits
 

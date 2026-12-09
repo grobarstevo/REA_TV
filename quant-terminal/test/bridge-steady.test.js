@@ -119,3 +119,36 @@ test("the feed test lists NinjaTrader without errors", async () => {
   assert.ok(probes["NinjaTrader (your add-on)"]);
   assert.equal(Object.keys(probes).some((k) => /Cloud API/.test(k)), false);
 });
+
+// Alerts: NinjaTrader busy skips a check (never judged on delayed prices), and the first check after
+// the prices change source is skipped too, so live and delayed prices side by side can't fire one.
+const { isMarketOpen } = await import("../public/lib/sessions.js");
+test("alerts wait out a busy NinjaTrader and a change of source", { skip: !isMarketOpen("CME:NQ1!") && "CME is closed right now" }, async () => {
+  const A = await import("../lib/alerts.js");
+  const fired = [];
+  const off = A.onFire((e) => fired.push(e));
+  const a = A.add({ symbol: "CME:NQ1!", tf: "5m", conditions: [{ left: "close", op: ">", right: 1 }], trigger: "oncePerBar", quiet: true });
+  const step = async (m) => {
+    mode = m;
+    await pause(450); // past the short cache for NinjaTrader charts
+    await A.evaluate();
+  };
+  try {
+    await step("ok");
+    assert.equal(fired.length, 1, "fires on NinjaTrader's prices");
+    yahooAsked.length = 0;
+    await step("slow");
+    assert.equal(fired.length, 1);
+    assert.equal(yahooAsked.length, 0, "a busy NinjaTrader doesn't send alerts to the delayed prices");
+    await F.ninjaTraderStatus(); // still within the grace period: on
+    mode = "closed";
+    await F.ninjaTraderStatus(); // closed: off at once
+    await step("closed");
+    assert.equal(fired.length, 1, "the first check on the delayed prices only takes note of them");
+    await step("closed");
+    assert.equal(fired.length, 2, "then they count as usual");
+  } finally {
+    off();
+    A.remove(a.id);
+  }
+});
