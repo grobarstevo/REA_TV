@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#070a12" />
+    <meta name="theme-color" content="#0b0e16" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Quant" />
@@ -18,20 +18,27 @@
     <link rel="stylesheet" href="/css/app.css" />
   </head>
   <body>
+    <!-- the open tabs: their own row at the very top, like a browser's (in the title bar when installed as an app) -->
+    <div class="tabstrip" id="tabstrip">
+        <div class="brand" title="Quant Terminal">
+          <svg viewBox="0 0 32 32" width="22" height="22">
+            <rect width="32" height="32" rx="7" fill="var(--accent)" />
+            <path
+              d="M7 21l6-7 5 4 7-9"
+              stroke="#fff"
+              stroke-width="3"
+              fill="none"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+        <div class="top-tabs">
+          <div id="topTabBar" class="top-tab-bar" role="tablist" aria-label="Open tabs"></div>
+          <button id="tabAdd" class="top-tab-add" type="button" title="New tab: a new chart, starting from the one you're on">+</button>
+        </div>
+    </div>
     <header class="topbar">
-      <div class="brand" title="Quant Terminal">
-        <svg viewBox="0 0 32 32" width="22" height="22">
-          <rect width="32" height="32" rx="7" fill="var(--accent)" />
-          <path
-            d="M7 21l6-7 5 4 7-9"
-            stroke="#fff"
-            stroke-width="3"
-            fill="none"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </div>
       <button
         id="symbolBtn"
         class="tb symbol-btn"

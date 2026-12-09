@@ -8,7 +8,7 @@ Quant Terminal keeps running on my **home PC**, with NinjaTrader. My phone and l
 - **BRIDGE OFF**: everything still works, with futures about 10 minutes delayed.
 - **PC off**: the phone switches to the always-on cloud copy by itself (delayed data, with a small "Delayed · cloud copy" tag on the charts), and back to the PC when it's on again ([CLOUD.md](CLOUD.md)). Without the cloud copy set up, it says "Can't reach your PC".
 
-Nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires.
+Until I turn on the public link (below), nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires: the people I let in always get delayed futures.
 
 ### Why not a store app or a website?
 
@@ -39,15 +39,25 @@ To stop sharing it: `node scripts/remote.js off`. To see what's shared: `node sc
 
 Every alert reaches the phone through Discord: Settings > **Alerts to my phone** (steps in [CLOUD.md](CLOUD.md#alerts-on-my-phone-through-discord)).
 
-### Letting someone else in
+### Letting friends in: the public link (they install nothing)
 
 Settings > **People and sign-in**: set my own name and password, then add the person. They get their own charts and alerts, with futures about 10 minutes delayed and no order book (my NinjaTrader data is licensed to me). They start plain (one NQ chart, no indicators) and set up their own; my views, watchlist and alerts stay mine.
 
-1. In Tailscale's admin page (https://login.tailscale.com/admin/machines), click **…** next to my PC, then **Share…**, and send them the invite. Only the PC: never the cloud copy, which has no sign-in.
-2. They install Tailscale, sign in with their own account and accept.
-3. They open the same address as mine (`https://my-pc.tail1234.ts.net`) and sign in with the name and password I gave them. That password works once: the next screen has them choose their own, then shows their **recovery code** (like `7KQM-2XPA-9GHT-4WNE`) to save somewhere safe, such as a photo or a note on their own phone.
+1. **Once, at the PC** (Tailscale installed and signed in there, Quant Terminal running): in the `quant-terminal` folder run `node scripts/remote.js public`. The first time, Tailscale prints a link to allow **Funnel** for this PC: open it, say yes, and run the command again. It prints my link, like `https://my-pc.tail1234.ts.net`, and Settings > People and sign-in shows it with a **Copy** button from then on.
+2. I send them the link, their name and the password I gave them.
+3. They open the link in any browser, phone or computer, with **nothing to install**, and sign in. That password works once: the next screen has them choose their own, then shows their **recovery code** (like `7KQM-2XPA-9GHT-4WNE`) to save somewhere safe, such as a photo or a note on their own phone. On a phone, "Add to Home screen" makes it an app.
 
-Once anyone is added, my own phone and laptop sign in once too, with my name and password. I get a recovery code too, shown once; Settings > You says whether I have one and makes a new one.
+How the link is kept safe:
+
+- Anyone can open the sign-in page; nothing else answers without signing in, even before I've added anyone.
+- Wrong guesses count per name **and** per address: five from one place lock that name for 15 minutes *there*, so a stranger guessing at a friend's name locks out only themselves (25 from everywhere together lock it everywhere). One address gets at most 10 tries a minute, so nobody can keep everyone else out.
+- Over the link, even signed in as me, nothing that changes what runs on the PC itself works: my own indicators' code, the sync folder, other NinjaTraders, NinjaTrader sharing, stopping the app. Those work at the PC, on the home Wi-Fi, and over my own Tailscale.
+- The sign-in cookie only travels over HTTPS.
+- The cloud copy is never on the link (it has no sign-in); only the PC is.
+
+`node scripts/remote.js private` closes the link again (my own Tailscale devices keep working); `node scripts/remote.js status` says which it is.
+
+Once anyone is added (or the public link is on), my own phone and laptop sign in once too, with my name and password. I get a recovery code too, shown once; Settings > You says whether I have one and makes a new one.
 
 Passwords later, without me doing anything:
 

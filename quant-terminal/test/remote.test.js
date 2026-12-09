@@ -63,3 +63,20 @@ test("the phone can install it: app details, icons, service worker and the can't
   assert.match((await req("/offline.html")).data, /Can't reach your PC/);
   assert.match((await req("/")).data, /rel="manifest"/);
 });
+
+test("the public link is on only when said so, and only with a Tailscale name to open it on", async () => {
+  const R = await import("../lib/remote.js");
+  const was = fs.readFileSync(R.REMOTE_FILE, "utf8");
+  try {
+    assert.equal(R.remotePublic(), false, "a file without it: off");
+    R.setRemoteHosts(["trading-pc.tail1234.ts.net"], { public: true });
+    assert.equal(R.remotePublic(), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(R.REMOTE_FILE, "utf8")), { hosts: ["trading-pc.tail1234.ts.net"], public: true });
+    R.setRemoteHosts(["trading-pc.tail1234.ts.net"]);
+    assert.equal(R.remotePublic(), false, "setup (private) turns it off");
+    fs.writeFileSync(R.REMOTE_FILE, JSON.stringify({ hosts: ["evil.example.com"], public: true }));
+    assert.equal(R.remotePublic(), false, "no Tailscale name: nothing to be public on");
+  } finally {
+    fs.writeFileSync(R.REMOTE_FILE, was);
+  }
+});

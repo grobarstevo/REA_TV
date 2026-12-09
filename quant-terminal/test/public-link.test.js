@@ -1,0 +1,126 @@
+// The public link (Tailscale Funnel, or any tunnel on this PC): requests it passes on look like they
+// come from this PC, so they must never get this PC's no-sign-in treatment. Friends sign in; wrong
+// guesses lock out the one guessing, not the friend; and even the owner can't change what runs on
+// the PC through it.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
+import fs from "node:fs";
+
+process.env.QT_OFFLINE = "1";
+process.env.QT_SIGNIN_PER_MIN = "1000";
+process.env.QT_SIGNIN_PER_ADDRESS_MIN = "1000";
+process.env.HOST = "127.0.0.1";
+process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-public-"));
+const people = await import("../lib/people.js");
+const { start, clientAddress, fromInternet } = await import("../server.js");
+
+let server, base;
+const H = { "x-qt": "1", "Content-Type": "application/json" };
+// what Tailscale Funnel adds to a request from someone on the internet
+const funnel = (ip) => ({ "Tailscale-Funnel-Request": "?1", "X-Forwarded-For": ip, "X-Forwarded-Proto": "https" });
+// what Tailscale adds for one of your own devices on your tailnet
+const tailnet = (ip) => ({ "Tailscale-User-Login": "me@example.com", "X-Forwarded-For": ip, "X-Forwarded-Proto": "https" });
+const call = (method, p, { body, headers = {}, cookie } = {}) =>
+  fetch(`${base}${p}`, { method, redirect: "manual", headers: { ...H, ...headers, ...(cookie ? { Cookie: cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+const cookieOf = (token) => people.cookieHeader(token).split(";")[0];
+const login = (name, password, headers) => call("POST", "/api/login", { body: { name, password }, headers });
+
+before(async () => {
+  ({ server } = await start(44000 + Math.floor(Math.random() * 1000)).then((s) => ((base = `http://127.0.0.1:${s.port}`), s)));
+});
+after(() => server.close());
+
+test("where a request came from: the address the proxy added last, never one the visitor wrote", () => {
+  const req = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers });
+  assert.equal(clientAddress(req("127.0.0.1")), "127.0.0.1");
+  assert.equal(clientAddress(req("::ffff:192.168.1.20")), "192.168.1.20", "a Wi-Fi device: its own address");
+  assert.equal(clientAddress(req("127.0.0.1", { "x-forwarded-for": "203.0.113.9" })), "203.0.113.9");
+  assert.equal(clientAddress(req("127.0.0.1", { "x-forwarded-for": "1.1.1.1, 203.0.113.9" })), "203.0.113.9", "the first is whatever they sent");
+  assert.equal(clientAddress(req("192.168.1.20", { "x-forwarded-for": "1.1.1.1" })), "192.168.1.20", "only a proxy on this PC is believed");
+  assert.equal(fromInternet(req("127.0.0.1", { "tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.9" })), true);
+  assert.equal(fromInternet(req("127.0.0.1", { "x-forwarded-for": "203.0.113.9" })), true, "any other tunnel");
+  assert.equal(fromInternet(req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.64.0.2" })), false, "your own tailnet device");
+  assert.equal(fromInternet(req("127.0.0.1")), false, "this PC's own browser");
+  assert.equal(fromInternet(req("192.168.1.20", { "tailscale-funnel-request": "?1" })), false, "a Wi-Fi device can't claim it");
+});
+
+test("before anyone is added, the public link still signs in (this PC itself doesn't)", async () => {
+  assert.equal((await call("GET", "/api/state")).status, 200, "this PC: no sign-in yet");
+  const r = await call("GET", "/api/state", { headers: funnel("203.0.113.9") });
+  assert.equal(r.status, 401);
+  assert.equal((await call("GET", "/", { headers: funnel("203.0.113.9") })).headers.get("location"), "/login.html");
+  assert.equal((await call("GET", "/api/state", { headers: tailnet("100.64.0.2") })).status, 401, "your own devices through Tailscale sign in once too");
+  assert.equal((await call("GET", "/login.html", { headers: funnel("203.0.113.9") })).status, 200, "the sign-in page opens");
+  // and with no sign-in set up, it says so instead of letting anyone in
+  const no = await login("anyone", "whatever1", funnel("203.0.113.9"));
+  assert.equal(no.status, 400);
+  assert.match((await no.json()).error, /No sign-in is set up yet/);
+});
+
+test("a stranger guessing at a friend's name locks only themselves out", async () => {
+  people._reset();
+  people.setOwner({ name: "Me", password: "owner-pass-1" });
+  people.addPerson({ name: "Ana", password: "given-pass-1" });
+  for (let i = 0; i < 5; i++) assert.equal((await login("Ana", `wrong-${i}-x`, funnel("203.0.113.9"))).status, 401);
+  const locked = await login("Ana", "given-pass-1", funnel("203.0.113.9"));
+  assert.equal(locked.status, 429, "the guesser waits 15 minutes");
+  // writing a different first address doesn't get round it
+  assert.equal((await login("Ana", "given-pass-1", funnel("198.51.100.1, 203.0.113.9"))).status, 429);
+  const ana = await login("Ana", "given-pass-1", funnel("198.51.100.7"));
+  assert.equal(ana.status, 200, "Ana, from her own phone, gets in");
+  assert.equal((await ana.json()).mustChange, true);
+});
+
+test("guesses at a name from many addresses lock it everywhere after 25", async () => {
+  people._reset();
+  for (let i = 0; i < 25; i++) assert.equal((await login("Ana", "wrong-pass-x", funnel(`203.0.113.${i + 10}`))).status, 401);
+  assert.equal((await login("Ana", "given-pass-1", funnel("198.51.100.7"))).status, 429);
+  people._reset();
+});
+
+test("one address hammering the sign-in page can't keep everyone else out", async () => {
+  people._reset();
+  process.env.QT_SIGNIN_PER_ADDRESS_MIN = "3";
+  try {
+    for (let i = 0; i < 3; i++) assert.equal((await login(`made-up-${i}`, "whatever1", funnel("203.0.113.9"))).status, 401);
+    const r = await login("made-up-x", "whatever1", funnel("203.0.113.9"));
+    assert.equal(r.status, 429);
+    assert.match((await r.json()).error, /Too many sign-in tries from here/);
+    assert.equal((await login("Me", "owner-pass-1", funnel("198.51.100.7"))).status, 200, "the owner, elsewhere, still signs in");
+  } finally {
+    process.env.QT_SIGNIN_PER_ADDRESS_MIN = "1000";
+    people._reset();
+  }
+});
+
+test("over the public link, even the owner can't change what runs on the PC", async () => {
+  const owner = cookieOf(people.startSession("owner"));
+  const viaLink = { cookie: owner, headers: funnel("198.51.100.7") };
+  for (const [method, p] of [
+    ["POST", "/api/custom"],
+    ["DELETE", "/api/custom/evil.js"],
+    ["PUT", "/api/sync"],
+    ["POST", "/api/ninjatrader/others"],
+    ["POST", "/api/share-ninjatrader"],
+    ["POST", "/api/shutdown"],
+  ]) {
+    const r = await call(method, p, { ...viaLink, body: {} });
+    assert.equal(r.status, 403, `${method} ${p}`);
+    assert.match((await r.json()).error, /public link/);
+  }
+  // reading is fine, and so is the rest of being the owner
+  assert.equal((await call("GET", "/api/custom", viaLink)).status, 200);
+  assert.equal((await call("GET", "/api/people", viaLink)).status, 200);
+  // on the Wi-Fi or your own Tailscale it's allowed as before (the request goes on to its own checks)
+  const own = await call("POST", "/api/custom", { cookie: owner, headers: tailnet("100.64.0.2"), body: {} });
+  assert.notEqual(own.status, 403);
+});
+
+test("the sign-in cookie through the public link stays on HTTPS", async () => {
+  people._reset();
+  const r = await login("Me", "owner-pass-1", funnel("198.51.100.7"));
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("set-cookie") || "", /; Secure/);
+});

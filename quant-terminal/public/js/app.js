@@ -136,6 +136,11 @@ function myViews() {
 // Where someone you let in starts: one NQ chart, no indicators, to make their own.
 const plainViews = () => ({ Main: { layout: "1", active: 0, panes: [{ symbol: "CME:NQ1!", tf: "5m", type: "candles", indicators: [] }] } });
 
+// The window's own title bar (an installed app) takes the tab row's colour, in either theme.
+function stripColour() {
+  const c = getComputedStyle(document.documentElement).getPropertyValue("--strip").trim();
+  if (c) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", c);
+}
 // The view open before this one, on this device: the toolbar's ⇄ button and Tab go back to it.
 const lastView = {
   get() {
@@ -258,9 +263,11 @@ class App {
     // it. Indicators > Copy to every chart does that when you want it.)
     this.state.settings = this.settings;
     document.documentElement.dataset.theme = this.settings.theme;
+    stripColour();
     await this.loadCustomIndicators();
     this.buildToolbar();
     this.setTool("cursor");
+    this.initTabs();
     this.initViews();
     this.startLoadMeter();
     this.setLayout(this.state.layout, false);
@@ -387,13 +394,17 @@ class App {
   captureView() {
     this.state.panes = this.panes.map((p) => p.cfg);
     this.state.active = Math.max(0, this.panes.indexOf(this.active));
-    if (this.state.views && this.state.activeView)
+    if (this.state.views && this.state.activeView) {
+      const was = this.state.views[this.state.activeView] || {};
       this.state.views[this.state.activeView] = {
+        ...(was.pinned ? { pinned: true } : {}),
+        ...(was.auto ? { auto: true } : {}),
         layout: this.state.layout,
         panes: structuredClone(this.state.panes),
         active: this.state.active,
         sizes: this.gridSizes(),
       };
+    }
     this.state.savedAt = Date.now();
   }
   async saveNow() {
@@ -423,49 +434,286 @@ class App {
     s.gridSizes = v.sizes || null;
     this.renderViews();
   }
-  // The Views list, at the top of the icons on the right: open one, add one, rename, delete, Save.
-  renderTopTabs() {
+  // ---------- tabs: the open views, next to the logo ----------
+  // Each tab is a view (its charts, layout, timeframes and indicators). Pinned tabs sit on the left
+  // and can't be closed; + opens a new chart in a tab of its own, × closes one (with Undo). Right-click
+  // (long-press on a phone) to pin, rename, duplicate or close; drag to move; double-click to rename.
+  // Tab (and the ⇄ button) still steps through them.
+  tabLabel(name) {
+    const v = this.state.views?.[name];
+    if (!v?.auto) return name;
+    // a tab made with +: named by what's on it, as it changes
+    const cfg = name === this.state.activeView && this.active ? this.active.cfg : v.panes?.[v.active || 0] || v.panes?.[0];
+    return cfg ? `${ticker(cfg.symbol || "")} ${cfg.tf || ""}`.trim() : name;
+  }
+  // pinned first, each group in its own order
+  orderTabs(names = Object.keys(this.state.views || {})) {
+    const v = this.state.views;
+    const sorted = [...names.filter((n) => v[n]?.pinned), ...names.filter((n) => v[n] && !v[n].pinned)];
+    this.state.views = Object.fromEntries(sorted.map((n) => [n, v[n]]));
+  }
+  renderTopTabs(force = true) {
     const bar = $("#topTabBar");
     if (!bar) return;
     const views = this.state.views || {};
     const names = Object.keys(views);
-    bar.innerHTML = "";
-    names.forEach((name) => {
-      const tab = document.createElement("button");
-      tab.className = `top-tab ${name === this.state.activeView ? "active" : ""}`;
-      tab.title = `${name}: ${this.viewSummary(views[name])}`;
-
-      const label = document.createElement("span");
-      label.textContent = name;
-      tab.appendChild(label);
-
-      if (names.length > 1) {
-        const close = document.createElement("span");
-        close.className = "tab-close";
-        close.textContent = "×";
-        close.title = `Close ${name}`;
-        close.onclick = (e) => {
-          e.stopPropagation();
-          this.deleteView(name);
-        };
-        tab.appendChild(close);
-      }
-
-      tab.onclick = () => {
-        if (name !== this.state.activeView) this.switchView(name);
-      };
-      bar.appendChild(tab);
+    const labels = names.map((n) => this.tabLabel(n));
+    const sig = JSON.stringify([names, labels, this.state.activeView, names.map((n) => !!views[n].pinned)]);
+    if (!force && sig === this.tabSig) return;
+    this.tabSig = sig;
+    const pinIco = '<svg viewBox="0 0 24 24" class="tab-pin" aria-hidden="true"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6" /></svg>';
+    bar.innerHTML =
+      names
+        .map((name, i) => {
+          const v = views[name];
+          const on = name === this.state.activeView;
+          const closable = !v.pinned && names.length > 1;
+          const what = this.viewSummary(v);
+          return `<div class="top-tab${on ? " active" : ""}${v.pinned ? " pinned" : ""}" role="tab" tabindex="0" aria-selected="${on}" draggable="true" data-tab="${esc(name)}" title="${esc(`${labels[i]}: ${what}${v.pinned ? " · pinned" : ""}\nRight-click: pin, rename, duplicate, close. Drag to move.`)}">${v.pinned ? pinIco : ""}<span class="tab-name">${esc(labels[i])}</span>${closable ? `<span class="tab-close" role="button" aria-label="Close ${esc(labels[i])}" title="Close (middle-click works too)">×</span>` : ""}</div>`;
+        })
+        .join("");
+    bar.querySelector(".top-tab.active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+  initTabs() {
+    const bar = $("#topTabBar");
+    if (!bar) return;
+    const tabOf = (e) => e.target.closest?.(".top-tab")?.dataset.tab;
+    let held = false; // a long-press just opened the menu: the click that follows doesn't count
+    $("#tabAdd")?.addEventListener("click", () => this.newTab());
+    bar.addEventListener("click", (e) => {
+      if (held) return (held = false);
+      const name = tabOf(e);
+      if (!name) return;
+      if (e.target.closest(".tab-close")) return this.closeTab(name);
+      this.switchView(name);
     });
-
-    const addBtn = document.createElement("button");
-    addBtn.className = "top-tab-add";
-    addBtn.innerHTML = "+";
-    addBtn.title = "New chart view/tab";
-    addBtn.onclick = () => this.addView();
-    bar.appendChild(addBtn);
+    bar.addEventListener("auxclick", (e) => {
+      const name = tabOf(e);
+      if (e.button === 1 && name) {
+        e.preventDefault();
+        this.closeTab(name);
+      }
+    });
+    bar.addEventListener("mousedown", (e) => e.button === 1 && tabOf(e) && e.preventDefault()); // no scroll-wheel autoscroll
+    bar.addEventListener("dblclick", (e) => {
+      const name = tabOf(e);
+      if (name && !e.target.closest(".tab-close")) this.renameView(name);
+    });
+    bar.addEventListener("keydown", (e) => {
+      const name = tabOf(e);
+      if (name && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        this.switchView(name);
+      }
+    });
+    bar.addEventListener("contextmenu", (e) => {
+      const name = tabOf(e);
+      if (!name) return;
+      e.preventDefault();
+      this.tabMenu(name, e.clientX, e.clientY);
+    });
+    // a phone: hold a tab for the same menu
+    let timer = null;
+    bar.addEventListener(
+      "touchstart",
+      (e) => {
+        const name = tabOf(e);
+        if (!name) return;
+        const t = e.touches[0];
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          held = true;
+          this.tabMenu(name, t.clientX, t.clientY);
+        }, 550);
+      },
+      { passive: true },
+    );
+    for (const ev of ["touchend", "touchmove", "touchcancel"]) bar.addEventListener(ev, () => clearTimeout(timer), { passive: true });
+    // the mouse wheel scrolls a long row of tabs sideways
+    bar.addEventListener(
+      "wheel",
+      (e) => {
+        if (bar.scrollWidth <= bar.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+        bar.scrollLeft += e.deltaY;
+        e.preventDefault();
+      },
+      { passive: false },
+    );
+    // drag a tab to move it (pinned ones stay in front)
+    let dragged = null;
+    bar.addEventListener("dragstart", (e) => {
+      dragged = tabOf(e) || null;
+      if (!dragged) return;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", dragged);
+      e.target.classList.add("dragging");
+    });
+    bar.addEventListener("dragover", (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const over = e.target.closest(".top-tab");
+      bar.querySelectorAll(".drop-before, .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+      if (!over || over.dataset.tab === dragged) return;
+      const r = over.getBoundingClientRect();
+      over.classList.add(e.clientX < r.left + r.width / 2 ? "drop-before" : "drop-after");
+    });
+    bar.addEventListener("drop", (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      const over = e.target.closest(".top-tab");
+      const target = over?.dataset.tab;
+      const after = over?.classList.contains("drop-after");
+      if (target && target !== dragged) this.moveTab(dragged, target, after);
+      else if (!over && e.target.closest("#topTabBar")) this.moveTab(dragged, null);
+    });
+    bar.addEventListener("dragend", () => {
+      dragged = null;
+      bar.querySelectorAll(".dragging, .drop-before, .drop-after").forEach((x) => x.classList.remove("dragging", "drop-before", "drop-after"));
+    });
+  }
+  // The right-click menu on a tab.
+  tabMenu(name, x, y) {
+    $("#tabMenu")?.remove();
+    const v = this.state.views[name];
+    if (!v) return;
+    const names = Object.keys(this.state.views);
+    const others = names.filter((n) => n !== name && !this.state.views[n].pinned);
+    const canClose = !v.pinned && names.length > 1;
+    const m = document.createElement("div");
+    m.id = "tabMenu";
+    m.className = "tab-menu";
+    m.setAttribute("role", "menu");
+    m.innerHTML = `
+      <button role="menuitem" data-act="pin">${v.pinned ? "Unpin tab" : "Pin tab"}</button>
+      <button role="menuitem" data-act="rename">Rename…</button>
+      <button role="menuitem" data-act="dup">Duplicate</button>
+      <hr>
+      <button role="menuitem" data-act="close" ${canClose ? "" : "disabled"} title="${v.pinned ? "Unpin it first" : ""}">Close tab</button>
+      <button role="menuitem" data-act="others" ${others.length ? "" : "disabled"}>Close other tabs${others.length ? ` (${others.length})` : ""}</button>`;
+    document.body.appendChild(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+    m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+    const done = () => {
+      m.remove();
+      removeEventListener("pointerdown", outside, true);
+      removeEventListener("keydown", esc_, true);
+      removeEventListener("blur", done);
+    };
+    const outside = (e) => !m.contains(e.target) && done();
+    const esc_ = (e) => e.key === "Escape" && (e.stopPropagation(), done());
+    // at once (the right-click's own pointerdown has already happened), so a quick Escape counts
+    addEventListener("pointerdown", outside, true);
+    addEventListener("keydown", esc_, true);
+    addEventListener("blur", done);
+    m.onclick = (e) => {
+      const act = e.target.closest("button:not([disabled])")?.dataset.act;
+      if (!act) return;
+      done();
+      if (act === "pin") this.pinTab(name, !v.pinned);
+      else if (act === "rename") this.renameView(name);
+      else if (act === "dup") this.duplicateTab(name);
+      else if (act === "close") this.closeTab(name);
+      else if (act === "others") this.closeTabs(others);
+    };
+    m.querySelector("button")?.focus();
+  }
+  pinTab(name, on) {
+    const v = this.state.views[name];
+    if (!v) return;
+    if (name === this.state.activeView) this.captureView();
+    if (on) v.pinned = true;
+    else delete v.pinned;
+    this.orderTabs();
+    this.persist();
+    this.renderViews();
+    this.toast(on ? `Pinned ${this.tabLabel(name)}: it stays in front and can't be closed by mistake.` : `Unpinned ${this.tabLabel(name)}.`);
+  }
+  // `before`: the tab to put it next to (after it, with `after`); null: the end.
+  moveTab(name, target, after = false) {
+    const names = Object.keys(this.state.views).filter((n) => n !== name);
+    const at = target ? names.indexOf(target) + (after ? 1 : 0) : names.length;
+    names.splice(at < 0 ? names.length : at, 0, name);
+    this.orderTabs(names);
+    this.persist();
+    this.renderViews();
+  }
+  freeTabName() {
+    let n = 1;
+    while (this.state.views[`Chart ${n}`]) n++;
+    return `Chart ${n}`;
+  }
+  // + : a new chart in a tab of its own, starting from the chart you're on (its indicators too),
+  // then the symbol search, to put something else on it (Esc keeps it).
+  async newTab() {
+    this.captureView();
+    const from = structuredClone(this.active?.cfg || this.state.panes[0] || plainViews().Main.panes[0]);
+    for (const x of from.indicators || []) x.uid = newUid();
+    delete from.compare;
+    const name = this.freeTabName();
+    this.state.views[name] = { auto: true, layout: "1", active: 0, panes: [from] };
+    await this.switchView(name);
+    this.persist();
+    this.openSymbolSearch("", null, `New tab: which symbol? (Esc keeps ${ticker(from.symbol || "")})`);
+  }
+  duplicateTab(name) {
+    if (name === this.state.activeView) this.captureView();
+    const v = structuredClone(this.state.views[name]);
+    if (!v) return;
+    delete v.pinned;
+    for (const p of v.panes || []) for (const x of p.indicators || []) x.uid = newUid();
+    let next = v.auto ? this.freeTabName() : `${name} copy`;
+    for (let k = 2; this.state.views[next]; k++) next = `${name} copy ${k}`;
+    // right after the one copied
+    const names = Object.keys(this.state.views);
+    this.state.views[next] = v;
+    names.splice(names.indexOf(name) + 1, 0, next);
+    this.orderTabs(names);
+    this.persist();
+    this.switchView(next);
+  }
+  // × : closes a tab that isn't pinned (never the last one). Undo puts it back where it was.
+  closeTab(name) {
+    return this.closeTabs([name]);
+  }
+  closeTabs(list) {
+    const views = this.state.views;
+    const names = Object.keys(views);
+    const going = list.filter((n) => views[n] && !views[n].pinned);
+    if (!going.length) {
+      if (list.some((n) => views[n]?.pinned)) this.toast("That tab is pinned. Unpin it first (right-click it).");
+      return;
+    }
+    if (going.length >= names.length) going.pop(); // one tab always stays
+    if (!going.length) return;
+    if (going.includes(this.state.activeView)) this.captureView();
+    const closed = going.map((n) => ({ name: n, view: structuredClone(views[n]), label: this.tabLabel(n) }));
+    const wasActive = going.includes(this.state.activeView) ? this.state.activeView : null;
+    const order = names.slice();
+    for (const n of going) delete views[n];
+    if (wasActive) {
+      // the tab to its right, as a browser does (or to its left at the end)
+      const at = order.indexOf(wasActive);
+      const next = order.slice(at + 1).find((n) => views[n]) || order.slice(0, at).reverse().find((n) => views[n]);
+      this.state.activeView = "";
+      this.switchView(next);
+    }
+    this.persist();
+    this.renderViews();
+    const what = closed.length === 1 ? closed[0].label : `${closed.length} tabs`;
+    this.toast(`Closed ${what}.`, "", 8000, {
+      label: "Undo",
+      run: () => {
+        for (const c of closed) if (!this.state.views[c.name]) this.state.views[c.name] = c.view;
+        this.orderTabs(order.filter((n) => this.state.views[n]).concat(Object.keys(this.state.views).filter((n) => !order.includes(n))));
+        this.persist();
+        if (wasActive) this.switchView(wasActive);
+        this.renderViews();
+      },
+    });
   }
   renderViews() {
-    this.renderTopTabs();
+    this.renderTopTabs(true);
     this.panels?.refreshPicker("views");
     const b = $('#rightbar [data-side="views"]');
     if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, copy one, or Save`;
@@ -474,8 +722,8 @@ class App {
     if (swap) {
       const other = this.otherView();
       swap.hidden = !other;
-      swap.querySelector("span").textContent = other || "";
-      swap.title = other ? `Switch to ${other} (you're on ${this.state.activeView}). Shortcut: Tab` : "";
+      swap.querySelector("span").textContent = other ? this.tabLabel(other) : "";
+      swap.title = other ? `Switch to ${this.tabLabel(other)} (you're on ${this.tabLabel(this.state.activeView)}). Shortcut: Tab` : "";
     }
   }
   // The view to swap to: the one open before this, or else the next one in the list.
@@ -503,10 +751,11 @@ class App {
     box.innerHTML = `<div class="vp-list">${names
       .map(
         (n) => `<div class="vp-row ${n === this.state.activeView ? "on" : ""}">
-          <button class="vp-name" data-view="${esc(n)}" title="Open ${esc(n)}"><b>${esc(n)}</b><span>${esc(this.viewSummary(this.state.views[n]))}</span></button>
+          <button class="vp-name" data-view="${esc(n)}" title="Open ${esc(this.tabLabel(n))}"><b>${this.state.views[n].pinned ? "📌 " : ""}${esc(this.tabLabel(n))}</b><span>${esc(this.viewSummary(this.state.views[n]))}</span></button>
+          <button class="vp-act${this.state.views[n].pinned ? " on" : ""}" data-pin="${esc(n)}" title="${this.state.views[n].pinned ? "Unpin" : "Pin"} ${esc(this.tabLabel(n))}">${ico('<path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v6"/>')}</button>
           <button class="vp-act" data-copy="${esc(n)}" title="Make a copy of ${esc(n)}">${ico('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>')}</button>
           <button class="vp-act" data-rename="${esc(n)}" title="Rename ${esc(n)}">${ico('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/>')}</button>
-          ${names.length > 1 ? `<button class="vp-act" data-close="${esc(n)}" title="Delete ${esc(n)}">${ico('<path d="M6 6l12 12M18 6L6 18"/>')}</button>` : ""}
+          ${names.length > 1 && !this.state.views[n].pinned ? `<button class="vp-act" data-close="${esc(n)}" title="Close ${esc(this.tabLabel(n))}">${ico('<path d="M6 6l12 12M18 6L6 18"/>')}</button>` : ""}
         </div>`,
       )
       .join("")}</div>
@@ -523,7 +772,8 @@ class App {
       if (d.view) {
         await this.switchView(d.view);
         this.panels?.pickDone();
-      } else if (d.copy) this.copyView(d.copy);
+      } else if (d.pin) this.pinTab(d.pin, !this.state.views[d.pin]?.pinned);
+      else if (d.copy) this.copyView(d.copy);
       else if (d.rename) this.renameView(d.rename);
       else if (d.close) this.deleteView(d.close);
       else if ("add" in d) this.addView();
@@ -549,7 +799,7 @@ class App {
   }
   addView() {
     const name = (prompt("Name this view (for example: NQ scalping)") || "").trim().slice(0, 40);
-    if (!name) return;
+    if (!name || name === "__proto__") return;
     if (this.state.views[name]) return this.toast(`You already have a view called ${name}.`, "err");
     this.captureView();
     this.state.views[name] = structuredClone(this.state.views[this.state.activeView]);
@@ -568,6 +818,8 @@ class App {
     if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
     if (name === this.state.activeView) this.captureView();
     const copy = structuredClone(this.state.views[name]);
+    delete copy.pinned;
+    delete copy.auto; // you named it
     for (const p of copy.panes || []) for (const x of p.indicators || []) x.uid = newUid();
     this.state.views[next] = copy;
     this.persist();
@@ -576,29 +828,24 @@ class App {
     this.toast(`Copied ${name} to "${next}", now open.`);
   }
   renameView(name) {
-    const next = (prompt("Rename this view", name) || "").trim().slice(0, 40);
-    if (!next || next === name) return;
-    if (this.state.views[next]) return this.toast(`You already have a view called ${next}.`, "err");
+    if (!this.state.views[name]) return;
+    const next = (prompt("Rename this tab", this.tabLabel(name)) || "").trim().slice(0, 40);
+    if (!next || next === name || next === "__proto__") return;
+    if (this.state.views[next]) return this.toast(`You already have a tab called ${next}.`, "err");
+    if (this.state.activeView === name) this.captureView();
     this.state.views = Object.fromEntries(Object.entries(this.state.views).map(([k, v]) => [k === name ? next : k, v]));
+    delete this.state.views[next].auto; // named by you from now on
     if (this.state.activeView === name) {
       this.state.activeView = next;
       localView.set(next);
     }
+    if (lastView.get() === name) lastView.set(next);
     this.persist();
     this.renderViews();
   }
+  // The Views panel's ×: the same as closing the tab (with Undo).
   deleteView(name) {
-    if (Object.keys(this.state.views).length < 2) return;
-    if (!confirm(`Delete the view "${name}"? Its charts go; your drawings and watchlists stay.`)) return;
-    const wasActive = this.state.activeView === name;
-    delete this.state.views[name];
-    if (wasActive) {
-      this.state.activeView = "";
-      this.switchView(Object.keys(this.state.views)[0]);
-    } else {
-      this.persist();
-      this.renderViews();
-    }
+    this.closeTab(name);
   }
   async saveAndSync(btn) {
     try {
@@ -971,6 +1218,7 @@ class App {
     $("#themeBtn").onclick = () => {
       this.settings.theme = this.settings.theme === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = this.settings.theme;
+      stripColour();
       this.panes.forEach((p) => p.applyTheme());
       this.panels.onTheme?.();
       this.persist();
@@ -988,6 +1236,7 @@ class App {
     $("#chartType").value = p.cfg.type;
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
     $("#replayBtn").classList.toggle("on", !!p.replay);
+    this.renderTopTabs(false); // a tab made with + is named by its chart
   }
 
   setTf(tf) {
@@ -1494,9 +1743,11 @@ class App {
       return this.toast(e.message, "err");
     }
     const when = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "not yet");
-    const where = d.addresses?.length
-      ? d.addresses.map((a) => `<code>${esc(a)}</code>`).join(" or ")
-      : "your Tailscale address (set up phone access first: <code>node scripts/remote.js setup</code>)";
+    const link = d.public && d.addresses?.length ? d.addresses[0] : "";
+    const wifi = d.wifi ? `http://${d.wifi}:${d.port || 3777}` : "";
+    const how = link
+      ? `<li>Send them your link: <code>${esc(link)}</code> <button class="btn small" data-copylink="${esc(link)}" type="button">Copy</button>. It opens in any browser, on a phone or a computer: they install nothing.</li>`
+      : `<li>Your public link is off, so for now they can only get in on your Wi-Fi${wifi ? ` (<code>${esc(wifi)}</code>)` : ""}. To let them in from anywhere: at the PC, run <code>node scripts/remote.js public</code> once (Tailscale on this PC only; your friends install nothing). Then this page shows the link to send.</li>`;
     const own = d.owner
       ? `<p class="hint-text">You sign in as <b>${esc(d.owner.name)}</b>. <button class="btn small" data-ownpw type="button">Change your password</button></p>`
       : `<p class="hint-text">First, your own name and password. Once you add someone, every device signs in once (this one stays signed in), and you'd use these.</p>
@@ -1520,10 +1771,10 @@ class App {
       </div><div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>` : ""}
       <h4>How they get in</h4>
       <ol class="hint-text people-steps">
-        <li>Share this PC with them in Tailscale: open <code>login.tailscale.com/admin/machines</code>, click <b>…</b> next to this PC, then <b>Share…</b>, and send them the invite. Share only this PC, not your cloud copy.</li>
-        <li>They install Tailscale on their phone or computer, sign in with their own account and accept the invite.</li>
-        <li>They open ${where} and sign in with the name and password you gave them. Then they choose their own password and save their recovery code: a forgotten password is theirs to sort out from then on, on the sign-in page. On a phone, Chrome's "Add to Home screen" makes it an app.</li>
+        ${how}
+        <li>They sign in with the name and password you gave them. Then they choose their own password and save their recovery code: a forgotten password is theirs to sort out from then on, on the sign-in page. On a phone, Chrome's "Add to Home screen" (Safari: Share > Add to Home Screen) makes it an app.</li>
       </ol>
+      <p class="hint-text">Anyone with the link sees only the sign-in page. Wrong guesses lock that name for 15 minutes for the one guessing, not for your friend. Over the link, even you can't change what runs on the PC (your own indicators' code, the sync folder, NinjaTrader sharing): do that here or on the Wi-Fi.</p>
       <p class="hint-text">They see futures about 10 minutes delayed and no order book, even while your bridge is on: your NinjaTrader data is licensed to you. Remove someone and they're signed out at once; their saved charts stay in <code>data/people</code> until you delete that folder.</p>`,
       { wide: true },
     );
@@ -1536,6 +1787,12 @@ class App {
         .catch(fail),
     );
     card.querySelector("[data-ownpw]")?.addEventListener("click", () => this.changeMyPassword());
+    card.querySelector("[data-copylink]")?.addEventListener("click", (e) =>
+      navigator.clipboard
+        ?.writeText(e.currentTarget.dataset.copylink)
+        .then(() => this.toast("Link copied."))
+        .catch(() => this.toast("Couldn't copy: select the link and copy it.", "err")),
+    );
     card.querySelector("[data-make]")?.addEventListener("click", () => ($("#pPw").value = makePassword()));
     card.querySelector("[data-add]")?.addEventListener("click", () => {
       const name = $("#pName").value.trim(),
@@ -1544,7 +1801,7 @@ class App {
         .post("/api/people", { name, password })
         .then(async () => {
           this.me = await api.get("/api/me").catch(() => ({ ...this.me, signInNeeded: true }));
-          again(`Added <b>${esc(name)}</b>. Send them the address below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It works once: at their first sign-in they choose their own password and get a recovery code, so if they forget it they set a new one themselves, without you.`);
+          again(`Added <b>${esc(name)}</b>. Send them the link below, their name (<b>${esc(name)}</b>) and the password <code>${esc(password)}</code>. It works once: at their first sign-in they choose their own password and get a recovery code, so if they forget it they set a new one themselves, without you.`);
         })
         .catch(fail);
     });
@@ -2159,10 +2416,22 @@ class App {
     if (title) el.title = title;
   }
 
-  toast(text, kind = "", ms = 3500) {
+  // action: { label, run } adds a button (Undo, say), used once.
+  toast(text, kind = "", ms = 3500, action = null) {
     const el = document.createElement("div");
     el.className = `toast ${kind}`;
     el.textContent = text;
+    if (action) {
+      const b = document.createElement("button");
+      b.className = "toast-act";
+      b.type = "button";
+      b.textContent = action.label;
+      b.onclick = () => {
+        el.remove();
+        action.run();
+      };
+      el.append(" ", b);
+    }
     $("#toasts").appendChild(el);
     setTimeout(() => el.remove(), ms);
   }

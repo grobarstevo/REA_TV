@@ -113,7 +113,7 @@ export function setOwner({ name, password }, keepToken = null) {
   const had = !!p.owner;
   p.owner = { ...(p.owner?.recovery ? { recovery: p.owner.recovery } : {}), name: n, ...makeSecret(password) };
   writePeople(p);
-  tries.delete(n.toLowerCase()); // a new password works at once, even after wrong guesses
+  forgive(n); // a new password works at once, even after wrong guesses
   if (had) {
     const keep = keepToken ? digest(keepToken) : null;
     dropSessions((v, k) => v.user === "owner" && k !== keep);
@@ -141,7 +141,7 @@ export function resetPassword(id, password) {
   checkPassword(password);
   Object.assign(person, makeSecret(password), { mustChange: true }); // they choose their own with it
   writePeople(p);
-  tries.delete(String(person.name).toLowerCase()); // the new one works at once
+  forgive(person.name); // the new one works at once
   dropSessions((s) => s.user === id); // signed out everywhere
   return { id, name: person.name };
 }
@@ -154,13 +154,13 @@ export function changeOwnPassword(userId, { current, password }, keepToken = nul
   const rec = userId === "owner" ? p.owner : p.people.find((x) => x.id === userId);
   if (!rec) throw bad("Sign in first.", 401);
   const key = String(rec.name).toLowerCase();
-  const t = checkLock(key);
+  checkLock(key);
   if (!matches(rec, String(current || ""))) {
-    wrongTry(key, t);
+    wrongTry(key);
     throw bad("That isn't your current password.", 401);
   }
   checkPassword(password);
-  tries.delete(key);
+  forgive(key);
   Object.assign(rec, makeSecret(password));
   writePeople(p);
   const keep = keepToken ? digest(keepToken) : null;
@@ -186,7 +186,7 @@ export function setPasswordAtPC(name, password) {
   }
   Object.assign(rec, makeSecret(password), id === "owner" ? {} : { mustChange: true });
   writePeople(p);
-  tries.delete(String(rec.name).toLowerCase());
+  forgive(rec.name);
   dropSessions((v) => v.user === id);
   return { name: rec.name };
 }
@@ -223,9 +223,11 @@ const tries = new Map(); // name -> { n, until }
 const LOCK_AFTER = 5,
   LOCK_MS = 15 * 60 * 1000;
 
-export function signIn({ name, password }) {
+// `from`: the address the try came from (server.js), so a stranger guessing at a name locks only
+// themselves out, not the person with that name.
+export function signIn({ name, password }, from = "") {
   const n = String(name || "").trim().toLowerCase();
-  const t = checkLock(n);
+  checkLock(n, from);
   const p = readPeople();
   if (!p.owner) throw bad("No sign-in is set up yet. At the PC, open Settings > People and sign-in, set your name and password, then sign in here.");
   let user = null;
@@ -235,10 +237,10 @@ export function signIn({ name, password }) {
   // as slow for a name nobody has, so the time taken doesn't say who's on the list
   if (!user && !person && !(p.owner && sameName(p.owner.name, n))) hashOf(password, "no-such-person");
   if (!user) {
-    wrongTry(n, t);
+    wrongTry(n, from);
     throw bad("That name and password don't match.", 401);
   }
-  tries.delete(n);
+  forgive(n, from);
   const rec = user === "owner" ? p.owner : person;
   // a password you gave them: no session yet, just a few minutes to choose their own
   if (rec.mustChange) return { mustChange: true, ticket: newTicket(user), user: userOf(user) };
@@ -251,30 +253,48 @@ export function signIn({ name, password }) {
   return { token: startSession(user), user: userOf(user), recoveryCode };
 }
 
-// One more wrong try for a name; the fifth locks it for 15 minutes.
-function wrongTry(key, t = tries.get(key)) {
+// Wrong tries are counted per name and address: the fifth from one address locks that name there
+// for 15 minutes, so a stranger guessing at a friend's name over the public link locks only
+// themselves out. A name tried from many addresses together locks everywhere after 25.
+// (Without an address, as from this PC's own scripts and the signed-in pages: per name, five.)
+const LOCK_ALL = 25;
+const keysOf = (name, from) => (from ? [[`${name}@${from}`, LOCK_AFTER], [`${name}@*`, LOCK_ALL]] : [[name, LOCK_AFTER]]);
+function wrongTry(name, from = "") {
   if (tries.size > 1000) for (const [k, v] of tries) if (!(v.until > Date.now())) tries.delete(k);
-  // counting starts again once a lock has run out
-  const expired = t && t.until && t.until <= Date.now();
-  const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
-  if (next.n >= LOCK_AFTER) next.until = Date.now() + LOCK_MS;
-  tries.set(key, next);
+  for (const [key, after] of keysOf(name, from)) {
+    const t = tries.get(key);
+    // counting starts again once a lock has run out
+    const expired = t && t.until && t.until <= Date.now();
+    const next = { n: (expired ? 0 : t?.n || 0) + 1, until: 0 };
+    if (next.n >= after) next.until = Date.now() + LOCK_MS;
+    tries.set(key, next);
+  }
 }
-// And for everyone together: each try costs the PC real work (scrypt), so a flood of tries at
-// made-up names can't slow it down. 30 a minute is far more than people signing in ever need.
+// Right password (or a new one set): that address's wrong tries go, or with no address, all of them.
+function forgive(name, from = "") {
+  const n = String(name).toLowerCase();
+  if (from) return tries.delete(`${n}@${from}`);
+  for (const k of [...tries.keys()]) if (k === n || k.startsWith(`${n}@`)) tries.delete(k);
+}
+// And all together: each try costs the PC real work (scrypt), so a flood of tries at made-up names
+// can't slow it down. 30 a minute is far more than people signing in ever need, and one address
+// gets 10 of them, so one stranger hammering the sign-in page can't keep everyone else out.
 const allPerMin = () => Number(process.env.QT_SIGNIN_PER_MIN) || 30;
+const perAddressPerMin = () => Number(process.env.QT_SIGNIN_PER_ADDRESS_MIN) || 10;
 let recent = [];
-function busyGate() {
+function busyGate(from = "") {
   const now = Date.now();
-  recent = recent.filter((t) => now - t < 60000);
+  recent = recent.filter((t) => now - t.at < 60000);
+  if (from && recent.filter((t) => t.from === from).length >= perAddressPerMin()) throw bad("Too many sign-in tries from here right now. Wait a minute, then try again.", 429);
   if (recent.length >= allPerMin()) throw bad("Too many sign-ins on this Quant Terminal right now. Wait a minute, then try again.", 429);
-  recent.push(now);
+  recent.push({ at: now, from });
 }
-function checkLock(key) {
-  busyGate();
-  const t = tries.get(key);
-  if (t && t.until > Date.now()) throw bad("Too many wrong tries. Wait 15 minutes, then try again.", 429);
-  return t;
+function checkLock(name, from = "") {
+  busyGate(from);
+  for (const [key] of keysOf(name, from)) {
+    const t = tries.get(key);
+    if (t && t.until > Date.now()) throw bad("Too many wrong tries. Wait 15 minutes, then try again.", 429);
+  }
 }
 
 // ---------- choosing your own password, and getting back in without it ----------
@@ -310,21 +330,21 @@ export function chooseOwnPassword({ ticket, password }) {
 // Forgot your password: your name, your recovery code and a new password. The code is used up and
 // you get a new one; every device you were signed in on signs in again. Wrong codes count towards
 // the same 15-minute lock as wrong passwords.
-export function recover({ name, code, password }) {
+export function recover({ name, code, password }, from = "") {
   const key = String(name || "").trim().toLowerCase();
-  const t = checkLock(key);
+  checkLock(key, from);
   const p = readPeople();
   const isOwner = !!p.owner && sameName(p.owner.name, key);
   const rec = isOwner ? p.owner : p.people.find((x) => sameName(x.name, key));
   const plain = plainCode(code);
   if (!rec?.recovery || !matches(rec.recovery, plain)) {
     if (!rec?.recovery) hashOf(plain, "no-such-code"); // as slow either way
-    wrongTry(key, t);
+    wrongTry(key, from);
     throw bad("That name and recovery code don't match.", 401);
   }
   checkPassword(password); // a too-short password doesn't use the code up
   const user = isOwner ? "owner" : rec.id;
-  tries.delete(key);
+  forgive(key);
   Object.assign(rec, makeSecret(password));
   delete rec.mustChange;
   const recoveryCode = giveCode(rec);
@@ -340,12 +360,12 @@ export function newRecoveryCode(userId, { password }) {
   const rec = userId === "owner" ? p.owner : p.people.find((x) => x.id === userId);
   if (!rec) throw bad("Sign in first.", 401);
   const key = String(rec.name).toLowerCase();
-  const t = checkLock(key);
+  checkLock(key);
   if (!matches(rec, String(password || ""))) {
-    wrongTry(key, t);
+    wrongTry(key);
     throw bad("That isn't your password.", 401);
   }
-  tries.delete(key);
+  forgive(key);
   const recoveryCode = giveCode(rec);
   writePeople(p);
   return { recoveryCode };

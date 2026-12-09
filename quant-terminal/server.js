@@ -15,7 +15,7 @@ import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
 import * as sync from "./lib/sync.js";
-import { remoteHosts } from "./lib/remote.js";
+import { remoteHosts, remotePublic } from "./lib/remote.js";
 import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
@@ -254,10 +254,10 @@ async function handle(req, res) {
   }
   const q = Object.fromEntries(url.searchParams);
 
-  // Who's asking (lib/people.js). On this PC (and through Tailscale, which passes requests on from
-  // this PC), nobody signs in until you add a person, and it's all yours. A device on your Wi-Fi
-  // always signs in once, people or not: anyone on the Wi-Fi can reach the app, not only you.
-  // This PC's own scripts show the local key.
+  // Who's asking (lib/people.js). On this PC itself, nobody signs in until you add a person, and
+  // it's all yours. Anything else always signs in once, people or not: a device on your Wi-Fi, and
+  // anything passed on by a proxy on this PC (your public link, Tailscale), since anyone who can
+  // reach those could otherwise walk in. This PC's own scripts show the local key.
   let user = people.OWNER;
   if (!people.isLocal(req) && (people.signInNeeded() || !onThisPC(req))) {
     user = people.fromRequest(req);
@@ -268,17 +268,49 @@ async function handle(req, res) {
     }
   }
   if (user?.guest && ownerOnly(p, req.method)) return send(res, 403, { error: "Only the owner can do this." });
+  if (!people.isLocal(req) && fromInternet(req) && pcOnly(p, req.method))
+    return send(res, 403, { error: "That changes what runs on the PC itself, so it can't be done over the public link, even signed in as you. Do it at the PC, on the home Wi-Fi, or over your own Tailscale." });
   // Without a sign-in nothing private is shown, except to your other Quant Terminal (the cloud
   // copy), whose requests carry its own key (checked in lib/peer.js) and work on your workspace.
   const as = user || (p.startsWith("/api/peer/") ? people.OWNER : { id: "nobody", guest: true });
   return people.runAs(as, () => route(req, res, url, p, q, user));
 }
 
-// A request from this PC itself: its own browser, its scripts, and Tailscale's HTTPS (tailscale
-// serve passes requests on from this PC). Anything else came over the network (your Wi-Fi).
+const loopback = (a) => a === "::1" || a.startsWith("127.") || a.startsWith("::ffff:127.");
+// Passed on by a proxy on this PC: Tailscale (your tailnet, or Funnel: the public link), or any
+// other tunnel. Proxies say so in these headers; a browser on this PC never sends them.
+const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "tailscale-funnel-request", "cf-connecting-ip"];
+const viaProxy = (req) => PROXY_HEADERS.some((h) => req.headers[h]);
+// A request from this PC itself: its own browser and its scripts. Anything else came over the
+// network (your Wi-Fi), or through a proxy (Tailscale, the public link).
 function onThisPC(req) {
+  return loopback(req.socket?.remoteAddress || "") && !viaProxy(req);
+}
+// From the internet: the public link (Tailscale Funnel) or another tunnel. Not your own devices
+// over Tailscale, which Tailscale names (Tailscale-User-Login; Funnel strips that from outsiders).
+export function fromInternet(req) {
+  if (!loopback(req.socket?.remoteAddress || "") || !viaProxy(req)) return false;
+  if (req.headers["tailscale-funnel-request"] || req.headers["cf-connecting-ip"]) return true;
+  return !req.headers["tailscale-user-login"];
+}
+// Where a request really came from: the address a proxy on this PC passed on (the last one it
+// added: earlier ones are whatever the visitor sent), or the connection's own.
+export function clientAddress(req) {
   const a = req.socket?.remoteAddress || "";
-  return a === "::1" || a.startsWith("127.") || a.startsWith("::ffff:127.");
+  if (!loopback(a)) return a.replace(/^::ffff:/, "");
+  const said = String(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .pop();
+  return (said || a).replace(/^::ffff:/, "").slice(0, 64);
+}
+// Changes to what runs on the PC itself: your own indicators' code (it runs here), the sync folder,
+// other NinjaTraders to read from, sharing NinjaTrader, stopping the app. Not over the public link,
+// even signed in as you: a password stolen there can't run code on this PC or point it elsewhere.
+function pcOnly(p, method) {
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
+  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|ninjatrader\/others|share-ninjatrader|shutdown)$/.test(p);
 }
 
 // What answers without signing in: the sign-in page and the app's files (no data in them), and the
@@ -295,10 +327,11 @@ function ownerOnly(p, method) {
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
-// Whether the page came over HTTPS (Tailscale), so the sign-in cookie is marked to stay on it.
+// Whether the page came over HTTPS (Tailscale, the public link), so the sign-in cookie is marked to
+// stay on it.
 function viaHttps(req) {
   const host = (req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
-  return req.headers["x-forwarded-proto"] === "https" || remoteHosts().includes(host);
+  return req.headers["x-forwarded-proto"] === "https" || !!req.headers["tailscale-funnel-request"] || remoteHosts().includes(host);
 }
 
 async function route(req, res, url, p, q, user) {
@@ -373,7 +406,8 @@ async function route(req, res, url, p, q, user) {
     // that signs you in may hand back a recovery code, shown once on the next page.
     if ((p === "/api/login" || p === "/api/login/new-password" || p === "/api/login/recover") && req.method === "POST") {
       const body = await readBody(req);
-      const r = p === "/api/login" ? people.signIn(body) : p === "/api/login/recover" ? people.recover(body) : people.chooseOwnPassword(body);
+      const from = clientAddress(req);
+      const r = p === "/api/login" ? people.signIn(body, from) : p === "/api/login/recover" ? people.recover(body, from) : people.chooseOwnPassword(body);
       if (r.mustChange) return send(res, 200, { mustChange: true, ticket: r.ticket, name: r.user.name });
       res.setHeader("Set-Cookie", people.cookieHeader(r.token, { secure: viaHttps(req) }));
       return send(res, 200, { name: r.user.name, owner: !r.user.guest, recoveryCode: r.recoveryCode || null });
@@ -395,7 +429,14 @@ async function route(req, res, url, p, q, user) {
     }
     if (p === "/api/people") {
       if (req.method === "GET")
-        return send(res, 200, { ...people.list(), signInNeeded: people.signInNeeded(), addresses: remoteHosts().map((h) => `https://${h}`) });
+        return send(res, 200, {
+          ...people.list(),
+          signInNeeded: people.signInNeeded(),
+          addresses: remoteHosts().map((h) => `https://${h}`),
+          public: remotePublic(),
+          wifi: HOST === "127.0.0.1" || HOST === "localhost" ? null : lanAddresses().find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a) && !a.startsWith("127.")) || null,
+          port: req.socket?.localPort || null,
+        });
       if (req.method === "POST") {
         const first = !people.signInNeeded();
         const r = people.addPerson(await readBody(req));

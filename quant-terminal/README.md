@@ -164,6 +164,10 @@ Add `--listen` to either one to print alerts as they fire.
 | `npm run smoke` | Start the server and check it serves live data |
 | `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |
 
+**Tabs** sit in their own row at the very top, like a browser's (in the title bar itself when Quant Terminal is installed as an app; the first time, click the small arrow by the window buttons, "Hide title bar"). Each tab is a set of charts. **+** opens a new chart in a tab of its own; × closes one (Undo brings it back); right-click a tab (hold it, on a phone) to pin, rename, duplicate or close it; pinned tabs stay on the left and can't be closed by mistake; drag tabs to reorder them; Tab steps through them. Tabs made with + are named by what's on them.
+
+**Friends** get in through the public link (`node scripts/remote.js public`, see PHONE.md): they open it in any browser and sign in with the profile you made them, with delayed futures only. Everything through the link signs in, and nothing over it can change what runs on the PC.
+
 Only one copy runs per folder: starting it again (start.bat while it's already running, say) opens the one running, so alerts are never sent twice. `PORT=4000 npm start` picks a port. Quant Terminal also answers on your home network (`http://<this PC's address>:3777`), so a phone on the same Wi-Fi can open it without Tailscale. A device on the Wi-Fi always signs in once with your name and password (set them first at the PC: Settings > People and sign-in), even before you add anyone; this PC itself and Tailscale don't ask until you add someone. `HOST=127.0.0.1 npm start` keeps it to this PC only.
 
 ## Limits

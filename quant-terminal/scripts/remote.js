@@ -1,19 +1,22 @@
 // Open Quant Terminal from your phone or laptop, anywhere, through Tailscale (a free app that links
 // your own devices privately). This computer keeps running Quant Terminal and NinjaTrader; your
-// other devices see the same screen, live data included. Nothing is open to the internet.
+// other devices see the same screen, live data included.
 //
-//   node scripts/remote.js setup    connect Quant Terminal to Tailscale and print the phone address
-//   node scripts/remote.js status   what's connected
-//   node scripts/remote.js off      stop sharing it with your other devices
+//   node scripts/remote.js setup     your own devices only (they run Tailscale too)
+//   node scripts/remote.js public    the public link: friends open the same address in any browser,
+//                                    with nothing to install (Tailscale Funnel), and sign in with the
+//                                    profile you made them. Only this PC runs Tailscale.
+//   node scripts/remote.js private   public link off; your own devices keep working
+//   node scripts/remote.js status    what's shared, and how
+//   node scripts/remote.js off       stop sharing it at all
 //
 // Needs Tailscale installed and signed in on this computer (https://tailscale.com/download), and
-// Quant Terminal running (node scripts/launch.js). On the phone: install Tailscale, sign in with the
-// same account, then open the address this prints.
+// Quant Terminal running (node scripts/launch.js).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { remoteHosts, setRemoteHosts } from "../lib/remote.js";
+import { remoteHosts, remotePublic, setRemoteHosts } from "../lib/remote.js";
 import { localHeaders } from "./local-key.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -55,7 +58,7 @@ function tailnetName(ts) {
   return { name };
 }
 
-async function setup() {
+async function setup({ open = false } = {}) {
   const ts = tailscaleCmd();
   if (!ts) {
     console.log("NOT READY: Tailscale isn't installed. Get it from https://tailscale.com/download, sign in, then run this again.");
@@ -74,15 +77,34 @@ async function setup() {
     process.exitCode = 1;
     return;
   }
-  setRemoteHosts([name]);
-  // HTTPS on your Tailscale name, passed to the app on this computer. --bg keeps it after restarts.
-  const r = run(ts, ["serve", "--bg", String(port)]);
+  // Off first, so a public link never stays on by mistake (and "setup" after "public" closes it).
+  if (!open) run(ts, ["funnel", "--https=443", "off"]);
+  // The app's names first: everything through the public link signs in (server.js), and the app
+  // only answers names it knows.
+  setRemoteHosts([name], { public: open });
+  // HTTPS on your Tailscale name, passed to the app on this computer; with Funnel, for anyone on
+  // the internet too. --bg keeps it after restarts.
+  const r = run(ts, [open ? "funnel" : "serve", "--bg", String(port)]);
   const said = `${r.stdout || ""}${r.stderr || ""}`.trim();
   if (r.status !== 0) {
-    console.log(`Tailscale needs one more step:\n${said}\n\nDo what it says (it may ask you to allow HTTPS for your devices), then run this again.`);
+    if (open) setRemoteHosts([name]); // not public after all
+    console.log(
+      `Tailscale needs one more step:\n${said}\n\nDo what it says (${open ? "the first time, it asks you to allow Funnel for this PC: open its link and say yes" : "it may ask you to allow HTTPS for your devices"}), then run this again.`,
+    );
     process.exitCode = 1;
     return;
   }
+  if (open)
+    return console.log(
+      [
+        "READY. Your public link is on:",
+        `  https://${name}`,
+        "Send it to the people you added (Settings > People and sign-in), with their name and password.",
+        "They open it in any browser, phone or computer, with nothing to install, and sign in.",
+        "Anyone can open the sign-in page; only people you add get in, with delayed futures (your NinjaTrader data stays yours).",
+        "Your own devices sign in once too. To close it again: node scripts/remote.js private",
+      ].join("\n"),
+    );
   console.log(
     [
       "READY.",
@@ -96,24 +118,29 @@ async function setup() {
 
 function status() {
   const hosts = remoteHosts();
-  console.log(hosts.length ? `Quant Terminal answers your devices at: ${hosts.map((h) => `https://${h}`).join(", ")}` : "Remote access is off.");
+  const links = hosts.map((h) => `https://${h}`).join(", ");
+  console.log(!hosts.length ? "Remote access is off." : remotePublic() ? `Public link on: anyone can open ${links} and sign in.` : `Quant Terminal answers your own Tailscale devices at: ${links} (public link off).`);
   const ts = tailscaleCmd();
-  if (ts) console.log(run(ts, ["serve", "status"]).stdout.trim() || "Tailscale isn't serving anything.");
+  if (ts) console.log(run(ts, ["funnel", "status"]).stdout.trim() || run(ts, ["serve", "status"]).stdout.trim() || "Tailscale isn't serving anything.");
   else console.log("Tailscale isn't installed on this computer.");
 }
 
 function off() {
   const ts = tailscaleCmd();
-  if (ts) run(ts, ["serve", "--https=443", "off"]);
+  if (ts) {
+    run(ts, ["funnel", "--https=443", "off"]);
+    run(ts, ["serve", "--https=443", "off"]);
+  }
   setRemoteHosts([]);
   console.log("Remote access is off. Quant Terminal only answers this computer again.");
 }
 
 const cmd = process.argv[2];
-if (cmd === "setup") await setup();
+if (cmd === "setup" || cmd === "private") await setup();
+else if (cmd === "public") await setup({ open: true });
 else if (cmd === "status") status();
 else if (cmd === "off") off();
 else {
-  console.log("Use one of: setup, status, off   (for example: node scripts/remote.js setup)");
+  console.log("Use one of: setup, public, private, status, off   (for example: node scripts/remote.js public)");
   process.exitCode = cmd ? 1 : 0;
 }

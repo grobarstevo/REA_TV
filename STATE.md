@@ -3,14 +3,10 @@
 - **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC is on it since Dec 9). `main` is a stale Dec 6 copy with unrelated history: don't use it.
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
 - **Completed (Dec 9, Claude)**:
-  - Bridge steady (no OFF flip-flop while NinjaTrader is busy; live polls never drop to Yahoo); add-on 1.1.0 (thread per request), not compiled here.
-  - Git found anywhere on Windows (`lib/update.js` `findGit`, `QT_GIT`); updates say when the PC follows the wrong branch.
-  - Wi-Fi devices always sign in; own alerts never judged on delayed prices.
-  - Hands-free after updates: pages reload on a new build; `lib/ntaddon.js` keeps NinjaTrader's add-on current in the quiet window.
-  - **Runs smoothly (latest, 0072759)**: `scripts/pc.js` (`node scripts/pc.js fix`) checks and fixes the PC: Git/branch, the running copy is this folder's current code (not old, not two), auto-updates on, starts with Windows (Startup-folder `Quant Terminal.cmd`, replaces the deleted watchdog), removes old scheduled tasks that `git pull` by themselves or run missing files, add-on version.
-  - One copy per folder: `server.js` opens the running one instead of starting a second (no doubled alerts). Version looked up at start.
-  - Files pulled by hand (or by the session hook) under a running copy: the updater restarts onto them in the quiet window, after the start-up check (`lib/autoupdate.js`, restart mode `files`).
-  - stop/password/share scripts wait 5s for health (was 0.7s: stop.js said "not running" while it was). Changed-file names no longer lose their first letter.
-  - 450 tests pass.
-- **Watchdog**: not needed. Crashes restart by themselves (lib/crash.js), updates restart by themselves; starting after a reboot is the Startup entry pc.js adds.
-- **Next Step (on the PC)**: `git pull`, then `node quant-terminal/scripts/pc.js fix`, then `node quant-terminal/scripts/pc.js` should say "All good". Paste its output back if not.
+  - Bridge steady; add-on 1.1.0 (not compiled here, updates itself in the quiet window). Git found anywhere on Windows; wrong-branch warning. Pages reload on a new build.
+  - Runs smoothly: `scripts/pc.js fix` (old copy restarted, one copy per folder, start with Windows instead of the watchdog, old `git pull` tasks removed); pulled files restarted onto at the break.
+  - **Tabs (latest)**: own row at the very top (`.tabstrip` in `public/index.html`), in the title bar when installed as an app (manifest `display_override: window-controls-overlay`). + new chart tab (named by its chart), × with Undo, right-click/long-press menu (pin, rename, duplicate, close, close others), pinned stay left and can't close, drag to reorder, Tab key kept. Pinned/auto flags live on each view (`app.js` captureView keeps them).
+  - **Friends without Tailscale on their side**: user chose Tailscale Funnel. `node scripts/remote.js public|private|status`; `data/remote.json` `public: true`; Settings > People shows the link with Copy.
+  - **Public-link safety** (`server.js`): any proxied request (X-Forwarded-For, Funnel, CF) always signs in; `fromInternet` blocks PC-level writes (custom code, sync folder, other NinjaTraders, NT sharing, shutdown); wrong tries per name+address (5 → 15 min there, 25 from everywhere), 10 tries/min per address (`lib/people.js`); Secure cookie over Funnel.
+  - 458 tests pass (new `test/public-link.test.js`). Browser-checked tabs desktop and phone; title-bar mode can't be emulated headless (CSS confirmed parsed).
+- **Next Step (on the PC)**: `git pull`, `node quant-terminal/scripts/pc.js fix`, then `node quant-terminal/scripts/remote.js public` (allow Funnel at the link Tailscale prints the first time). In the installed app, click the small arrow by the window buttons ("Hide title bar") once so the tabs move into the title bar (close and reopen the app first if it isn't there yet). Then add friends in Settings > People and send them the link.

@@ -9,6 +9,7 @@ import fs from "node:fs";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_SIGNIN_PER_MIN = "1000";
+process.env.QT_SIGNIN_PER_ADDRESS_MIN = "1000";
 process.env.HOST = "0.0.0.0";
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-wifi-"));
 const people = await import("../lib/people.js");
