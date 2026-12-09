@@ -28,6 +28,7 @@ const ok = (t) => lines.push(`OK    ${t}`);
 const bad = (t) => (problems++, lines.push(`FIX   ${t}`));
 const did = (t) => lines.push(`DONE  ${t}`);
 const note = (t) => lines.push(`      ${t}`);
+const wait = (t) => lines.push(`WAIT  ${t}`); // fine: it sorts itself out, nothing to do
 
 const run = (cmd, args, timeout = 60000) =>
   new Promise((resolve, reject) =>
@@ -53,7 +54,35 @@ export function classifyTask(task, readText = (f) => (fs.existsSync(f) ? fs.read
     return { remove: true, why: "it pulls from GitHub by itself at any hour, skipping the tests and the futures-closed hours. Quant Terminal's own automatic updates do this now" };
   if (gone.length) return { remove: true, why: `it runs ${gone.map((f) => path.win32.basename(f)).join(", ")}, which isn't there any more` };
   if (/launch\.js|server\.js|start\.bat|npm(\.cmd)?\s+start|Test-NetConnection/i.test(all)) return { remove: false, starts: true, why: "it starts Quant Terminal" };
-  return { remove: false, why: "it mentions Quant Terminal; left as it is" };
+  return { remove: false, unknown: true, why: "it mentions Quant Terminal but doesn't pull from GitHub or start it; left as it is", files, bodies };
+}
+
+// Web links, passwords, tokens and keys blanked out, so these lines are safe to paste to Claude.
+export const redact = (t) =>
+  String(t)
+    .replace(/https?:\/\/([^/\s'"]+)[^\s'"]*/gi, (_, host) => `https://${host}/…`)
+    .replace(/\b(pass(?:word)?|pwd|token|secret|api[-_]?key|key|authorization|webhook\w*)(\s*[:=]\s*)(['"]?)[^\s'";]+/gi, "$1$2$3***")
+    .replace(/(\s-{1,2}(?:pass(?:word)?|pwd|token|secret|api[-_]?key|key|webhook\w*))\s+(['"]?)[^\s'";]+/gi, "$1 $2***")
+    .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, "***");
+
+// What an unknown task does, in a few lines: what it runs, when, and the working lines of its script.
+export function taskDetails(task, c) {
+  const out = [`It runs: ${redact(task.run || "?")}`];
+  if (task.dir) out.push(`Start in: ${task.dir}`);
+  if (task.when) out.push(`When: ${task.when}`);
+  if (task.state) out.push(`State: ${task.state}`);
+  (c.files || []).forEach((f, i) => {
+    const body = c.bodies?.[i];
+    if (body == null) return out.push(`${path.win32.basename(f)}: not found`);
+    const keep = body
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !/^(#|::|rem\b|'|\/\/|@echo)/i.test(l));
+    out.push(`${path.win32.basename(f)} (${keep.length} line${keep.length === 1 ? "" : "s"}):`);
+    for (const l of keep.slice(0, 12)) out.push(`  ${redact(l).slice(0, 150)}`);
+    if (keep.length > 12) out.push(`  … ${keep.length - 12} more`);
+  });
+  return out;
 }
 
 async function scheduledTasks() {
@@ -62,7 +91,8 @@ async function scheduledTasks() {
   try {
     const out = await ps(
       "Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' } | ForEach-Object { [pscustomobject]@{ name = $_.TaskName; folder = $_.TaskPath; state = [string]$_.State; " +
-        "run = (($_.Actions | ForEach-Object { ($_.Execute + ' ' + $_.Arguments).Trim() }) -join ' ; '); dir = (($_.Actions | ForEach-Object { $_.WorkingDirectory }) -join ' ') } } | ConvertTo-Json -Compress",
+        "run = (($_.Actions | ForEach-Object { ($_.Execute + ' ' + $_.Arguments).Trim() }) -join ' ; '); dir = (($_.Actions | ForEach-Object { $_.WorkingDirectory }) -join ' '); " +
+        "when = (($_.Triggers | ForEach-Object { ($_.CimClass.CimClassName -replace '^MSFT_Task','' -replace 'Trigger$','') + $(if ($_.Repetition.Interval) { ' every ' + $_.Repetition.Interval } else { '' }) }) -join ', ') } } | ConvertTo-Json -Compress",
     );
     list = out ? [].concat(JSON.parse(out)) : [];
   } catch (e) {
@@ -77,11 +107,15 @@ async function scheduledTasks() {
     any = true;
     if (!c.remove) {
       ok(`Scheduled task "${t.name}": ${c.why}.`);
+      if (c.unknown) {
+        for (const l of taskDetails(t, c)) note(l);
+        note("If you don't know what it's for, send these lines to Claude to judge.");
+      }
       starts ||= !!c.starts && t.state !== "Disabled";
       continue;
     }
     bad(`Scheduled task "${t.name}" should go: ${c.why}.`);
-    note(`It runs: ${t.run}`);
+    note(`It runs: ${redact(t.run)}`);
     if (FIX) {
       try {
         await ps(`Unregister-ScheduledTask -TaskName ${psq(t.name)} -TaskPath ${psq(t.folder)} -Confirm:$false`);
@@ -254,6 +288,21 @@ async function gitAndUpdates() {
 }
 
 // ---------- NinjaTrader's add-on ----------
+// A newer add-on than NinjaTrader runs is only a problem when it couldn't put it in by itself.
+export function addonVerdict({ want, has, live, open, gaveUp }) {
+  if (live === want) return { kind: "ok", text: `NinjaTrader runs the current add-on (${want}).` };
+  const where = !open ? "NinjaTrader isn't open (or its add-on is off)" : `NinjaTrader runs ${live || "an add-on"}`;
+  const text = `NinjaTrader's add-on: this version is ${want}; the file in NinjaTrader is ${has || "?"}; ${where}.`;
+  const now = "node scripts/ninjatrader.js setup, then F5 in NinjaTrader's NinjaScript Editor";
+  if (gaveUp === want)
+    return { kind: "fix", text, more: `NinjaTrader didn't load it when it tried by itself, so it needs you: ${now}. If red errors show, send them to Claude.` };
+  return {
+    kind: "wait",
+    text,
+    more: `Nothing to do: it goes in by itself at the next futures break (5 to 5:45 PM New York, or the weekend) with NinjaTrader and Quant Terminal open, and the bridge keeps working meanwhile. To do it now instead: ${now}.`,
+  };
+}
+
 async function addon() {
   const nt = await import("../lib/ntaddon.js");
   const feeds = await import("../lib/feeds.js");
@@ -263,10 +312,10 @@ async function addon() {
   const has = nt.versionOf(fs.readFileSync(files[0], "utf8"));
   const h = await feeds.localNinjaTrader();
   const live = h && !h.demo ? h.version : null;
-  if (live === want) return ok(`NinjaTrader runs the current add-on (${want}).`);
-  const where = !h ? "NinjaTrader isn't open (or its add-on is off)" : `NinjaTrader runs ${live || "an add-on"}`;
-  bad(`NinjaTrader's add-on: this version is ${want}; the file in NinjaTrader is ${has || "?"}; ${where}.`);
-  note("It updates itself while futures are closed with NinjaTrader open. To do it now: node scripts/ninjatrader.js setup, then F5 in NinjaTrader's NinjaScript Editor.");
+  const store = await import("../lib/store.js");
+  const v = addonVerdict({ want, has, live, open: !!h, gaveUp: (store.read("ntaddon", {}) || {}).gaveUp });
+  ({ ok, wait, fix: bad })[v.kind](v.text);
+  if (v.more) note(v.more);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

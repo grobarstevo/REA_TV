@@ -289,7 +289,9 @@ async function fire(a, bar, price, symbol = a.symbol) {
   a.lastFiredAt = event.at;
   if (a.trigger === "once" && !a.watchlist) a.active = false;
   const owner = a.user ? { id: a.user, guest: true } : people.OWNER;
-  const targets = [...new Set([a.webhook, notifySettings(owner).webhook].filter(Boolean))];
+  // a friend's links are checked again here, not only when saved: one that came in some other way
+  // (an old file, a copy) still never reaches an address on your home network
+  const targets = [...new Set([a.webhook, notifySettings(owner).webhook].filter(Boolean))].filter((u) => !a.user || guestHookOk(u));
   const results = [];
   for (const url of targets) {
     try {

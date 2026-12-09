@@ -156,7 +156,7 @@ Everything read again with fresh eyes: the sign-in and who can see what, every r
     - **Double-click an indicator** for its settings: its name in the list at the top left, or its line on the chart.
     - **Resize the charts in a multi-chart view**: drag the line between two charts. Double-click it to make them the same size again. Saved with the view.
     - **Copy a view**: the copy icon next to each view in the Views list.
-    - **Two "tabs" without the tab bar**: the ⇄ button next to the timeframe shows the view you had open before; click it (or press Tab) to flip between the two. For two real windows, press Ctrl+N in the installed app.
+    - **Switch views from the keyboard**: press Tab for the next tab, Shift+Tab for the one before. For two real windows, press Ctrl+N in the installed app.
     - **Hide the standard candles**: the candle button > untick **Standard candles** (every chart), for when an indicator draws its own.
     - **Your TradingView watchlist**: Main now has all 21 symbols in TradingView's order (NQ, ES, GC, XAUUSD, TSLA, NVDA, AAPL, AMZN, META, PLTR, MSFT, GOOGL, BTC, CL, SI, YM, ZB, FTSE, USDJPY, EURUSD, USDCAD). Anything you'd added to Main stays, after them. BTC is Binance's BTCUSDT, which updates live. The coloured flags weren't copied.
     - **Your 8 UT Bot alerts**: UT Bot (2, 1) Buy and Sell on NQ and gold, 3m and 5m, once per minute, no expiry, to your Discord only (no pop-up or sound unless sending fails). The gold ones were on GCG2026 on TradingView, a contract that expired in February, so they're on GC1! (the front month). Paste your Discord link in Settings > Alerts to my phone. **Pop-ups on/off** on each alert, and the same choice in Create alert.

@@ -255,10 +255,13 @@ export function signIn({ name, password }, from = "") {
 
 // Wrong tries are counted per name and address: the fifth from one address locks that name there
 // for 15 minutes, so a stranger guessing at a friend's name over the public link locks only
-// themselves out. A name tried from many addresses together locks everywhere after 25.
-// (Without an address, as from this PC's own scripts and the signed-in pages: per name, five.)
+// themselves out. A name tried from many internet addresses together ("net:" from server.js)
+// locks over the public link after 25, but never at home (this PC, the Wi-Fi, your tailnet), so
+// strangers can't keep you out of your own app. (Without an address, as from this PC's own
+// scripts and the signed-in pages: per name, five.)
 const LOCK_ALL = 25;
-const keysOf = (name, from) => (from ? [[`${name}@${from}`, LOCK_AFTER], [`${name}@*`, LOCK_ALL]] : [[name, LOCK_AFTER]]);
+const fromNet = (from) => String(from).startsWith("net:");
+const keysOf = (name, from) => (!from ? [[name, LOCK_AFTER]] : [[`${name}@${from}`, LOCK_AFTER], ...(fromNet(from) ? [[`${name}@net`, LOCK_ALL]] : [])]);
 function wrongTry(name, from = "") {
   if (tries.size > 1000) for (const [k, v] of tries) if (!(v.until > Date.now())) tries.delete(k);
   for (const [key, after] of keysOf(name, from)) {
@@ -278,7 +281,8 @@ function forgive(name, from = "") {
 }
 // And all together: each try costs the PC real work (scrypt), so a flood of tries at made-up names
 // can't slow it down. 30 a minute is far more than people signing in ever need, and one address
-// gets 10 of them, so one stranger hammering the sign-in page can't keep everyone else out.
+// gets 10 of them, so one stranger hammering the sign-in page can't keep everyone else out. The
+// public link and home each have their own 30, so a flood over the link never blocks you at home.
 const allPerMin = () => Number(process.env.QT_SIGNIN_PER_MIN) || 30;
 const perAddressPerMin = () => Number(process.env.QT_SIGNIN_PER_ADDRESS_MIN) || 10;
 let recent = [];
@@ -286,7 +290,7 @@ function busyGate(from = "") {
   const now = Date.now();
   recent = recent.filter((t) => now - t.at < 60000);
   if (from && recent.filter((t) => t.from === from).length >= perAddressPerMin()) throw bad("Too many sign-in tries from here right now. Wait a minute, then try again.", 429);
-  if (recent.length >= allPerMin()) throw bad("Too many sign-ins on this Quant Terminal right now. Wait a minute, then try again.", 429);
+  if (recent.filter((t) => fromNet(t.from) === fromNet(from)).length >= allPerMin()) throw bad("Too many sign-ins on this Quant Terminal right now. Wait a minute, then try again.", 429);
   recent.push({ at: now, from });
 }
 function checkLock(name, from = "") {

@@ -39,6 +39,8 @@ test("where a request came from: the address the proxy added last, never one the
   assert.equal(clientAddress(req("127.0.0.1", { "x-forwarded-for": "203.0.113.9" })), "203.0.113.9");
   assert.equal(clientAddress(req("127.0.0.1", { "x-forwarded-for": "1.1.1.1, 203.0.113.9" })), "203.0.113.9", "the first is whatever they sent");
   assert.equal(clientAddress(req("192.168.1.20", { "x-forwarded-for": "1.1.1.1" })), "192.168.1.20", "only a proxy on this PC is believed");
+  assert.equal(clientAddress(req("127.0.0.1", { "tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.9", "cf-connecting-ip": "1.2.3.4" })), "203.0.113.9", "behind Tailscale, a CF-Connecting-IP is the visitor's own");
+  assert.equal(clientAddress(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.7" })), "203.0.113.7", "Cloudflare's own tunnel");
   assert.equal(fromInternet(req("127.0.0.1", { "tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.9" })), true);
   assert.equal(fromInternet(req("127.0.0.1", { "x-forwarded-for": "203.0.113.9" })), true, "any other tunnel");
   assert.equal(fromInternet(req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.64.0.2" })), false, "your own tailnet device");
@@ -73,10 +75,19 @@ test("a stranger guessing at a friend's name locks only themselves out", async (
   assert.equal((await ana.json()).mustChange, true);
 });
 
-test("guesses at a name from many addresses lock it everywhere after 25", async () => {
+test("guesses at a name from many addresses lock it on the public link after 25, never at home", async () => {
   people._reset();
-  for (let i = 0; i < 25; i++) assert.equal((await login("Ana", "wrong-pass-x", funnel(`203.0.113.${i + 10}`))).status, 401);
-  assert.equal((await login("Ana", "given-pass-1", funnel("198.51.100.7"))).status, 429);
+  for (let i = 0; i < 25; i++) assert.equal((await login("Me", "wrong-pass-x", funnel(`203.0.113.${i + 10}`))).status, 401);
+  assert.equal((await login("Me", "owner-pass-1", funnel("198.51.100.7"))).status, 429, "locked over the link");
+  assert.equal((await login("Me", "owner-pass-1", tailnet("100.64.0.5"))).status, 200, "your own devices still get in");
+  assert.equal((await login("Me", "owner-pass-1")).status, 200, "and so does this PC");
+  people._reset();
+});
+
+test("a made-up address can't dodge the per-address limit over the public link", async () => {
+  people._reset();
+  for (let i = 0; i < 5; i++) assert.equal((await login("Ana", "wrong-pass-x", { ...funnel("203.0.113.9"), "CF-Connecting-IP": `10.9.9.${i}`, "X-Real-IP": `10.8.8.${i}` })).status, 401);
+  assert.equal((await login("Ana", "wrong-pass-x", { ...funnel("203.0.113.9"), "CF-Connecting-IP": "10.9.9.99" })).status, 429, "still the same stranger");
   people._reset();
 });
 

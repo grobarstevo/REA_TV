@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyTask, startupScript, stale, codeChangedAt } from "../scripts/pc.js";
+import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict } from "../scripts/pc.js";
 
 const R = "C:\\Users\\me\\REA_TV";
 const files = (map) => (f) => (f in map ? map[f] : null);
@@ -103,4 +103,38 @@ test("a second start of the same folder opens the copy already running instead o
     await new Promise((r) => first.once("exit", r));
     fs.rmSync(data, { recursive: true, force: true });
   }
+});
+
+test("a task it doesn't know shows what it runs, when, and its script, with secrets blanked", () => {
+  const t = { name: "Guardian", run: `powershell.exe -File ${R}\\guardian.ps1 -Token abc123`, dir: "", when: "Logon, Time every PT5M", state: "Ready" };
+  const script = `# keeps NinjaTrader up (REA_TV)\n$hook = "https://discord.com/api/webhooks/1/secretpart"\nif (-not (Get-Process NinjaTrader -ea 0)) { Start-Process NinjaTrader }\n`;
+  const c = classifyTask(t, files({ [`${R}\\guardian.ps1`]: script }));
+  assert.equal(c.remove, false);
+  assert.equal(c.unknown, true);
+  const out = taskDetails(t, c).join("\n");
+  assert.match(out, /When: Logon, Time every PT5M/);
+  assert.match(out, /guardian\.ps1 \(2 lines\)/);
+  assert.match(out, /Get-Process NinjaTrader/);
+  assert.match(out, /https:\/\/discord\.com\/…/);
+  assert.doesNotMatch(out, /secretpart|abc123|keeps NinjaTrader up/);
+});
+
+test("passwords, tokens, keys and links are blanked; ordinary words stay", () => {
+  assert.equal(redact("set API_KEY=sk_live_1"), "set API_KEY=***");
+  assert.equal(redact('$password = "hunter2"'), '$password = "***"');
+  assert.equal(redact("Authorization: Bearer x"), "Authorization: *** x");
+  assert.equal(redact("x".repeat(40)), "***");
+  assert.equal(redact("foreach ($key in $keys) { $key }"), "foreach ($key in $keys) { $key }");
+  assert.equal(redact("node C:\\REA_TV\\quant-terminal\\launch.js"), "node C:\\REA_TV\\quant-terminal\\launch.js");
+});
+
+test("a newer add-on is a wait, not a fix, unless NinjaTrader couldn't load it by itself", () => {
+  assert.equal(addonVerdict({ want: "1.1.0", has: "1.1.0", live: "1.1.0", open: true }).kind, "ok");
+  const w = addonVerdict({ want: "1.1.0", has: "1.0.0", live: "1.0.0", open: true });
+  assert.equal(w.kind, "wait");
+  assert.match(w.more, /by itself/);
+  assert.equal(addonVerdict({ want: "1.1.0", has: "1.0.0", live: null, open: false }).kind, "wait");
+  const f = addonVerdict({ want: "1.1.0", has: "1.0.0", live: "1.0.0", open: true, gaveUp: "1.1.0" });
+  assert.equal(f.kind, "fix");
+  assert.match(f.more, /F5/);
 });

@@ -141,23 +141,6 @@ function stripColour() {
   const c = getComputedStyle(document.documentElement).getPropertyValue("--strip").trim();
   if (c) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", c);
 }
-// The view open before this one, on this device: the toolbar's ⇄ button and Tab go back to it.
-const lastView = {
-  get() {
-    try {
-      return localStorage.getItem("qt-view-last") || "";
-    } catch {
-      return "";
-    }
-  },
-  set(name) {
-    try {
-      localStorage.setItem("qt-view-last", name);
-    } catch {
-      /* private window */
-    }
-  },
-};
 // Which tab this device shows: kept on the device, so the phone can stay on Mobile while the PC
 // stays on NQ (the tabs themselves are shared and synced).
 const VIEW_KEY = "qt-view";
@@ -438,7 +421,7 @@ class App {
   // Each tab is a view (its charts, layout, timeframes and indicators). Pinned tabs sit on the left
   // and can't be closed; + opens a new chart in a tab of its own, × closes one (with Undo). Right-click
   // (long-press on a phone) to pin, rename, duplicate or close; drag to move; double-click to rename.
-  // Tab (and the ⇄ button) still steps through them.
+  // The Tab key steps through them (Shift+Tab goes back).
   tabLabel(name) {
     const v = this.state.views?.[name];
     if (!v?.auto) return name;
@@ -506,14 +489,15 @@ class App {
         this.switchView(name);
       }
     });
+    // a phone: hold a tab for the same menu (Android also sends a right-click for a long press: one menu)
+    let timer = null;
     bar.addEventListener("contextmenu", (e) => {
       const name = tabOf(e);
       if (!name) return;
       e.preventDefault();
+      clearTimeout(timer);
       this.tabMenu(name, e.clientX, e.clientY);
     });
-    // a phone: hold a tab for the same menu
-    let timer = null;
     bar.addEventListener(
       "touchstart",
       (e) => {
@@ -610,7 +594,7 @@ class App {
       const act = e.target.closest("button:not([disabled])")?.dataset.act;
       if (!act) return;
       done();
-      if (act === "pin") this.pinTab(name, !v.pinned);
+      if (act === "pin") this.pinTab(name, !this.state.views[name]?.pinned);
       else if (act === "rename") this.renameView(name);
       else if (act === "dup") this.duplicateTab(name);
       else if (act === "close") this.closeTab(name);
@@ -619,9 +603,11 @@ class App {
     m.querySelector("button")?.focus();
   }
   pinTab(name, on) {
-    const v = this.state.views[name];
-    if (!v) return;
+    if (!this.state.views[name]) return;
     if (name === this.state.activeView) this.captureView();
+    // read it after captureView: that swaps the open tab's record for a fresh one, so a flag set
+    // on the old copy was lost (pinning the open tab never stuck)
+    const v = this.state.views[name];
     if (on) v.pinned = true;
     else delete v.pinned;
     this.orderTabs();
@@ -716,27 +702,7 @@ class App {
     this.renderTopTabs(true);
     this.panels?.refreshPicker("views");
     const b = $('#rightbar [data-side="views"]');
-    if (b) b.title = `Views: ${this.state.activeView} is open. Click to switch, add one, copy one, or Save`;
-    // the ⇄ button: back to the view you had open before (two "tabs" without the tab bar)
-    const swap = $("#viewSwap");
-    if (swap) {
-      const other = this.otherView();
-      swap.hidden = !other;
-      swap.querySelector("span").textContent = other ? this.tabLabel(other) : "";
-      swap.title = other ? `Switch to ${this.tabLabel(other)} (you're on ${this.tabLabel(this.state.activeView)}). Shortcut: Tab` : "";
-    }
-  }
-  // The view to swap to: the one open before this, or else the next one in the list.
-  otherView() {
-    const names = Object.keys(this.state.views || {});
-    if (names.length < 2) return "";
-    const last = lastView.get();
-    if (last && last !== this.state.activeView && names.includes(last)) return last;
-    return names[(names.indexOf(this.state.activeView) + 1) % names.length];
-  }
-  swapView() {
-    const other = this.otherView();
-    if (other) this.switchView(other);
+    if (b) b.title = `Views: ${this.tabLabel(this.state.activeView)} is open. Click to switch, add one, copy one, or Save`;
   }
   viewSummary(v) {
     const panes = v?.panes || [];
@@ -787,7 +753,6 @@ class App {
     if (this.saveTimer) await this.saveNow().catch(() => {});
     this.captureView();
     const v = this.state.views[name];
-    lastView.set(this.state.activeView);
     this.state.activeView = name;
     localView.set(name);
     while (this.panes.length) this.panes.pop().destroy();
@@ -802,7 +767,10 @@ class App {
     if (!name || name === "__proto__") return;
     if (this.state.views[name]) return this.toast(`You already have a view called ${name}.`, "err");
     this.captureView();
-    this.state.views[name] = structuredClone(this.state.views[this.state.activeView]);
+    const copy = structuredClone(this.state.views[this.state.activeView]);
+    delete copy.pinned;
+    delete copy.auto; // you named it
+    this.state.views[name] = copy;
     this.state.activeView = name;
     localView.set(name);
     this.persist();
@@ -839,7 +807,6 @@ class App {
       this.state.activeView = next;
       localView.set(next);
     }
-    if (lastView.get() === name) lastView.set(next);
     this.persist();
     this.renderViews();
   }
@@ -1157,7 +1124,6 @@ class App {
   buildToolbar() {
     // One timeframe button: a click opens every timeframe; on a phone, a swipe up or down on it
     // steps through the common ones
-    $("#viewSwap").onclick = () => this.swapView();
     $("#tfBtn").onclick = (e) => {
       e.stopPropagation();
       if (this.tfSwiped) return;

@@ -1271,12 +1271,6 @@ body.is-standby .cloud-tag { bottom: 64px; }
 .legend .row { width: fit-content; max-width: 100%; }
 body.moving-chart, body.moving-chart * { cursor: move !important; user-select: none; }
 
-/* ⇄ back to the view you had open before: a second "tab" without the tab bar (desktop only) */
-.view-swap { gap: 4px; font-weight: 600; }
-.view-swap[hidden] { display: none !important; }
-.view-swap svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-@media (max-width: 700px) { .view-swap { display: none !important; } }
-
 /* The panel and its icons on the left (Dec 2026): icons at the left edge, the panel next to them,
    then the charts. Its resize handle is on its right edge. */
 .main > .rightbar { order: -2; border-left: 0; border-right: 1px solid var(--border); }
@@ -1362,6 +1356,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none; /* a long press opens the tab's menu, not the phone's own */
   flex-shrink: 0;
 }
 .top-tab:hover {

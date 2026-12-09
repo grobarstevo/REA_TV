@@ -50,7 +50,7 @@ Settings > **People and sign-in**: set my own name and password, then add the pe
 How the link is kept safe:
 
 - Anyone can open the sign-in page; nothing else answers without signing in, even before I've added anyone.
-- Wrong guesses count per name **and** per address: five from one place lock that name for 15 minutes *there*, so a stranger guessing at a friend's name locks out only themselves (25 from everywhere together lock it everywhere). One address gets at most 10 tries a minute, so nobody can keep everyone else out.
+- Wrong guesses count per name **and** per address: five from one place lock that name for 15 minutes *there*, so a stranger guessing at a friend's name locks out only themselves (25 from all over the internet together lock it on the public link only: at the PC, on the home Wi-Fi and on your own Tailscale you still sign in). One address gets at most 10 tries a minute, so nobody can keep everyone else out.
 - Over the link, even signed in as me, nothing that changes what runs on the PC itself works: my own indicators' code, the sync folder, other NinjaTraders, NinjaTrader sharing, stopping the app. Those work at the PC, on the home Wi-Fi, and over my own Tailscale.
 - The sign-in cookie only travels over HTTPS.
 - The cloud copy is never on the link (it has no sign-in); only the PC is.

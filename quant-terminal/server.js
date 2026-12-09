@@ -294,11 +294,16 @@ export function fromInternet(req) {
   return !req.headers["tailscale-user-login"];
 }
 // Where a request really came from: the address a proxy on this PC passed on (the last one it
-// added: earlier ones are whatever the visitor sent), or the connection's own.
+// added: earlier ones are whatever the visitor sent), or the connection's own. Tailscale (your
+// tailnet and the public link) writes X-Forwarded-For itself and passes other headers on as sent,
+// so behind it a CF-Connecting-IP or X-Real-IP is the visitor's own invention, a new "address"
+// for every guess; only Cloudflare's own tunnel writes CF-Connecting-IP.
 export function clientAddress(req) {
   const a = req.socket?.remoteAddress || "";
   if (!loopback(a)) return a.replace(/^::ffff:/, "");
-  const said = String(req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.headers["x-real-ip"] || "")
+  const h = req.headers;
+  const tailscale = !!(h["tailscale-funnel-request"] || h["tailscale-user-login"]);
+  const said = String((!tailscale && h["cf-connecting-ip"]) || h["x-forwarded-for"] || (!tailscale && h["x-real-ip"]) || "")
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean)
@@ -406,7 +411,8 @@ async function route(req, res, url, p, q, user) {
     // that signs you in may hand back a recovery code, shown once on the next page.
     if ((p === "/api/login" || p === "/api/login/new-password" || p === "/api/login/recover") && req.method === "POST") {
       const body = await readBody(req);
-      const from = clientAddress(req);
+      // tries over the public link count apart from tries at home, so strangers can't lock you out there
+      const from = `${fromInternet(req) ? "net:" : ""}${clientAddress(req)}`;
       const r = p === "/api/login" ? people.signIn(body, from) : p === "/api/login/recover" ? people.recover(body, from) : people.chooseOwnPassword(body);
       if (r.mustChange) return send(res, 200, { mustChange: true, ticket: r.ticket, name: r.user.name });
       res.setHeader("Set-Cookie", people.cookieHeader(r.token, { secure: viaHttps(req) }));

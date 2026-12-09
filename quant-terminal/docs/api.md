@@ -20,7 +20,7 @@ The API reads data and runs research. It doesn't place real orders.
 | `POST /api/login/recover` `{ name, code, password }` | Forgot your password: your recovery code sets a new one and signs you in, with a new code. Wrong codes count towards the same lock as wrong passwords |
 | `POST /api/me/recovery` `{ password }` | A new recovery code (the old one stops working) |
 
-Five wrong tries lock a name for 15 minutes, and there are at most 30 sign-in tries a minute in all. A sign-in lasts a year, or until 90 days unused.
+Five wrong tries from one address lock that name there for 15 minutes; 25 from the internet together lock it on the public link only. One address gets at most 10 tries a minute, and the public link and home each get at most 30 a minute in all. A sign-in lasts a year, or until 90 days unused.
 
 ## Live data from your other computers (owner only)
 
