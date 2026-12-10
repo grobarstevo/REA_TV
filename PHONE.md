@@ -4,9 +4,9 @@
 
 Quant Terminal keeps running on my **home PC**, with NinjaTrader. My phone and laptop open it through **Tailscale**, a free app that links my own devices privately. They see the same charts, watchlist, alerts and views as the PC.
 
-- **BRIDGE ON** (NinjaTrader running on the PC): live futures, the same as on the PC.
-- **BRIDGE OFF**: everything still works, with futures about 10 minutes delayed.
-- **PC off**: the phone switches to the always-on cloud copy by itself (delayed data, with a small "Delayed · cloud copy" tag on the charts), and back to the PC when it's on again ([CLOUD.md](CLOUD.md)). Without the cloud copy set up, it says "Can't reach your PC".
+- **BRIDGE ON** (NinjaTrader logged in on the PC, or on the laptop if it's shared): live futures, on every device and link, the public link included, the same as on the PC.
+- **BRIDGE OFF** (neither is): everything still works, with futures about 10 minutes delayed. Live comes back by itself.
+- **PC off**: the public link on the always-on cloud copy keeps working (live from the laptop if it's on, delayed if not), and is live from the PC again as soon as it's back ([CLOUD.md](CLOUD.md)). The PC's own link says "Can't reach your PC" and opens the cloud copy instead.
 
 Until I turn on the public link (below), nothing is put on the internet: only devices signed into my Tailscale account can reach it. My CME data stays on my own screens, as its license requires: the people I let in always get delayed futures.
 

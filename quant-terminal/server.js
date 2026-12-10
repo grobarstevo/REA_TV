@@ -32,6 +32,10 @@ import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
 
+// On the cloud copy, your PC's NinjaTrader is a live source too (read through the PC while it's
+// on), ahead of your other computers', so every link has live futures whenever one of them does.
+feeds.usePcNinjaTrader(peer.pcNinjaTrader);
+
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
 const CUSTOM = path.join(ROOT, "custom");
@@ -381,7 +385,9 @@ async function route(req, res, url, p, q, user) {
     // build: the version running, so open pages reload themselves after an update (no Ctrl+F5)
     if (p === "/api/bridge") {
       const build = (await commitNow())?.short || null;
-      return send(res, 200, user?.guest ? { guest: true, build } : { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build });
+      if (user?.guest) return send(res, 200, { guest: true, build });
+      if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build });
     }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
     // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
@@ -657,6 +663,12 @@ async function route(req, res, url, p, q, user) {
       if (p === "/api/peer/ping")
         return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic() });
       if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
+      // the cloud copy reading this PC's NinjaTrader for your charts there (read-only)
+      const ntPass = /^\/api\/peer\/nt(\/(?:health|bars|quote|depth))$/.exec(p);
+      if (ntPass && req.method === "GET") {
+        const r = await feeds.passToLocalNinjaTrader(ntPass[1], q);
+        return send(res, r.status, r.body);
+      }
       // the cloud copy's Updates page, asking the PC (updateViaPc)
       if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus());
       if (p === "/api/peer/update" && req.method === "POST") {

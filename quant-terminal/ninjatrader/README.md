@@ -76,7 +76,7 @@ To stay on one contract for `NQ1!`, for example during roll week, add it to `dat
 
 ## NinjaTrader on the laptop too
 
-When you're trading on the laptop instead of the PC, the laptop's NinjaTrader can feed the PC's Quant Terminal (and your phone, and the cloud copy while the PC is off). One NinjaTrader login streams to one computer at a time, so the charts follow whichever computer you're logged in on, within about 10 seconds. The PC's own NinjaTrader comes first whenever it has live prices.
+When you're trading on the laptop instead of the PC, the laptop's NinjaTrader can feed the PC's Quant Terminal, your phone, and the cloud copy (the public link). The cloud copy also reads the PC's own NinjaTrader through the PC, so it's live from whichever computer you're logged in on. One NinjaTrader login streams to one computer at a time, so the charts follow whichever computer you're logged in on, within about 10 seconds. The PC's own NinjaTrader comes first whenever it has live prices.
 
 **Once, on the laptop** (Windows, with NinjaTrader 8 and Tailscale signed in with the same account as the PC):
 

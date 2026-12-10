@@ -372,8 +372,7 @@ body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
   cursor: help;
 }
 /* while Replay or a drawing tool waits for a click on the chart, nothing over the candles takes it */
-body.picking .legend *,
-body.picking .cloud-tag {
+body.picking .legend * {
   pointer-events: none !important;
 }
 .legend .ind {
@@ -1136,14 +1135,7 @@ body:not(.is-guest) .guest-only { display: none !important; }
 /* Bar close countdown under the last price on the price scale, like TradingView */
 .bar-countdown { position: absolute; right: 0; z-index: 3; display: none; pointer-events: none; color: #fff; font-size: 11px; line-height: 16px; height: 16px; padding-left: 7px; font-variant-numeric: tabular-nums; box-sizing: border-box; border-radius: 0 0 2px 2px; }
 
-/* On the always-on cloud copy: a small tag in each chart's corner */
-.cloud-tag { display: none; position: absolute; bottom: 36px; right: 80px; z-index: 4; padding: 2px 8px; border-radius: 10px; background: rgba(247, 166, 0, 0.16); color: #f7a600; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: help; }
-body.is-standby .cloud-tag { display: block; }
-.cloud-tag.live { background: rgba(38, 166, 154, 0.16); color: #26a69a; }
-body.is-standby .cloud-tag.live, body.is-standby-live .cloud-tag:not(.live) { display: none; }
-body.is-standby.is-standby-live .cloud-tag.live { display: block; }
-
-/* Clock + Bar Countdown + % Change panel, bottom right of the chart (above the cloud-copy tag) */
+/* Clock + Bar Countdown + % Change panel, bottom right of the chart */
 .clock-panel { display: none; position: absolute; bottom: 34px; right: 80px; z-index: 4; padding: 4px 10px; border-radius: 4px; background: rgba(8, 153, 129, 0.85); color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
 .clock-panel.down { background: rgba(242, 54, 69, 0.85); }
 /* tables indicators show in a corner of the chart (Pine's table.new) */
@@ -1160,7 +1152,6 @@ body.is-standby.is-standby-live .cloud-tag.live { display: block; }
 .ind-panel td { padding: 3px 8px; border: 1px solid #434651; white-space: nowrap; }
 .ind-panel.plain { background: none; border: 0; }
 .ind-panel.plain td { border: 0; padding: 0 2px; }
-body.is-standby .cloud-tag { bottom: 64px; }
 
 /* Candle colours: the two-candle button on the toolbar and its box */
 #candleBtn .candle-ico { stroke-width: 1.4; }

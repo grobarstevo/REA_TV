@@ -272,23 +272,6 @@ class App {
     $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
   }
 
-  // On the cloud copy: go back to the PC (live) as soon as it answers again.
-  watchForPc() {
-    if (this.pcWatch) return;
-    this.pcWatch = setInterval(async () => {
-      try {
-        const j = await api.get("/api/peer/public");
-        if (j.primaryUp && /^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(j.primary || "")) {
-          clearInterval(this.pcWatch);
-          this.toast("Your PC is back: switching to live data.");
-          setTimeout(() => location.replace(j.primary), 1200);
-        }
-      } catch {
-        /* keep watching */
-      }
-    }, 10000);
-  }
-
   // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
   // to show it, unless a change made here is still waiting to be saved.
   async checkStamp() {
@@ -304,8 +287,9 @@ class App {
     }
   }
 
-  // The NinjaTrader bridge button: live futures data when it's connected, Yahoo's 10-minute delayed
-  // data when it isn't. When that changes, CME charts reload so each one shows where its prices
+  // The NinjaTrader bridge button: live futures data when a NinjaTrader answers (this computer's,
+  // your PC's or the laptop's: the cloud copy behind the public link reads them too), Yahoo's
+  // 10-minute delayed data when none does. The same on every device and link. When that changes, CME charts reload so each one shows where its prices
   // come from now. Going off takes two checks in a row (5 seconds apart), so one slow answer
   // doesn't flip the button and reload every futures chart; coming on shows at once.
   async checkBridge() {
@@ -325,8 +309,9 @@ class App {
       }
       this.build ||= s.build;
     }
-    const state = s.guest ? "guest" : s.standby ? (s.connected && !s.demo ? "cloudLive" : "cloud") : !s.setUp ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
-    const isOn = (x) => x === "live" || x === "demo" || x === "cloudLive";
+    // the cloud copy has no NinjaTrader of its own: with none of yours answering, it's just "off"
+    const state = s.guest ? "guest" : !s.setUp && !s.standby ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const isOn = (x) => x === "live" || x === "demo";
     if (isOn(this.bridgeState) && !isOn(state) && !this.bridgeDoubt) {
       this.bridgeDoubt = true; // ask again next time before believing it
       return;
@@ -336,16 +321,11 @@ class App {
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
-      cloudLive: ["on", "BRIDGE ON", `Your always-on cloud copy: your PC can't be reached, so futures are live from NinjaTrader${via}. This switches back to your PC by itself when it's on again.`],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
-      down: ["off", "BRIDGE OFF", "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      down: ["off", "BRIDGE OFF", s.standby ? "10-minute delay · Bridge disconnected. No NinjaTrader is answering (your PC is off, or NinjaTrader isn't logged in on it or the laptop), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is." : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
-      cloud: ["off", "BRIDGE OFF", "Your always-on cloud copy: your PC can't be reached, so futures are about 10 minutes delayed. This switches back to your PC by itself when it's on again."],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual."],
     }[state];
-    document.body.classList.toggle("is-standby", state === "cloud" || state === "cloudLive");
-    document.body.classList.toggle("is-standby-live", state === "cloudLive");
-    if (state === "cloud" || state === "cloudLive") this.watchForPc();
     const btn = $("#bridgeBtn");
     btn.className = `bridge-pill ${cls}`;
     btn.querySelector("b").textContent = main;
@@ -1528,7 +1508,7 @@ class App {
       : "";
     const updates = owner
       ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
-        <h4>Live data</h4><p class="hint-text">NinjaTrader on your other computers (the laptop): when this one has no live prices, charts take them from there. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>`
+        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on the laptop once it's added here; with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>`
       : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
@@ -1797,7 +1777,7 @@ class App {
   // ---------- NinjaTrader on your other computers (yours alone) ----------
   // A computer sharing its NinjaTrader (node scripts/share-ninjatrader.js there) shows a code; pasted
   // here, this Quant Terminal uses that computer's live prices whenever its own NinjaTrader has none,
-  // and your cloud copy uses them while the PC is off.
+  // and so does your cloud copy (the public link), after your PC's own.
   async openOtherNinjaTraders(note = "") {
     let list;
     try {

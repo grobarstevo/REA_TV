@@ -29,7 +29,8 @@
 //            through scripts/share-ninjatrader.js over Tailscale: [{ "name": "laptop", "url":
 //            "https://laptop.tail1234.ts.net:8443", "token": "..." }]. Settings > Live data adds
 //            them from the code that script shows. "local": false when this computer has no
-//            NinjaTrader of its own (the cloud copy).
+//            NinjaTrader of its own (the cloud copy). The cloud copy also reads your PC's own
+//            NinjaTrader through the PC while it's on (lib/peer.js pcNinjaTrader), ahead of these.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -99,10 +100,24 @@ export const hasOanda = () => Boolean(oandaCfg());
 const NT_URL = "http://127.0.0.1:8789";
 export const OTHER_NT_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d{2,5})?$/;
 const ntMemo = new WeakMap(); // feeds.json as read -> what it says about NinjaTrader
+// On the cloud copy: your PC's NinjaTrader, read through the PC itself while it answers
+// ({ url, token }, or null). Set by server.js from lib/peer.js.
+let pcNinjaTrader = () => null;
+export function usePcNinjaTrader(fn) {
+  pcNinjaTrader = typeof fn === "function" ? fn : () => null;
+  picked.at = 0;
+}
 const ntCfg = () => {
   const cfg = feedConfig();
+  if (cfg.ninjatrader?.enabled === false || publicOnly()) return null;
+  const base = ntFromFile(cfg);
+  const pc = pcNinjaTrader();
+  if (!pc) return base;
+  return { url: base?.url ?? null, others: base?.others || [], contracts: base?.contracts || {}, merge: base?.merge || "plain", pc };
+};
+const ntFromFile = (cfg) => {
   const n = cfg.ninjatrader;
-  if (!n || n.enabled === false) return null;
+  if (!n) return null;
   if (ntMemo.has(cfg)) return ntMemo.get(cfg);
   const o = n === true ? {} : n;
   let url = o.local === false ? null : String(o.url || NT_URL).replace(/\/+$/, "");
@@ -417,6 +432,8 @@ function ntSources(k = ntCfg()) {
   if (!k) return [];
   return [
     ...(k.url ? [{ name: "this computer", url: k.url, headers: {}, local: true }] : []),
+    // the cloud copy: your PC first, then your other computers
+    ...(k.pc ? [{ name: "your PC", url: k.pc.url, headers: { "x-qt": "1", "x-qt-peer": k.pc.token }, local: false, pc: true }] : []),
     ...k.others.map((o) => ({ name: o.name, url: o.url, headers: { "x-qt-bridge": o.token }, local: false })),
   ];
 }
@@ -449,14 +466,18 @@ async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
           ? `${who} didn't answer in time`
           : src.local
             ? "NinjaTrader isn't running, or its Quant Terminal add-on is off"
-            : `${src.name} isn't answering (off, asleep, or not sharing its NinjaTrader)`,
+            : src.pc
+              ? "Your PC isn't answering (off or asleep)"
+              : `${src.name} isn't answering (off, asleep, or not sharing its NinjaTrader)`,
         timeout ? "timeout" : e.cause?.code,
       ),
       { unreachable: true, busy: timeout || e.cause?.code === "ECONNRESET" },
     );
   }
-  // 502 and 403 from another computer: its NinjaTrader is off, or the link was turned off
-  if (!(res.status === 502 || res.status === 403)) ntHeard.set(src.url, Date.now());
+  // 502 and 403 from another computer: its NinjaTrader is off, or the link was turned off (404 from
+  // your PC: a version from before it could share its NinjaTrader with the cloud copy)
+  const gone = res.status === 502 || res.status === 403 || (src.pc && res.status === 404);
+  if (!gone) ntHeard.set(src.url, Date.now());
   let j = null;
   try {
     j = await res.json();
@@ -465,7 +486,7 @@ async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
   }
   if (!res.ok)
     throw Object.assign(feedError(`${who} says: ${String(j?.error || `error ${res.status}`).slice(0, 200)}`, res.status), {
-      unreachable: res.status === 502 || res.status === 403,
+      unreachable: gone,
       busy: res.status === 503 || res.status === 504, // the add-on is on, just loading
     });
   return j || {};
@@ -757,6 +778,42 @@ export function removeOtherNinjaTrader(url) {
 
 // For the cloud copy: your PC's list, the cloud copy having no NinjaTrader of its own.
 export const othersForPeer = () => ntCfg()?.others || [];
+
+// The cloud copy reading this PC's NinjaTrader (/api/peer/nt/...), so your phone on the public link
+// is live while the PC is on: this PC's own add-on only, read-only, with this PC's contract pins
+// and history joining, so a chart looks the same on every link. Passes on what the add-on said.
+const PASS_PATHS = new Set(["/health", "/bars", "/quote", "/depth"]);
+export async function passToLocalNinjaTrader(pathname, params) {
+  if (!PASS_PATHS.has(pathname)) return { status: 404, body: { error: "Unknown path" } };
+  const k = ntCfg();
+  const src = ntSources(k).find((s) => s.local);
+  if (!src) return { status: 502, body: { error: "the PC has no NinjaTrader of its own set up" } };
+  const p = { ...params };
+  const pin = p.root && k.contracts?.[String(p.root).toUpperCase()];
+  if (pin && !p.instrument) {
+    p.instrument = String(pin);
+    delete p.root;
+  }
+  if (pathname === "/bars") p.merge = k.merge;
+  let res;
+  try {
+    res = await fetch(`${src.url}${pathname}?${new URLSearchParams(p)}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(NT_BARS_TIMEOUT_MS + 5000),
+    });
+  } catch (e) {
+    if (e.name === "TimeoutError") return { status: 504, body: { error: "NinjaTrader on the PC didn't answer in time" } };
+    return { status: 502, body: { error: "NinjaTrader isn't running on the PC, or its Quant Terminal add-on is off" } };
+  }
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = { error: `NinjaTrader's add-on answered ${res.status}` };
+  }
+  return { status: res.status, body };
+}
 export function adoptOthers(list) {
   const next = otherList(list);
   const raw = rawFeeds();

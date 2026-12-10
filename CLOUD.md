@@ -1,12 +1,12 @@
 # The always-on copy (Google Cloud, free)
 
-A second Quant Terminal on Google Cloud's free server, so my phone still works while my PC is off, with futures about 10 minutes delayed.
+A second Quant Terminal on Google Cloud's free server, so my phone still works while my PC is off. With the public link on it (step 6), it's the one link I use from anywhere: live whenever NinjaTrader is logged in on the PC or the laptop, about 10 minutes delayed when neither is.
 
 ## How it works
 
-- **PC on:** my phone opens the PC's Quant Terminal, live through the bridge. The PC sends my alerts to my phone.
-- **PC off, laptop on:** if I share the laptop's NinjaTrader (see [the bridge guide](quant-terminal/ninjatrader/README.md#ninjatrader-on-the-laptop-too)), the cloud copy is live from it: the top button is green **BRIDGE ON**, and each chart's tag says **Live · cloud copy**.
-- **PC off, no other NinjaTrader on:** the cloud copy uses free delayed data, with the **Delayed · cloud copy** tag. When the PC is back, the phone switches back to it by itself.
+- **Live from whichever NinjaTrader is on, on every link.** The cloud copy reads the PC's NinjaTrader through the PC (over Tailscale, with the two copies' shared key, read-only), and the laptop's if I share it (see [the bridge guide](quant-terminal/ninjatrader/README.md#ninjatrader-on-the-laptop-too)): the PC's first, the laptop's when I'm logged in there instead. The top button is green **BRIDGE ON**, "live from NinjaTrader on your PC" (or the laptop), the same as on the PC's own link.
+- **Neither on** (PC off, or NinjaTrader not logged in anywhere): free data about 10 minutes delayed, **BRIDGE OFF**. Live comes back by itself within seconds of either being on again. The page stays where it is: it no longer jumps to the PC's own link.
+- The people I let in get delayed futures on every link, whatever is on: my CME data stays on my own screens.
 - **Live needs a NinjaTrader that's on.** CME prices come through a NinjaTrader that's open and logged in: the PC's, or the laptop's shared as above. The cloud copy can't sign in to NinjaTrader's data by itself. (`scripts/ninjatrader-api.js` only tests whether my account's API would allow that one day; Quant Terminal doesn't use it.)
 - **Every alert reaches my phone once:** from the PC while it's on, from the cloud copy while it's off. The cloud copy checks the PC every few seconds, and its alerts wait while the PC answers.
 - **The two stay in step:** a change on either reaches the other within seconds, or within a minute of the PC coming back. Whichever was changed last wins.
@@ -65,7 +65,7 @@ It copies the app (not my data folder), links the server and the PC with a secre
 ### 5. Check it
 
 1. Settings > **Alerts to my phone**: add my Discord link (below) and press **Send a test**. Both copies use it.
-2. Turn the PC off (or quit Quant Terminal), and open Quant Terminal on the phone. It switches to the always-on copy by itself (sign in with my usual name and password the first time), with the **Delayed · cloud copy** tag on the charts. Turn the PC back on, and it switches back.
+2. With NinjaTrader logged in on the PC, open the cloud copy's link on the phone (sign in with my usual name and password the first time): **BRIDGE ON**, live from NinjaTrader on your PC. Turn the PC off (or quit Quant Terminal): within seconds it's **BRIDGE OFF**, about 10 minutes delayed (or live from the laptop, if it's shared and logged in). Turn the PC back on, and it's live again.
 3. `node scripts/cloud.js status` on the PC, once it's back on, says the cloud copy's alerts are waiting again.
 
 ### 6. One public link that always opens

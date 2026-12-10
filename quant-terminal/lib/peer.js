@@ -147,6 +147,17 @@ export async function peerAlive() {
   return ok;
 }
 
+// On the cloud copy: where to read your PC's NinjaTrader (through the PC, /api/peer/nt), while the
+// PC answers; null when it doesn't. Whether it answers is checked in the background every 20
+// seconds or so, so a chart never waits on a PC that's off.
+let checking = null;
+export function pcNinjaTrader() {
+  const c = peerConfig();
+  if (c?.role !== "standby") return null;
+  if (Date.now() - alive.at >= ALIVE_MS) checking ??= peerAlive().finally(() => (checking = null));
+  return alive.ok ? { url: `${c.peer}/api/peer/nt`, token: c.token } : null;
+}
+
 // The version the other copy runs (its commit), so the PC can bring the cloud copy its updates:
 // null when it doesn't say (an older copy), undefined when it isn't answering.
 export async function peerBuild() {
