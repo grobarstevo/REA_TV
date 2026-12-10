@@ -1,0 +1,42 @@
+# Quant Terminal's tests on Windows (as on the PC) and Linux (as on the cloud copy), run the way the
+# PC's updates run them (lib/update.js testCheck: a throwaway data folder), so a test that only fails
+# on Windows shows up here before the PC tries the update.
+name: Tests
+on:
+  push:
+    branches: [ccr-4383961c-jlemgm]
+    paths: ["quant-terminal/**", ".github/workflows/tests.yml"]
+  pull_request:
+    paths: ["quant-terminal/**", ".github/workflows/tests.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            node: lts/*
+          - os: ubuntu-latest
+            node: "22"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: quant-terminal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Throwaway data folder
+        run: node -e "require('fs').mkdirSync(process.env.QT_DATA_DIR, { recursive: true })"
+        env:
+          QT_DATA_DIR: ${{ runner.temp }}/qt-data
+      - name: Tests
+        run: npm test -- --test-reporter=spec
+        env:
+          QT_DATA_DIR: ${{ runner.temp }}/qt-data
+          QT_NO_OPEN: "1"
