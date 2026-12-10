@@ -9,8 +9,11 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { frontContract } from "../lib/feeds.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// NQ's front month on the day the tests run (it rolls a week before each quarter's expiry)
+const FRONT = frontContract("NQ");
 const SCRIPT = path.join(here, "..", "scripts", "ninjatrader-api.js");
 const PASSWORD = "pa55-word-NOT-for-output";
 const SECRET = "secret-NOT-for-output";
@@ -94,7 +97,7 @@ server.on("upgrade", (req, sock) => {
         const lv = (p, k) => Array.from({ length: 10 }, (_, i) => ({ price: p + k * i * 0.25, size: 5 + i }));
         event({ e: "md", d: { doms: [{ contractId: 1, timestamp: "2026-12-03T15:00:00Z", bids: lv(21443.5, -1), offers: lv(21443.75, 1) }] } });
       } else if (endpoint === "md/getChart") {
-        assert.equal(symbol, "NQZ6");
+        assert.equal(symbol, FRONT);
         reply({ d: { historicalId: 11, realtimeId: 12 } });
         const bars = Array.from({ length: 10 }, (_, i) => ({ timestamp: `2026-12-03T14:${50 + i}:00Z`, open: 21440, high: 21445, low: 21438, close: 21443, upVolume: 30, downVolume: 20 }));
         event({ e: "chart", d: { charts: [{ id: 11, td: 20261203, bars }] } });
@@ -145,7 +148,7 @@ test("live price, order book and chart bars through the API, with no bridge", { 
   assert.equal(s.sec, SECRET);
   assert.equal(s.appId, "Quant Terminal");
   assert.match(s.deviceId, /^quant-terminal-[0-9a-f]{24}$/);
-  assert.ok(frames.some((f) => f.startsWith("md/subscribeQuote\n") && f.endsWith('{"symbol":"NQZ6"}')));
+  assert.ok(frames.some((f) => f.startsWith("md/subscribeQuote\n") && f.endsWith(`{"symbol":"${FRONT}"}`)));
   // the password and secret never show
   assert.ok(!r.out.includes(PASSWORD) && !r.out.includes(SECRET));
 });
