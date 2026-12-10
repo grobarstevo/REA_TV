@@ -6,18 +6,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { portPair } from "./helpers.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const freePort = () =>
-  new Promise((resolve) => {
-    const s = net.createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-  });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => {
   const end = Date.now() + ms;
@@ -34,15 +27,9 @@ const until = async (fn, ms = 15000) => {
 };
 
 const token = "t".repeat(48);
-const isFree = (port) =>
-  new Promise((resolve) => {
-    const s = net.createServer().once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
-  });
 // the cloud copy on the very next port, as Windows gives them out: the PC starting again mustn't
 // take it (another copy of this folder, with its own data) for itself already running
-const pcPort = await freePort();
-const cloudPort = (await isFree(pcPort + 1)) ? pcPort + 1 : await freePort();
+const [pcPort, cloudPort] = await portPair();
 const dir = (name, role, peerPort) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `qt-peer-${name}-`));
   fs.writeFileSync(path.join(d, "peer.json"), JSON.stringify({ role, peer: `http://127.0.0.1:${peerPort}`, token }));

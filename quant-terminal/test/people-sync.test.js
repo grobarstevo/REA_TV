@@ -6,8 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import net from "node:net";
-import { tidy } from "./helpers.js";
+import { tidy, deadPort } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_PEER_ALLOW_LOCAL = "1";
@@ -17,13 +16,10 @@ const store = await import("../lib/store.js");
 const people = await import("../lib/people.js");
 const peer = await import("../lib/peer.js");
 
-// a port nobody answers on: the other copy, switched off
-const closedPort = await new Promise((resolve) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => {
-    const { port } = s.address();
-    s.close(() => resolve(port));
-  });
-});
+// the other copy, switched off: a port this test holds, so no other test's server can be on it
+const dead = await deadPort();
+const closedPort = dead.port;
+after(() => dead.close());
 const PW = "correct horse battery";
 const clean = (d) => JSON.parse(JSON.stringify(d));
 // a second copy that knows nobody yet: the same module, its list emptied

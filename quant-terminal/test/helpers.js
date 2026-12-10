@@ -23,3 +23,31 @@ export const freePort = () =>
       s.close(() => resolve(port));
     });
   });
+
+// Is this port free here? (A port in a range Windows keeps for itself isn't.)
+export const isFree = (port) =>
+  new Promise((resolve) => {
+    const s = net.createServer().once("error", () => resolve(false));
+    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+  });
+
+// Two free ports side by side, as Windows gives them out, but from 20000 to 29999, which the system
+// never hands out by itself (its own run from 49152). Windows gives ports out in order, so a port
+// next to one it just gave a test may well be the very next one it gives another test running
+// alongside: taking that one would put two tests' servers on the same port.
+export async function portPair() {
+  for (let i = 0; i < 200; i++) {
+    const p = 20000 + Math.floor(Math.random() * 9998);
+    if ((await isFree(p)) && (await isFree(p + 1))) return [p, p + 1];
+  }
+  throw new Error("no two free ports side by side from 20000 to 29999");
+}
+
+// A port that answers nobody: held by this test, so no other test can take it, and every connection
+// is dropped at once (a closed port can take Windows 2 seconds to refuse). close() when done.
+export function deadPort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer((c) => c.destroy()).once("error", reject);
+    s.listen(0, "127.0.0.1", () => resolve({ port: s.address().port, close: () => s.close() }));
+  });
+}

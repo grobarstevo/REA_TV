@@ -86,7 +86,7 @@ test("a second start of the same folder opens the copy already running instead o
   const first = spawn(process.execPath, [server], { env, stdio: "ignore" });
   try {
     let up = false;
-    for (let i = 0; i < 60 && !up; i++) {
+    for (let i = 0; i < 120 && !up; i++) { // up to 30 s: a busy PC runs many tests at once
       await new Promise((r) => setTimeout(r, 250));
       up = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false);
     }
@@ -97,8 +97,8 @@ test("a second start of the same folder opens the copy already running instead o
     const code = await new Promise((r) => second.on("exit", r));
     assert.equal(code, 0);
     assert.match(out, new RegExp(`already running: http://localhost:${port}`));
-    const next = await fetch(`http://127.0.0.1:${port + 1}/api/health`).then(() => true, () => false);
-    assert.equal(next, false, "no second copy on the next port");
+    // and starts nothing (not "is running" on some other port: the next port may hold another test's server)
+    assert.doesNotMatch(out, /is running\n/, "no second copy");
   } finally {
     first.kill();
     await new Promise((r) => first.once("exit", r));
