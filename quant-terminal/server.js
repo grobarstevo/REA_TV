@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
+import zlib from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
@@ -31,6 +32,7 @@ import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
 import { relaunchForProxy, proxyNote } from "./lib/proxy.js";
+import * as datameter from "./lib/datameter.js";
 
 // On the cloud copy, your PC's NinjaTrader is a live source too (read through the PC while it's
 // on), ahead of your other computers', so every link has live futures whenever one of them does.
@@ -66,15 +68,29 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 // inside its own page (to trick a click), and links out don't tell other sites where you came from.
 const SAFE = { "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" };
 
+// Text answers of 1 KB or more go compressed to browsers that take it (all of them do): a chart's
+// history is about 15 times smaller, which keeps the cloud copy within Google's free data.
+const GZIP_MIN = 1024;
+const GZIP_TYPES = /json|text|javascript|svg|csv/;
+const takesGzip = (res) => /\bgzip\b/.test(String(res.req?.headers?.["accept-encoding"] || ""));
+
 function send(res, status, body, headers = {}) {
   const isStr = typeof body === "string" || Buffer.isBuffer(body);
-  res.writeHead(status, {
+  const h = {
     ...SAFE,
     "Content-Type": isStr ? "text/plain; charset=utf-8" : "application/json",
     "Cache-Control": "no-store",
     ...headers,
-  });
-  res.end(isStr ? body : JSON.stringify(body));
+  };
+  let out = isStr ? body : JSON.stringify(body);
+  const size = Buffer.byteLength(out);
+  if (size >= GZIP_MIN && size < 8e6 && !h["Content-Encoding"] && GZIP_TYPES.test(h["Content-Type"]) && takesGzip(res)) {
+    out = zlib.gzipSync(out);
+    h["Content-Encoding"] = "gzip";
+    h.Vary = "Accept-Encoding";
+  }
+  res.writeHead(status, h);
+  res.end(out);
 }
 
 async function readBody(req, limit = 2e6) {
@@ -154,16 +170,29 @@ function serveStatic(res, baseDir, rel) {
   if (!file.startsWith(baseDir + path.sep)) return send(res, 403, "Forbidden");
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, "Not found");
-    res.writeHead(200, {
+    const type = MIME[path.extname(file)] || "application/octet-stream";
+    // Checked each time, but sent again only when the file changed (an update): the phone keeps
+    // the app's files between visits instead of downloading them every time it opens.
+    const tag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const headers = {
       ...SAFE,
-      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
+      "Content-Type": type,
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
       ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
       "Cache-Control": rel.startsWith("vendor/")
         ? "public, max-age=86400"
         : "no-cache",
-    });
-    fs.createReadStream(file).pipe(res);
+      ETag: tag,
+    };
+    if (String(res.req?.headers?.["if-none-match"] || "").split(/\s*,\s*/).includes(tag)) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    const zip = st.size >= GZIP_MIN && GZIP_TYPES.test(type) && takesGzip(res);
+    if (zip) Object.assign(headers, { "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    res.writeHead(200, headers);
+    const stream = fs.createReadStream(file);
+    (zip ? stream.pipe(zlib.createGzip()) : stream).pipe(res);
   });
 }
 
@@ -370,7 +399,7 @@ async function route(req, res, url, p, q, user) {
         platform: process.platform,
         providers: data.health,
         feeds: feeds.configured(),
-        peer: peer.role() ? { role: peer.role(), alertsRunning: alerts.running_ } : null,
+        peer: peer.role() ? { role: peer.role(), alertsRunning: alerts.running_, ...(peer.isStandby() ? { dataSent: datameter.status() } : {}) } : null,
         yahoo: data.yahooAvailable() ? "available" : "rate limited",
         alerts: alerts.list().filter((a) => a.active).length,
       });
@@ -387,7 +416,9 @@ async function route(req, res, url, p, q, user) {
       const build = (await commitNow())?.short || null;
       if (user?.guest) return send(res, 200, { guest: true, build });
       if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
-      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build });
+      // saver: the cloud copy is near Google's free data allowance this month (lib/datameter.js)
+      const saver = peer.isStandby() ? datameter.status().saver : 0;
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, ...(saver ? { saver } : {}) });
     }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
     // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
@@ -661,7 +692,7 @@ async function route(req, res, url, p, q, user) {
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       if (p === "/api/peer/ping")
-        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic() });
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
       // the cloud copy reading this PC's NinjaTrader for your charts there (read-only)
       const ntPass = /^\/api\/peer\/nt(\/(?:health|bars|quote|depth))$/.exec(p);
@@ -968,6 +999,8 @@ if (isMain) {
   if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();
   peer.startPeerSync(() => alerts.reload());
+  // the cloud copy counts what it sends out, to stay within Google's free allowance
+  if (peer.isStandby()) datameter.start();
   relay = ntshare.startRelay();
   // updates by themselves at the futures break, and the cloud copy follows (lib/autoupdate.js)
   updater = autoupdate.autoUpdater({

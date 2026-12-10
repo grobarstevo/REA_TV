@@ -317,10 +317,13 @@ class App {
       return;
     }
     this.bridgeDoubt = false;
+    // the cloud copy near Google's free data allowance this month: live charts refresh less often
+    this.saver = Number(s.saver) || 0;
+    const saving = this.saver ? ` Saving data: on this link, live prices refresh every ${this.saver >= 2 ? 30 : 5} seconds until the 1st, to stay within Google Cloud's free allowance. Your PC's own link is full speed.` : "";
     const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
-      live: ["on", "BRIDGE ON", s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`],
+      live: ["on", "BRIDGE ON", (s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`) + saving],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
       down: ["off", "BRIDGE OFF", s.standby ? "10-minute delay · Bridge disconnected. No NinjaTrader is answering (your PC is off, or NinjaTrader isn't logged in on it or the laptop), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is." : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],

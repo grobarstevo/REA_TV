@@ -15,7 +15,11 @@ A second Quant Terminal on Google Cloud's free server, so my phone still works w
 
 ## Cost
 
-Google's Always Free tier includes one small e2-micro server each month in us-central1, us-west1 or us-east1, with a 30 GB standard disk. It needs a card on file, but stays free within those limits. **Set a $1 budget alert** (step 1), so I hear about it before any charge.
+Google's Always Free tier includes one small e2-micro server each month in us-central1, us-west1 or us-east1, with a 30 GB standard disk, and 1 GB a month of data sent out to the internet. It needs a card on file, but stays free within those limits. **Set a $1 budget alert** (step 1), so I hear about it before any charge.
+
+- **Data sent out** is the one limit use can reach: everything the cloud copy sends (my charts on the public link, friends' charts, its requests to the PC) counts toward the 1 GB. Past it, Google charges about 12 cents a GB.
+- **It stays under it by itself.** Answers go compressed (a chart's history is about 15 times smaller), the phone keeps the app's files between visits, and the cloud copy counts what it sends each month (Pacific time, as Google bills). From 800 MB in a month, live charts on the public link refresh every 5 seconds instead of twice a second, and from 920 MB every 30 seconds, until the 1st; the top button says so. The PC's own link is always full speed.
+- **How much a month:** a live chart left open on the phone uses about 8 MB an hour, so one chart for two hours a day is about 350 MB a month. `node scripts/cloud.js status` on the PC shows this month's total.
 
 ## Setting it up (after the PC and Tailscale work)
 

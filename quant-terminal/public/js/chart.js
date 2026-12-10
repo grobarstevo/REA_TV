@@ -1420,15 +1420,14 @@ export class ChartPane {
   }
 
   poll() {
-    // NinjaTrader runs on this computer, so its charts can refresh twice a second (the last
-    // candle glides between them).
-    const kind = this.provider === "NinjaTrader"
-      ? 500
-      : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(
-            exchange(this.cfg.symbol),
-          )
-        ? 3000
-        : 10000;
+    // NinjaTrader's charts refresh twice a second (the last candle glides between them); every 5,
+    // then 30 seconds on the cloud copy in a month it's near Google's free data allowance (app.saver).
+    const kind = () =>
+      this.provider === "NinjaTrader"
+        ? [500, 5000, 30000][this.app.saver] || 500
+        : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(exchange(this.cfg.symbol))
+          ? 3000
+          : 10000;
     const tick = async () => {
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5, true);
@@ -1445,9 +1444,9 @@ export class ChartPane {
       } catch {
         /* keep trying */
       }
-      this.liveTimer = setTimeout(tick, kind);
+      this.liveTimer = setTimeout(tick, kind());
     };
-    this.liveTimer = setTimeout(tick, kind);
+    this.liveTimer = setTimeout(tick, kind());
   }
 
   stopLive() {

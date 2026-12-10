@@ -277,7 +277,15 @@ async function status() {
   say(`This PC is the ${cfg.role}, linked with ${cfg.peer}`);
   try {
     const h = await (await fetch(`${cfg.peer}/api/health`, { signal: AbortSignal.timeout(5000) })).json();
-    say(`The cloud copy is answering (Quant Terminal ${h.version}). Its alerts are ${h.peer?.alertsRunning ? "running (it can't reach this PC)" : "waiting (this PC has them)"}.`);
+    // the details come with the pair's key (without it the cloud copy only says it's running)
+    const p = cfg.token ? await askCloud(cfg, "/api/peer/ping").catch(() => null) : null;
+    const running = p?.alertsRunning ?? h.peer?.alertsRunning;
+    say(`The cloud copy is answering (Quant Terminal ${h.version}). Its alerts are ${running ? "running (it can't reach this PC)" : "waiting (this PC has them)"}.`);
+    const d = p?.dataSent;
+    if (d?.month)
+      say(
+        `Data it sent out this month (${d.month}, Pacific time): ${Math.round(d.used / 1e6)} MB. Google's free allowance is 1,000 MB a month; from ${Math.round(d.budget / 1e6)} MB its live charts slow to every 5 seconds, then every 30, until the 1st${d.saver ? " (they have, this month)" : ""}.`,
+      );
   } catch {
     say("The cloud copy isn't answering. Is the server running, with Tailscale on?");
   }
