@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { tidy } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-imports-"));
@@ -40,14 +41,14 @@ let server, base;
 const H = { "x-qt": "1" };
 const CUSTOM = fileURLToPath(new URL("../custom/", import.meta.url));
 before(async () => {
-  const s = await start(39000 + Math.floor(Math.random() * 1000));
+  const s = await start(0);
   server = s.server;
   base = `http://127.0.0.1:${s.port}`;
 });
 after(() => {
   server.close();
   for (const f of fs.readdirSync(CUSTOM))
-    if (f.startsWith("signal-test")) fs.rmSync(path.join(CUSTOM, f));
+    if (f.startsWith("signal-test")) tidy(path.join(CUSTOM, f));
 });
 
 test("times: ISO with or without a zone, Unix seconds or milliseconds, dotted dates with a separate time", () => {
@@ -189,7 +190,7 @@ test("a signal becomes a valid indicator: each bar takes the position set by its
   const file = path.join(os.tmpdir(), `qt-signal-${process.pid}.mjs`);
   fs.writeFileSync(file, M.signalIndicatorSource("TEST", s, "test.csv"));
   const def = (await import(pathToFileURL(file).href)).default;
-  fs.rmSync(file);
+  tidy(file);
   validateIndicator(def);
   const bars = minute.slice(0, 30);
   const pos = def.calc(bars).position;

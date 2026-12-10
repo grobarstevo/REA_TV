@@ -36,7 +36,7 @@ async function firstSignIn(name, given, own) {
 const CODE = /^[2-9A-HJKMNP-Z]{4}(-[2-9A-HJKMNP-Z]{4}){3}$/;
 
 before(async () => {
-  const s = await start(39000 + Math.floor(Math.random() * 1000));
+  const s = await start(0);
   server = s.server;
   base = `http://127.0.0.1:${s.port}`;
 });

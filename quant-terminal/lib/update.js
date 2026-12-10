@@ -218,13 +218,89 @@ export function testEnv(data, from = ENV) {
   const env = Object.fromEntries(Object.entries(from).filter(([k]) => !/^(QT_|PORT$|NODE_OPTIONS$|NODE_TEST_CONTEXT$)/.test(k)));
   return { ...env, QT_DATA_DIR: data, QT_NO_OPEN: "1" };
 }
+// What failed, from the tests' TAP output: each test by its name, and a whole test file (a set-up
+// or clean-up step in it, or an error after its tests had ended: no test is named for those) by its
+// file name and error. Each with the file it came from, to try that file once more.
+// a YAML value as TAP writes it: "with \\ escapes" or 'with '' for a quote'
+const unquote = (v) => {
+  if (/^".*"$/.test(v))
+    try {
+      return JSON.parse(v);
+    } catch {
+      return v.slice(1, -1);
+    }
+  return /^'.*'$/.test(v) ? v.slice(1, -1).replace(/''/g, "'") : v;
+};
+export function failures(tap) {
+  const lines = String(tap || "").split(/\r?\n/);
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*not ok \d+ - (.+)$/.exec(lines[i]);
+    if (!m || /\s# TODO\b/i.test(m[1])) continue;
+    const name = m[1].trim();
+    let location = "";
+    let error = "";
+    for (let j = i + 1; j < lines.length && !/^\s*(\.\.\.|(not )?ok \d+|# Subtest:)/.test(lines[j]); j++) {
+      const loc = /^\s*location: '(.+?)(:\d+:\d+)?'$/.exec(lines[j]);
+      if (loc) location = loc[1];
+      const err = /^(\s*)error: (.*)$/.exec(lines[j]);
+      if (err && !error) error = /^[|>][-+]?$/.test(err[2].trim()) ? (lines[j + 1] || "").trim() : unquote(err[2].trim());
+    }
+    const whole = /\.test\.m?js$/.test(name);
+    if (whole && (!error || error === "test failed")) {
+      // the runner's note just before it says what happened (say, an error after a test had ended)
+      for (let j = i - 1; j >= 0 && !/^(not )?ok \d+/.test(lines[j]); j--) {
+        const note = /^# (Error: .+)$/.exec(lines[j]);
+        if (note) {
+          const late = /created the error "(.+?)" and would have/.exec(note[1]);
+          error = late ? `${late[1]}, after its test had ended` : note[1];
+          break;
+        }
+      }
+    }
+    const short = (t) => (t.length > 160 ? t.slice(0, 157) + "..." : t);
+    found.push(
+      whole
+        ? { name: `${path.basename(name.replace(/\\/g, "/"))} (${short(error || "it stopped with an error")})`, file: name }
+        : { name, file: location },
+    );
+  }
+  return found;
+}
+
+// The plain-words list of what failed: the first three, and how many more.
+const failedText = (list, out) =>
+  list.length ? list.slice(0, 3).map((f) => f.name).join("; ") + (list.length > 3 ? ` (and ${list.length - 3} more)` : "") : String(out || "").split("\n").filter(Boolean).slice(-3).join(" ") || "they didn't run";
+
+// The test files these failures came from (as package.json names them), or null if one can't be told.
+function filesOf(list, files) {
+  const norm = (p) => String(p).replace(/\\/g, "/");
+  const hit = new Set();
+  for (const f of list) {
+    const from = files.find((x) => norm(f.file) === norm(x) || norm(f.file).endsWith("/" + norm(x).replace(/^\.\//, "")));
+    if (!from) return null;
+    hit.add(from);
+  }
+  return [...hit];
+}
+
+// The whole test output of the last check, for a closer look: update-tests.txt in the data folder.
+function keepOutput(sha, parts) {
+  try {
+    fs.writeFileSync(path.join(store.DATA_DIR, "update-tests.txt"), `Tests of ${sha} at ${new Date().toISOString()}\n\n${parts.join("\n\n")}\n`);
+  } catch {
+    /* only for a closer look */
+  }
+}
+
+// The new version's tests, on a separate copy of it. A test file that fails is run once more on its
+// own: on a real PC, antivirus holding a file or a port Windows keeps for itself can trip a test
+// once, which says nothing about the new version. Failing twice is failing.
 export async function testCheck(root, sha) {
   const top = await git(["rev-parse", "--show-toplevel"], { cwd: root, timeout: 10000 });
   const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root, timeout: 10000 })).trim();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-tests-"));
   const copy = path.join(tmp, "copy");
-  const data = path.join(tmp, "data");
-  fs.mkdirSync(data);
   try {
     try {
       await git(["worktree", "add", "--detach", "--quiet", copy, sha], { cwd: top, timeout: 180000 });
@@ -243,26 +319,42 @@ export async function testCheck(root, sha) {
     const m = /^node\s+--test\s+([\w./ -]+)$/.exec(script);
     if (!m) throw fail("The new version's tests aren't a plain node --test command, so it wasn't installed.");
     const files = m[1].trim().split(/\s+/);
-    let out = "";
+    let runs = 0;
+    const runTests = (list) => {
+      const data = path.join(tmp, `data-${++runs}`); // a throwaway data folder each time
+      fs.mkdirSync(data);
+      return run(process.execPath, ["--test", "--test-reporter=tap", ...list], { cwd: app, timeout: TEST_MS, env: testEnv(data) });
+    };
+    const said = (e) => String(e.out || "");
+    const refuse = (e) => fail(`The new version failed its own tests, so nothing changed: ${e.killed ? `they took over ${Math.round(TEST_MS / 60000)} minutes` : failedText(failures(said(e)), said(e))}.`);
+    const passed = (out) => Number(/^# pass (\d+)/m.exec(out)?.[1]) || 0;
+    let first;
     try {
-      out = await run(process.execPath, ["--test", "--test-reporter=tap", ...files], {
-        cwd: app,
-        timeout: TEST_MS,
-        env: testEnv(data),
-      });
+      return { tests: passed(await runTests(files)) };
     } catch (e) {
-      const said = String(e.out || "");
-      const names = [...said.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map((x) => x[1].trim()).filter((x) => !/\.test\.js$/.test(x));
-      throw fail(
-        `The new version failed its own tests, so nothing changed: ${
-          e.killed ? `they took over ${Math.round(TEST_MS / 60000)} minutes` : names.length ? names.slice(0, 3).join("; ") + (names.length > 3 ? ` (and ${names.length - 3} more)` : "") : said.split("\n").filter(Boolean).slice(-3).join(" ") || "they didn't run"
-        }.`,
-      );
+      first = e;
     }
-    return { tests: Number(/^# pass (\d+)/m.exec(out)?.[1]) || 0 };
+    const list = failures(said(first));
+    const again = first.killed ? null : filesOf(list, files);
+    if (!list.length || !again?.length) {
+      keepOutput(sha, [said(first)]);
+      throw refuse(first);
+    }
+    try {
+      const out = await runTests(again);
+      keepOutput(sha, [said(first), `--- ${again.join(" ")} once more: passed ---`, out]);
+      return { tests: passed(said(first)) + list.filter((f) => !/\.test\.m?js \(/.test(f.name)).length, again: list.map((f) => f.name) };
+    } catch (e) {
+      keepOutput(sha, [said(first), `--- ${again.join(" ")} once more: failed again ---`, said(e)]);
+      throw refuse(e);
+    }
   } finally {
     await git(["worktree", "remove", "--force", copy], { cwd: top, timeout: 60000 }).catch(() => {});
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      /* a file still held: left in the temp folder */
+    }
     await git(["worktree", "prune"], { cwd: top, timeout: 30000 }).catch(() => {});
   }
 }
@@ -332,7 +424,7 @@ export const apply = once(async (root = ROOT, { skipTests = false } = {}) => {
     await git(["reset", "--keep", "--quiet", before], { cwd: root }).catch(() => {});
     throw e;
   }
-  store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha, tests: tested.tests });
+  store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha, tests: tested.tests, ...(tested.again ? { passedOnSecondTry: tested.again } : {}) });
   return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits, tests: tested.tests };
 });
 

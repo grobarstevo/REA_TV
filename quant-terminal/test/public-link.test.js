@@ -28,7 +28,7 @@ const cookieOf = (token) => people.cookieHeader(token).split(";")[0];
 const login = (name, password, headers) => call("POST", "/api/login", { body: { name, password }, headers });
 
 before(async () => {
-  ({ server } = await start(44000 + Math.floor(Math.random() * 1000)).then((s) => ((base = `http://127.0.0.1:${s.port}`), s)));
+  ({ server } = await start(0).then((s) => ((base = `http://127.0.0.1:${s.port}`), s)));
 });
 after(() => server.close());
 

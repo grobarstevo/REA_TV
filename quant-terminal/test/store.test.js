@@ -8,9 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { tidy } from "./helpers.js";
 
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-store-")));
-after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+after(() => tidy(DATA));
 const store = await import("../lib/store.js");
 const file = (name) => path.join(DATA, `${name}.json`);
 

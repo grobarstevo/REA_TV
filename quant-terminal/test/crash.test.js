@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { tidy } from "./helpers.js";
 
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-crash-")));
 const crash = await import("../lib/crash.js");
@@ -89,4 +90,4 @@ test("on the PC it runs scripts/restart.js; under systemd (the cloud copy) it on
   assert.equal(fs.existsSync(cloud.mark), false);
 });
 
-test.after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+test.after(() => tidy(DATA));

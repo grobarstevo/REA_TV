@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict, restartsItself } from "../scripts/pc.js";
+import { freePort, tidy } from "./helpers.js";
 
 const R = "C:\\Users\\me\\REA_TV";
 const files = (map) => (f) => (f in map ? map[f] : null);
@@ -72,14 +73,14 @@ test("the newest change to the server's code is found", () => {
     fs.utimesSync(path.join(dir, "lib/notes.txt"), new Date("2026-09-01"), new Date("2026-09-01")); // not code
     assert.equal(codeChangedAt(dir), newer.getTime());
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    tidy(dir);
   }
 });
 
 test("a second start of the same folder opens the copy already running instead of running twice", async () => {
   const { spawn } = await import("node:child_process");
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "qt-once-"));
-  const port = 43000 + Math.floor(Math.random() * 1000);
+  const port = await freePort();
   const env = { ...process.env, QT_DATA_DIR: data, PORT: String(port), QT_OFFLINE: "1", QT_NO_OPEN: "1", HOST: "127.0.0.1" };
   const server = fileURLToPath(new URL("../server.js", import.meta.url));
   const first = spawn(process.execPath, [server], { env, stdio: "ignore" });
@@ -101,7 +102,7 @@ test("a second start of the same folder opens the copy already running instead o
   } finally {
     first.kill();
     await new Promise((r) => first.once("exit", r));
-    fs.rmSync(data, { recursive: true, force: true });
+    tidy(data);
   }
 });
 

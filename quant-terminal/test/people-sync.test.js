@@ -7,11 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import net from "node:net";
+import { tidy } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_PEER_ALLOW_LOCAL = "1";
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-people-sync-")));
-after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+after(() => tidy(DATA));
 const store = await import("../lib/store.js");
 const people = await import("../lib/people.js");
 const peer = await import("../lib/peer.js");

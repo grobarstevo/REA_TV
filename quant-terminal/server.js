@@ -833,14 +833,15 @@ export function start(port = START_PORT, tries = 20) {
         if (!res.headersSent) send(res, 500, { error: "Something went wrong on the PC. Try again." });
       });
     });
+    // in use, or (Windows) in a range Windows keeps for itself (Hyper-V, WSL, Docker): the next one
     server.once("error", (e) => {
-      if (e.code === "EADDRINUSE" && tries > 0)
+      if ((e.code === "EADDRINUSE" || e.code === "EACCES") && tries > 0 && port > 0)
         resolve(start(port + 1, tries - 1));
       else reject(e);
     });
     server.listen(port, HOST, () => {
       people.makeLocalKey(); // for this PC's own scripts (stop, launch, remote)
-      resolve({ server, port });
+      resolve({ server, port: server.address().port }); // port 0: the one the system chose
     });
   });
 }

@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tidy } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-data-"));
@@ -127,6 +128,71 @@ test("a version whose tests failed can be installed anyway, by choice, still wit
   await U.apply(PC);
 });
 
+// A test file whose clean-up trips once, as antivirus holding a file can on a real Windows PC.
+const tripsOnce = `import { test, after } from "node:test";
+import fs from "node:fs";
+const mark = new URL("./tripped", import.meta.url);
+test("fine", () => {});
+after(() => {
+  if (fs.existsSync(mark)) return;
+  fs.writeFileSync(mark, "1");
+  const e = new Error("EBUSY: resource busy or locked, rmdir 'C:\\\\Temp\\\\qt-x'");
+  e.code = "EBUSY";
+  throw e;
+});
+`;
+
+test("a test file that trips once is run once more on its own, and the version goes in", async () => {
+  commit(dev, "A test that trips once", {
+    "app/package.json": '{ "type": "module", "scripts": { "test": "node --test test/two.test.js test/once.test.js" } }\n',
+    "app/test/once.test.js": tripsOnce,
+  });
+  const r = await U.apply(PC);
+  assert.equal(head(), git(dev, "rev-parse", "HEAD"));
+  assert.equal(r.tests, 2, "two is two, and fine");
+  assert.deepEqual(store.read("update").passedOnSecondTry, ["once.test.js (EBUSY: resource busy or locked, rmdir 'C:\\Temp\\qt-x')"]);
+  const kept = fs.readFileSync(path.join(process.env.QT_DATA_DIR, "update-tests.txt"), "utf8");
+  assert.match(kept, /test\/once\.test\.js once more: passed/);
+});
+
+test("failing twice is failing, and a whole file is named with its error (not the summary's last lines)", async () => {
+  commit(dev, "A clean-up that always trips", {
+    "app/test/once.test.js": tripsOnce.replace("if (fs.existsSync(mark)) return;\n", ""),
+  });
+  const before = head();
+  await assert.rejects(U.apply(PC), (e) => {
+    assert.match(e.message, /failed its own tests, so nothing changed: once\.test\.js \(EBUSY: resource busy or locked/);
+    assert.doesNotMatch(e.message, /duration_ms/);
+    return true;
+  });
+  assert.equal(head(), before);
+  assert.match(fs.readFileSync(path.join(process.env.QT_DATA_DIR, "update-tests.txt"), "utf8"), /once more: failed again/);
+  commit(dev, "Back to one test file", {
+    "app/package.json": '{ "type": "module", "scripts": { "test": "node --test test/two.test.js" } }\n',
+  });
+  await U.apply(PC);
+});
+
+test("what failed is read from the test output: tests by name, whole files by name and error", () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "tap-"));
+  write(dir, "a.test.js", 'import { test, after } from "node:test";\ntest("adds up", () => { throw new Error("nope"); });\ntest.todo("later", () => { throw new Error("not yet"); });\nafter(() => { throw new Error("EPERM: operation not permitted, unlink \'x\'"); });\n');
+  write(dir, "b.test.js", 'import { test } from "node:test";\ntest("ends early", () => { setTimeout(() => { throw new Error("late boom"); }, 5); });\n');
+  write(dir, "package.json", '{ "type": "module" }\n');
+  let out = "";
+  try {
+    execFileSync(process.execPath, ["--test", "--test-reporter=tap", "a.test.js", "b.test.js"], { cwd: dir, encoding: "utf8", env: U.testEnv(dir), stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    out = e.stdout;
+  }
+  const f = U.failures(out);
+  const names = f.map((x) => x.name);
+  assert.ok(names.includes("adds up"), names.join(" | "));
+  assert.ok(!names.some((n) => /later/.test(n)), "a test marked to do isn't a failure");
+  assert.ok(names.includes("a.test.js (EPERM: operation not permitted, unlink 'x')"), names.join(" | "));
+  assert.ok(names.includes("b.test.js (Error: late boom, after its test had ended)"), names.join(" | "));
+  for (const x of f) assert.match(x.file.replace(/\\/g, "/"), /(^|\/)[ab]\.test\.js$/, "each knows its file");
+});
+
 test("the tests run as npm test runs them: none of this app's own settings come along", () => {
   const env = U.testEnv("/tmp/x", { PATH: "/bin", QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", PORT: "3777", NODE_TEST_CONTEXT: "child", NODE_OPTIONS: "--inspect", HOME: "/h" });
   assert.deepEqual(env, { PATH: "/bin", HOME: "/h", QT_DATA_DIR: "/tmp/x", QT_NO_OPEN: "1" });
@@ -239,4 +305,4 @@ test("QT_GIT names git directly", { skip: process.platform === "win32" }, () => 
   assert.match(r.sha, /^[0-9a-f]{40}$/);
 });
 
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => tidy(tmp));

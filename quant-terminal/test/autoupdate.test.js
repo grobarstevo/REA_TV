@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tidy } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-autoupdate-"));
@@ -183,7 +184,7 @@ test("deployCloud reports what the deploy said when it didn't work", async () =>
   assert.deepEqual(r, { ok: false, text: "1. Packing NOT READY: deploy qt-cloud --auto" });
   fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("READY.");\n');
   assert.deepEqual(await A.deployCloud("qt-cloud", root), { ok: true, text: "" });
-  fs.rmSync(root, { recursive: true, force: true });
+  tidy(root);
 });
 
 // A git pull by hand (or Claude Code's at the start of a session) changes the files under the

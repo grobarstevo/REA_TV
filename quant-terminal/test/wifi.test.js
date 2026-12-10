@@ -24,7 +24,7 @@ const H = { "x-qt": "1", "Content-Type": "application/json" };
 const at = (host, p, opts = {}) => fetch(`http://${host}:${port}${p}`, { redirect: "manual", ...opts, headers: { ...H, ...(opts.headers || {}) } });
 
 before(async () => {
-  ({ server, port } = await start(41000 + Math.floor(Math.random() * 1000)));
+  ({ server, port } = await start(0));
 });
 after(() => server.close());
 

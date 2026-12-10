@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tidy } from "./helpers.js";
 
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-ntaddon-data-"));
 const N = await import("../lib/ntaddon.js");
@@ -113,4 +114,4 @@ test("the practice bridge is left alone", async () => {
   assert.equal(fs.readFileSync(installed, "utf8"), OLD);
 });
 
-test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+test.after(() => tidy(tmp));

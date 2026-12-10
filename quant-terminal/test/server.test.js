@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { freePort } from './helpers.js';
 
 process.env.QT_OFFLINE = '1';
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'qt-test-'));
@@ -11,7 +12,7 @@ const { start } = await import('../server.js');
 let server, base;
 const H = { 'x-qt': '1', 'Content-Type': 'application/json' };
 
-before(async () => { const s = await start(0 || 39000 + Math.floor(Math.random() * 1000)); server = s.server; base = `http://127.0.0.1:${s.port}`; });
+before(async () => { const s = await start(0); server = s.server; base = `http://127.0.0.1:${s.port}`; });
 after(() => server.close());
 
 test('health and the app page load', async () => {
@@ -192,7 +193,7 @@ test('static files cannot escape their folder', async () => {
 
 test('POST /api/shutdown stops a running copy (used by the installer to update)', async () => {
   const { spawn } = await import('node:child_process');
-  const port = 41000 + Math.floor(Math.random() * 1000);
+  const port = await freePort();
   const child = spawn(process.execPath, ['server.js'], { cwd: new URL('..', import.meta.url), env: { ...process.env, PORT: String(port), QT_OFFLINE: '1' }, stdio: 'pipe' });
   const exited = new Promise((r) => child.on('exit', r));
   // Deadlines, not a fixed number of polls: on a busy machine the copy can take several seconds to start.

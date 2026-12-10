@@ -1,6 +1,6 @@
 # Quant Terminal's tests on Windows (as on the PC) and Linux (as on the cloud copy), run the way the
-# PC's updates run them (lib/update.js testCheck: a throwaway data folder), so a test that only fails
-# on Windows shows up here before the PC tries the update.
+# PC's updates run them (lib/update.js testCheck: a throwaway data folder, with Quant Terminal itself
+# running), so a test that only fails on Windows shows up here before the PC tries the update.
 name: Tests
 on:
   push:
@@ -36,6 +36,14 @@ jobs:
         run: mkdir -p "$QT_DATA_DIR"
         env:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
+      # As on the PC, where the update's tests run while Quant Terminal itself is on (port 3777)
+      - name: A copy of Quant Terminal running, as on the PC
+        run: |
+          mkdir -p ../pc-copy ../pc-data
+          cp -r . ../pc-copy/
+          (cd ../pc-copy && QT_DATA_DIR="$PWD/../pc-data" QT_OFFLINE=1 QT_NO_OPEN=1 nohup node server.js > ../pc-copy.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:3777/api/health > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:3777/api/health > /dev/null || { cat ../pc-copy.log; exit 1; }
       - name: Tests
         run: npm test
         env:

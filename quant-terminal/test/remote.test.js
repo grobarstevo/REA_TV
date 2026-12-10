@@ -14,7 +14,7 @@ fs.writeFileSync(path.join(process.env.QT_DATA_DIR, "remote.json"), JSON.stringi
 const { start } = await import("../server.js");
 let server, port;
 before(async () => {
-  const s = await start(40000 + Math.floor(Math.random() * 1000));
+  const s = await start(0);
   server = s.server;
   port = s.port;
 });
