@@ -237,7 +237,8 @@ export function failures(tap) {
   for (let i = 0; i < lines.length; i++) {
     const m = /^\s*not ok \d+ - (.+)$/.exec(lines[i]);
     if (!m || /\s# TODO\b/i.test(m[1])) continue;
-    const name = m[1].trim();
+    // TAP writes \ as \\ and # as \# in a name (a Windows path comes out C:\\Users\\...)
+    const name = m[1].trim().replace(/\\(.)/g, (_, c) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
     let location = "";
     let error = "";
     for (let j = i + 1; j < lines.length && !/^\s*(\.\.\.|(not )?ok \d+|# Subtest:)/.test(lines[j]); j++) {
@@ -273,8 +274,9 @@ const failedText = (list, out) =>
   list.length ? list.slice(0, 3).map((f) => f.name).join("; ") + (list.length > 3 ? ` (and ${list.length - 3} more)` : "") : String(out || "").split("\n").filter(Boolean).slice(-3).join(" ") || "they didn't run";
 
 // The test files these failures came from (as package.json names them), or null if one can't be told.
-function filesOf(list, files) {
-  const norm = (p) => String(p).replace(/\\/g, "/");
+export function filesOf(list, files) {
+  // either slash, and the doubled backslashes TAP writes in a quoted location
+  const norm = (p) => String(p).replace(/[\\/]+/g, "/");
   const hit = new Set();
   for (const f of list) {
     const from = files.find((x) => norm(f.file) === norm(x) || norm(f.file).endsWith("/" + norm(x).replace(/^\.\//, "")));

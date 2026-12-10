@@ -193,6 +193,26 @@ test("what failed is read from the test output: tests by name, whole files by na
   for (const x of f) assert.match(x.file.replace(/\\/g, "/"), /(^|\/)[ab]\.test\.js$/, "each knows its file");
 });
 
+test("on Windows too, where the test output doubles each backslash in a path", () => {
+  const tap = [
+    "not ok 2 - C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\qt-update-tests-x\\\\copy\\\\app\\\\test\\\\once.test.js",
+    "  ---",
+    "  location: 'C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\qt-update-tests-x\\\\copy\\\\app\\\\test\\\\once.test.js:5:1'",
+    "  failureType: 'hookFailed'",
+    `  error: "EBUSY: resource busy or locked, rmdir 'C:\\\\Temp\\\\qt-x'"`,
+    "  ...",
+    "not ok 3 - adds \\# up",
+    "  ---",
+    "  location: 'C:\\\\Users\\\\me\\\\copy\\\\app\\\\test\\\\two.test.js:4:1'",
+    "  error: 'nope'",
+    "  ...",
+  ].join("\r\n");
+  const f = U.failures(tap);
+  assert.deepEqual(f.map((x) => x.name), ["once.test.js (EBUSY: resource busy or locked, rmdir 'C:\\Temp\\qt-x')", "adds # up"]);
+  assert.deepEqual(U.filesOf(f, ["test/two.test.js", "test/once.test.js", "test/three.test.js"]), ["test/once.test.js", "test/two.test.js"]);
+  assert.equal(U.filesOf([{ name: "x", file: "" }], ["test/two.test.js"]), null, "a failure from no known file: no second try");
+});
+
 test("the tests run as npm test runs them: none of this app's own settings come along", () => {
   const env = U.testEnv("/tmp/x", { PATH: "/bin", QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", PORT: "3777", NODE_TEST_CONTEXT: "child", NODE_OPTIONS: "--inspect", HOME: "/h" });
   assert.deepEqual(env, { PATH: "/bin", HOME: "/h", QT_DATA_DIR: "/tmp/x", QT_NO_OPEN: "1" });
