@@ -13,7 +13,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { localHeaders } from "./local-key.js";
+import { localHeaders, answering as allAnswering } from "./local-key.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FIX = process.argv[2] === "fix";
@@ -187,15 +187,9 @@ export function stale(h, head, changedAt) {
 
 async function answering() {
   const found = { mine: [], others: [] };
-  for (let p = FIRST; p < FIRST + 21; p++) {
-    try {
-      const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(10000) })).json();
-      if (h.app !== "quant-terminal") continue;
-      if (same(h.root, ROOT)) found.mine.push({ ...h, port: p });
-      else found.others.push({ port: p, root: h.root || null });
-    } catch {
-      /* nothing here */
-    }
+  for (const { port: p, health: h } of await allAnswering({ timeout: 10000, first: FIRST })) {
+    if (same(h.root, ROOT)) found.mine.push({ ...h, port: p });
+    else found.others.push({ port: p, root: h.root || null });
   }
   return found;
 }

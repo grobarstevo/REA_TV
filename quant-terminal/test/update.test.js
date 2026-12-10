@@ -31,19 +31,20 @@ const commit = (dir, msg, files) => {
   git(dir, "push", "-q", "origin", "HEAD");
 };
 
-// GitHub, the copy where new versions are made, and the PC
+// GitHub, the copy where new versions are made, and the PC. Each clone keeps files exactly as written
+// (Git for Windows turns \n into \r\n by default, and these tests compare what's in the files).
 const hub = path.join(tmp, "hub.git");
 const dev = path.join(tmp, "dev");
 const pc = path.join(tmp, "pc");
 git(tmp, "init", "-q", "--bare", hub);
-git(tmp, "clone", "-q", hub, dev);
+git(tmp, "clone", "-q", "--config", "core.autocrlf=false", hub, dev);
 commit(dev, "First version", {
   "app/package.json": '{ "type": "module" }\n',
   "app/server.js": 'import { two } from "./lib/two.js";\nexport const v = two();\n',
   "app/lib/two.js": "export const two = () => 2;\n",
   "app/public/js/page.js": "console.log('page');\n",
 });
-git(tmp, "clone", "-q", hub, pc);
+git(tmp, "clone", "-q", "--config", "core.autocrlf=false", hub, pc);
 const PC = path.join(pc, "app");
 const head = () => git(pc, "rev-parse", "HEAD");
 
@@ -197,7 +198,7 @@ test("a ZIP install (no git) says what to do once at the PC", async () => {
 
 test("GitHub not answering is said plainly", async () => {
   const lost = path.join(tmp, "lost");
-  git(tmp, "clone", "-q", hub, lost);
+  git(tmp, "clone", "-q", "--config", "core.autocrlf=false", hub, lost);
   git(lost, "remote", "set-url", "origin", path.join(tmp, "no-such-hub.git"));
   const st = await U.check(lost);
   assert.equal(st.ok, false);
@@ -206,7 +207,7 @@ test("GitHub not answering is said plainly", async () => {
 
 test("a PC following some other branch than GitHub's own is told to switch, not that it's up to date", async () => {
   const stray = path.join(tmp, "stray");
-  git(tmp, "clone", "-q", hub, stray);
+  git(tmp, "clone", "-q", "--config", "core.autocrlf=false", hub, stray);
   git(stray, "switch", "-q", "-c", "old");
   git(stray, "push", "-q", "-u", "origin", "old");
   const st = await U.check(stray);

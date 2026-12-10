@@ -843,18 +843,22 @@ export function start(port = START_PORT, tries = 20) {
 }
 
 // This folder's copy, if it's running already (it answers this PC's own key and names this folder).
+// All the ports at once: on Windows a port nobody is on takes about 2 seconds to say so, so one
+// after another kept a restart waiting some 40 seconds.
 async function alreadyRunning() {
   const key = store.read("local-key", {})?.key;
   if (!key) return null;
-  for (let p = START_PORT; p < START_PORT + 21; p++) {
+  const ours = async (p) => {
     try {
       const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: { "x-qt-local": key }, signal: AbortSignal.timeout(5000) })).json();
-      if (h.app === "quant-terminal" && h.root && path.resolve(h.root).toLowerCase() === path.resolve(ROOT).toLowerCase()) return p;
+      return h.app === "quant-terminal" && h.root && path.resolve(h.root).toLowerCase() === path.resolve(ROOT).toLowerCase();
     } catch {
-      /* not here */
+      return false; // not here
     }
-  }
-  return null;
+  };
+  const ports = Array.from({ length: 21 }, (_, i) => START_PORT + i);
+  const found = await Promise.all(ports.map(ours));
+  return ports.find((_, i) => found[i]) ?? null;
 }
 
 const isMain =

@@ -18,12 +18,10 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { SHARE_FILE, RELAY_PORT, HTTPS_PORT, shareConfig, newShareToken, shareCode } from "../lib/ntshare.js";
-import { localHeaders } from "./local-key.js";
+import { localHeaders, myPort } from "./local-key.js";
+import { peerConfig } from "../lib/peer.js";
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const same = (a, b) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
 const say = (...lines) => console.log(lines.join("\n"));
 
@@ -44,18 +42,7 @@ function tailnetName(ts) {
   if (!name.endsWith(".ts.net")) return { error: "Turn on MagicDNS in the Tailscale admin page (DNS tab), then run this again." };
   return { name, host: String(j.Self?.HostName || name.split(".")[0]) };
 }
-async function appPort() {
-  const first = Number(process.env.PORT) || 3777;
-  for (let p = first; p < first + 21; p++) {
-    try {
-      const j = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(5000) })).json();
-      if (j.app === "quant-terminal" && same(j.root, root)) return p;
-    } catch {
-      /* not this port */
-    }
-  }
-  return null;
-}
+const appPort = () => myPort();
 // Ask the Quant Terminal running here to start (or stop) the relay.
 async function tellApp(method) {
   const port = await appPort();
@@ -108,8 +95,16 @@ async function setup() {
     return say(`Tailscale needs one more step:\n${`${r.stdout || ""}${r.stderr || ""}`.trim()}\n\nDo what it says (it may ask you to allow HTTPS for your devices), then run this again.`);
 
   const chk = await relayCheck(shareConfig().token);
+  // On the PC the cloud copy stands in for: the cloud copy is live from it, but only while this PC is on.
+  const onThePC = peerConfig()?.role === "primary";
   say(
     "READY: this computer's NinjaTrader is shared with your other Quant Terminals.",
+    ...(onThePC
+      ? [
+          "This is your PC, so the cloud copy is live from it only while this PC is on. For live prices",
+          "with the PC off, do the same on the laptop (NinjaTrader open and logged in there) and add its code too.",
+        ]
+      : []),
     chk.ninjatrader ? "NinjaTrader is answering here." : `NinjaTrader isn't answering here yet${chk.said ? ` (${chk.said})` : ""}: open it, with the Quant Terminal add-on on. Sharing starts by itself when it's open.`,
     "",
     ...codeLines(ts),

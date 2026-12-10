@@ -6,23 +6,13 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { localHeaders } from "./local-key.js";
+import { myPort } from "./local-key.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const first = Number(process.env.PORT) || 3777;
-const same = (a, b) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
-async function running() {
-  for (let p = first; p < first + 21; p++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(10000) });
-      const j = await r.json();
-      // Only this folder's copy counts; another install on the same port range is left alone.
-      if (j.app === 'quant-terminal' && same(j.root, root)) return p;
-    } catch { /* not this port */ }
-  }
-  return null;
-}
+// Only this folder's copy counts; another install on the same port range is left alone.
+const running = () => myPort({ timeout: 10000, first });
 
 function openBrowser(url) {
   const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];

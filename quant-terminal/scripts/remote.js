@@ -15,12 +15,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { remoteHosts, remotePublic, setRemoteHosts } from "../lib/remote.js";
-import { localHeaders } from "./local-key.js";
+import { localHeaders, myPort } from "./local-key.js";
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const same = (a, b) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 // The Tailscale command line: on the PATH, or where the Windows and Mac apps put it.
 function tailscaleCmd() {
@@ -35,18 +32,7 @@ function tailscaleCmd() {
 }
 const run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
 
-async function appPort() {
-  const first = Number(process.env.PORT) || 3777;
-  for (let p = first; p < first + 21; p++) {
-    try {
-      const j = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(3000) })).json();
-      if (j.app === "quant-terminal" && same(j.root, root)) return p;
-    } catch {
-      /* not this port */
-    }
-  }
-  return null;
-}
+const appPort = () => myPort({ timeout: 3000 });
 
 function tailnetName(ts) {
   const r = run(ts, ["status", "--json"]);

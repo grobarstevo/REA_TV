@@ -7,13 +7,9 @@
 // You type the new password yourself; it isn't shown as you type, and it's never written anywhere
 // but as a scrambled hash. Whoever it's for is signed out everywhere until they use it.
 // It only works on this PC: it needs this folder (the data folder and its key), not a sign-in.
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { localHeaders } from "./local-key.js";
+import { localHeaders, myPort } from "./local-key.js";
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const who = process.argv.slice(2).join(" ").trim();
-const same = (a, b) => !!a && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 if (!process.stdin.isTTY) {
   console.log(
@@ -65,18 +61,7 @@ function ask(question) {
 }
 
 // The running Quant Terminal from this folder, if it's on.
-async function running() {
-  const first = Number(process.env.PORT) || 3777;
-  for (let p = first; p < first + 21; p++) {
-    try {
-      const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: localHeaders(), signal: AbortSignal.timeout(5000) })).json();
-      if (h.app === "quant-terminal" && same(h.root, root)) return p;
-    } catch {
-      /* nothing here */
-    }
-  }
-  return null;
-}
+const running = () => myPort();
 
 const label = who || "you (the owner)";
 const pw = await ask(`New password for ${label} (8 or more characters): `);
