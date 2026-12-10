@@ -9,11 +9,34 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = process.env.QT_DATA_DIR || path.join(root, "data");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// A JSON file's contents; throws if it isn't there or can't be read. Windows can refuse a file for
+// a moment just after it's written (antivirus, the search indexer), and a save that had to write in
+// place (below) can be caught half-written. Either used to read as "nothing saved", and the next
+// save would then write over everything that was in it, so it's asked again for a moment first.
+const BUSY = new Set(["EBUSY", "EPERM", "EACCES"]);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const justChanged = (file) => {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs < 2000;
+  } catch {
+    return false;
+  }
+};
+export function readJson(file) {
+  for (let i = 0; ; i++) {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch (e) {
+      const passing = BUSY.has(e.code) || (e instanceof SyntaxError && justChanged(file));
+      if (!passing || i >= 8) throw e;
+      pause(25);
+    }
+  }
+}
+
 export function read(name, fallback) {
   try {
-    return JSON.parse(
-      fs.readFileSync(path.join(DATA_DIR, `${name}.json`), "utf8"),
-    );
+    return readJson(path.join(DATA_DIR, `${name}.json`));
   } catch {
     return fallback;
   }

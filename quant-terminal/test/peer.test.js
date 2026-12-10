@@ -34,7 +34,15 @@ const until = async (fn, ms = 15000) => {
 };
 
 const token = "t".repeat(48);
-const [pcPort, cloudPort] = [await freePort(), await freePort()];
+const isFree = (port) =>
+  new Promise((resolve) => {
+    const s = net.createServer().once("error", () => resolve(false));
+    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+  });
+// the cloud copy on the very next port, as Windows gives them out: the PC starting again mustn't
+// take it (another copy of this folder, with its own data) for itself already running
+const pcPort = await freePort();
+const cloudPort = (await isFree(pcPort + 1)) ? pcPort + 1 : await freePort();
 const dir = (name, role, peerPort) => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `qt-peer-${name}-`));
   fs.writeFileSync(path.join(d, "peer.json"), JSON.stringify({ role, peer: `http://127.0.0.1:${peerPort}`, token }));

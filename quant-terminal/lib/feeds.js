@@ -33,7 +33,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR } from "./store.js";
+import { DATA_DIR, readJson } from "./store.js";
 import {
   parseTf,
   resample,
@@ -66,8 +66,10 @@ export function feedConfig() {
   if (st.mtimeMs !== memo.mtime) {
     let value = {};
     try {
-      value = JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8")) || {};
+      value = readJson(FEEDS_FILE) || {};
     } catch (e) {
+      // not readable just now (Windows): kept as it was, and asked again next time
+      if (!(e instanceof SyntaxError)) return memo.value;
       console.error(
         `data/feeds.json isn't valid JSON, so your own keys are off: ${e.message}`,
       );
@@ -693,11 +695,14 @@ export function parseShareCode(code) {
   return o;
 }
 
+// The file as it is, for changing part of it: nothing there is {}, but one that can't be read is an
+// error, so a change can't write over your keys with an empty file.
 const rawFeeds = () => {
   try {
-    return JSON.parse(fs.readFileSync(FEEDS_FILE, "utf8")) || {};
-  } catch {
-    return {};
+    return readJson(FEEDS_FILE) || {};
+  } catch (e) {
+    if (e.code === "ENOENT") return {};
+    throw e;
   }
 };
 function writeOthers(change) {

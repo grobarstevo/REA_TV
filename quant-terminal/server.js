@@ -356,6 +356,9 @@ async function route(req, res, url, p, q, user) {
         ok: true,
         app: "quant-terminal",
         root: ROOT,
+        // whether the request carried this copy's own key (its data folder's), so a second start can
+        // tell its own copy from another copy of the same folder with other data (server.js alreadyRunning)
+        sameData: people.isLocal(req),
         version: VERSION,
         commit: (await commitNow())?.short || null,
         started: STARTED,
@@ -844,14 +847,17 @@ export function start(port = START_PORT, tries = 20) {
 
 // This folder's copy, if it's running already (it answers this PC's own key and names this folder).
 // All the ports at once: on Windows a port nobody is on takes about 2 seconds to say so, so one
-// after another kept a restart waiting some 40 seconds.
+// after another kept a restart waiting some 40 seconds. Only a copy that knows this one's key (the
+// same data folder) counts: Windows gives out ports in order, so another copy of this folder with
+// its own data (the tests' "cloud copy") can be on the very next port.
 async function alreadyRunning() {
   const key = store.read("local-key", {})?.key;
   if (!key) return null;
   const ours = async (p) => {
     try {
       const h = await (await fetch(`http://127.0.0.1:${p}/api/health`, { headers: { "x-qt-local": key }, signal: AbortSignal.timeout(5000) })).json();
-      return h.app === "quant-terminal" && h.root && path.resolve(h.root).toLowerCase() === path.resolve(ROOT).toLowerCase();
+      // (sameData: an older copy doesn't say, and counts as before)
+      return h.app === "quant-terminal" && h.root && path.resolve(h.root).toLowerCase() === path.resolve(ROOT).toLowerCase() && h.sameData !== false;
     } catch {
       return false; // not here
     }
