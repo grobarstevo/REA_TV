@@ -312,7 +312,9 @@ const findIn = (env) =>
       { env: { QT_OFFLINE: "1", QT_DATA_DIR: process.env.QT_DATA_DIR, ...env }, encoding: "utf8" },
     ),
   );
-const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+// where git is, asked of the Unix shell: not on Windows, where a PC needn't have one (Git for
+// Windows puts only git itself on the PATH), and these two tests don't run there anyway
+const realGit = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 test("Git that isn't on the PATH is still found, so updates work", { skip: process.platform === "win32" || !["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"].includes(realGit) }, () => {
   const r = findIn({ PATH: "/no-such-folder" });
   assert.equal(r.g, realGit);

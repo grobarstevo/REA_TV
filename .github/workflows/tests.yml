@@ -49,12 +49,23 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3777/api/health > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:3777/api/health > /dev/null || { cat ../pc-copy.log; exit 1; }
       - name: Tests
+        if: ${{ !matrix.busy }}
+        run: npm test
+        env:
+          QT_DATA_DIR: ${{ runner.temp }}/qt-data
+          QT_NO_OPEN: "1"
+      # As on the PC: every test file at once, and no Unix shell (sh) on the PATH, since Git for
+      # Windows puts only git itself there. (GitHub's machine has Git Bash's tools on it.)
+      - name: Tests, as on the PC
+        if: ${{ matrix.busy }}
+        shell: pwsh
         run: |
-          if [ -n "${{ matrix.busy }}" ]; then
-            node --test --test-concurrency=${{ matrix.busy }} $(node -p "require('./package.json').scripts.test.replace(/^node --test /, '')")
-          else
-            npm test
-          fi
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch '\\Git\\(usr\\)?bin|msys|cygwin' }) -join ';'
+          if (Get-Command sh -ErrorAction SilentlyContinue) { throw "sh is still on the PATH: $((Get-Command sh).Source)" }
+          git --version
+          $f = ((Get-Content package.json -Raw | ConvertFrom-Json).scripts.test -replace '^node --test ', '') -split ' '
+          node --test --test-concurrency=${{ matrix.busy }} $f
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
         env:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
           QT_NO_OPEN: "1"
