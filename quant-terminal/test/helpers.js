@@ -24,12 +24,15 @@ export const freePort = () =>
     });
   });
 
-// Is this port free here? (A port in a range Windows keeps for itself isn't.)
-export const isFree = (port) =>
+// Is this port free here, both on 127.0.0.1 (where the tests ask) and on every address (where
+// Quant Terminal listens)? On Windows a program on one doesn't stop another listening on the other,
+// so either alone says too little. (A port in a range Windows keeps for itself isn't free either.)
+const freeOn = (port, host) =>
   new Promise((resolve) => {
     const s = net.createServer().once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+    s.listen(port, host, () => s.close(() => resolve(true)));
   });
+export const isFree = async (port) => (await freeOn(port, "127.0.0.1")) && (await freeOn(port, "0.0.0.0"));
 
 // Two free ports side by side, as Windows gives them out, but from 20000 to 29999, which the system
 // never hands out by itself (its own run from 49152). Windows gives ports out in order, so a port
