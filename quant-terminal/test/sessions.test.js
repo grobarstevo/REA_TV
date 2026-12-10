@@ -121,3 +121,20 @@ test("isMarketOpen respects CME holiday closures and early halts", async () => {
   // Christmas 2026: Dec 25. Closed all day.
   assert.equal(isMarketOpen("CME:NQ1!", new Date("2026-12-25T18:00:00Z")), false, "Christmas Day closed");
 });
+
+// 10 Dec 2026: the chart says "Market closed · opens …" while its market is shut, so a still chart
+// over the break or the weekend doesn't look broken.
+test("nextOpen: CME's daily break, the weekend, Christmas; null while open or for crypto", async () => {
+  const { nextOpen, isMarketOpen } = await import("../public/lib/sessions.js");
+  const ms = (s) => Date.parse(s);
+  // Wednesday 9 Dec 2026, 5:20pm New York (22:20 UTC): the daily break, open again at 6pm (23:00 UTC)
+  assert.equal(isMarketOpen("CME:NQ1!", ms("2026-12-09T22:20:00Z")), false);
+  assert.equal(nextOpen("CME:NQ1!", ms("2026-12-09T22:20:00Z")), ms("2026-12-09T23:00:00Z"));
+  // Saturday 12 Dec: Sunday 6pm New York (23:00 UTC on the 13th)
+  assert.equal(nextOpen("CME:GC1!", ms("2026-12-12T15:00:00Z")), ms("2026-12-13T23:00:00Z"));
+  // Christmas Day 2026 (a Friday): shut all day, and the weekend after, so Sunday the 27th at 6pm
+  assert.equal(nextOpen("CME:ES1!", ms("2026-12-25T15:00:00Z")), ms("2026-12-27T23:00:00Z"));
+  // trading: no note
+  assert.equal(nextOpen("CME:NQ1!", ms("2026-12-09T15:00:00Z")), null);
+  assert.equal(nextOpen("BINANCE:BTCUSDT", ms("2026-12-12T15:00:00Z")), null);
+});

@@ -108,3 +108,23 @@ test("the phone learns where the cloud copy is from the PC, and from the cloud c
   assert.equal((await get(cloudPort, "/api/bridge")).standby, true);
   assert.equal((await get(pcPort, "/api/bridge")).standby, false);
 });
+
+test("your name and password, and the people you add, work on the cloud copy too", async () => {
+  const PW = "correct horse battery";
+  const login = (port, name, password) => fetch(`http://127.0.0.1:${port}/api/login`, { method: "POST", headers: H, body: JSON.stringify({ name, password }) });
+  const ping = () => get(cloudPort, "/api/peer/ping", { "x-qt-peer": token });
+  assert.equal((await ping()).signIn, false);
+  assert.equal((await fetch(`http://127.0.0.1:${pcPort}/api/people/owner`, { method: "PUT", headers: H, body: JSON.stringify({ name: "Stevo", password: PW }) })).status, 200);
+  await until(async () => (await ping()).signIn === true);
+  const r = await login(cloudPort, "Stevo", PW);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("set-cookie") || "", /qt_session=/);
+  // someone you add on the PC can sign in there; once removed, they can't
+  const added = await (await fetch(`http://127.0.0.1:${pcPort}/api/people`, { method: "POST", headers: H, body: JSON.stringify({ name: "Alice", password: PW }) })).json();
+  assert.ok(added.id);
+  await until(async () => (await (await login(cloudPort, "Alice", PW)).json()).mustChange === true);
+  const pcCookie = (await login(pcPort, "Stevo", PW)).headers.get("set-cookie").split(";")[0];
+  assert.equal((await fetch(`http://127.0.0.1:${pcPort}/api/people/${added.id}`, { method: "DELETE", headers: { ...H, Cookie: pcCookie } })).status, 200);
+  await until(async () => (await login(cloudPort, "Alice", PW)).status === 401);
+  assert.equal((await ping()).public, false, "the cloud copy is for your own devices until `cloud.js public`");
+});

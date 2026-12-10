@@ -651,7 +651,8 @@ async function route(req, res, url, p, q, user) {
     if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
-      if (p === "/api/peer/ping") return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null });
+      if (p === "/api/peer/ping")
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic() });
       if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
       if (p === "/api/peer/workspace" && req.method === "PUT") {
         const adopted = peer.adopt(await readBody(req, 20e6));
@@ -880,7 +881,9 @@ if (isMain) {
   // an error nothing caught: logged, and it starts itself again (lib/crash.js)
   crash.guard({ port, root: ROOT });
   // The cloud copy's alerts wait while the PC answers; the two keep each other up to date.
-  alerts.setGate(peer.alertsShouldRun);
+  alerts.setGate(peer.alertsToRun);
+  // a sign-in changed here (someone added, a new password): the cloud copy takes it within seconds
+  people.onChange(() => peer.pushSoon());
   const seeded = alerts.seedMyAlerts();
   if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();

@@ -360,6 +360,17 @@ body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
   pointer-events: auto;
   cursor: help;
 }
+.legend .closed-tag {
+  font-size: 11px;
+  color: var(--muted, #8a8f98);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-left: 6px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: help;
+}
 .legend .ind {
   pointer-events: auto;
   border-radius: 3px;

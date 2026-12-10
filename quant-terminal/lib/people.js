@@ -79,7 +79,24 @@ const readPeople = () => {
   const p = store.read("people", {}) || {};
   return { owner: p.owner || null, people: Array.isArray(p.people) ? p.people : [] };
 };
-const writePeople = (p) => store.write("people", p);
+// Each change is time-stamped per record (`at`), and someone removed is remembered (`removed`) for
+// 180 days, so the PC and the cloud copy can merge their lists (adoptFromPeer below).
+const REMOVED_KEEP_MS = 180 * 24 * 3600 * 1000;
+const withoutAt = (r) => (r ? JSON.stringify({ ...r, at: undefined }) : "");
+const listeners = new Set();
+export const onChange = (fn) => (listeners.add(fn), () => listeners.delete(fn));
+const writePeople = (p) => {
+  const before = store.read("people", {}) || {};
+  const now = Date.now();
+  if (p.owner && withoutAt(p.owner) !== withoutAt(before.owner)) p.owner = { ...p.owner, at: now };
+  const old = new Map((Array.isArray(before.people) ? before.people : []).map((x) => [x.id, x]));
+  p.people = p.people.map((x) => (withoutAt(x) === withoutAt(old.get(x.id)) ? x : { ...x, at: now }));
+  const removed = { ...(before.removed && typeof before.removed === "object" ? before.removed : {}) };
+  for (const id of old.keys()) if (!p.people.some((x) => x.id === id)) removed[id] = now;
+  for (const [id, t] of Object.entries(removed)) if (!(now - Number(t) < REMOVED_KEEP_MS)) delete removed[id];
+  store.write("people", { owner: p.owner, people: p.people, ...(Object.keys(removed).length ? { removed } : {}) });
+  for (const fn of listeners) fn();
+};
 
 // Sign-in is needed once there's anyone besides you.
 export const signInNeeded = () => readPeople().people.length > 0;
@@ -200,6 +217,67 @@ export function removePerson(id) {
   writePeople(p);
   dropSessions((s) => s.user === id);
   return { ok: true };
+}
+
+// ---------- the same sign-ins on your cloud copy (lib/peer.js) ----------
+// So you, and the people you let in, sign in on the always-on cloud copy with the same names and
+// passwords: the list goes both ways with the rest of your workspace, to your other Quant Terminal
+// only (its key, over Tailscale). It holds scrypt hashes, never a password or a recovery code.
+export function forPeer() {
+  const p = store.read("people", {}) || {};
+  return {
+    owner: p.owner || null,
+    people: Array.isArray(p.people) ? p.people : [],
+    removed: p.removed && typeof p.removed === "object" ? p.removed : {},
+  };
+}
+
+const okRecord = (r) => r && typeof r === "object" && typeof r.name === "string" && cleanOk(r.name) && /^[a-f0-9]{32}$/.test(String(r.salt)) && /^[a-f0-9]{128}$/.test(String(r.hash));
+function cleanOk(name) {
+  try {
+    return cleanName(name) === name;
+  } catch {
+    return false;
+  }
+}
+
+// The other copy's list merged into this one, record by record: the later change wins, and someone
+// removed on either side is removed on both. Whoever's password changed there is signed out here too.
+// Returns true when this copy's list changed.
+export function adoptFromPeer(doc) {
+  if (!doc || typeof doc !== "object") return false;
+  const mine = forPeer();
+  const at = (r) => Number(r?.at) || 0;
+  const removed = { ...mine.removed };
+  for (const [id, t] of Object.entries(doc.removed && typeof doc.removed === "object" ? doc.removed : {}))
+    if (/^[a-f0-9]{16}$/.test(id) && Number(t) > (Number(removed[id]) || 0)) removed[id] = Number(t);
+  const out = new Set();
+  let owner = mine.owner;
+  if (okRecord(doc.owner) && (!owner || at(doc.owner) > at(owner))) {
+    if (owner && owner.hash !== doc.owner.hash) out.add("owner");
+    owner = { ...doc.owner };
+  }
+  const byId = new Map(mine.people.map((x) => [x.id, x]));
+  for (const r of Array.isArray(doc.people) ? doc.people : []) {
+    if (!okRecord(r) || !/^[a-f0-9]{16}$/.test(String(r.id))) continue;
+    const have = byId.get(r.id);
+    if (!have || at(r) > at(have)) {
+      if (have && have.hash !== r.hash) out.add(r.id);
+      byId.set(r.id, { ...r });
+    }
+  }
+  // (someone from before the time stamps has none, and stays unless they were removed)
+  for (const [id, r] of byId)
+    if (id in removed && Number(removed[id]) >= at(r)) {
+      byId.delete(id);
+      out.add(id);
+    }
+  const merged = { owner, people: [...byId.values()], removed };
+  if (JSON.stringify(merged) === JSON.stringify(mine)) return false;
+  // as it came: their time stamps kept, so the two lists settle on the same thing
+  store.write("people", { owner, people: merged.people, ...(Object.keys(removed).length ? { removed } : {}) });
+  if (out.size) dropSessions((v) => out.has(v.user));
+  return true;
 }
 
 // ---------- this PC's own scripts ----------

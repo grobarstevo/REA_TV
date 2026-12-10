@@ -53,7 +53,7 @@ How the link is kept safe:
 - Wrong guesses count per name **and** per address: five from one place lock that name for 15 minutes *there*, so a stranger guessing at a friend's name locks out only themselves (25 from all over the internet together lock it on the public link only: at the PC, on the home Wi-Fi and on your own Tailscale you still sign in). One address gets at most 10 tries a minute, so nobody can keep everyone else out.
 - Over the link, even signed in as me, nothing that changes what runs on the PC itself works: my own indicators' code, the sync folder, other NinjaTraders, NinjaTrader sharing, stopping the app. Those work at the PC, on the home Wi-Fi, and over my own Tailscale.
 - The sign-in cookie only travels over HTTPS.
-- The cloud copy is never on the link (it has no sign-in); only the PC is.
+- The link opens only while the PC is on. To have it open always, even with the PC off, move it to the always-on cloud copy: `node scripts/cloud.js public` ([CLOUD.md](CLOUD.md#6-one-public-link-that-always-opens)). It gives a new address to send friends, and everyone signs in there with the same name and password.
 
 `node scripts/remote.js private` closes the link again (my own Tailscale devices keep working); `node scripts/remote.js status` says which it is.
 

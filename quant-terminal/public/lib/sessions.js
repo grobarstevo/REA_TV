@@ -238,6 +238,15 @@ export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) 
   return true;
 }
 
+// When a closed market opens again (ms), or null while it's open (or more than 8 days away).
+// Markets open on the quarter hour, so it steps 15 minutes at a time.
+export function nextOpen(symbol, at = Date.now()) {
+  if (isMarketOpen(symbol, at)) return null;
+  const Q = 15 * 60000;
+  for (let t = Math.ceil((at + 1) / Q) * Q, end = at + 8 * 86400e3; t <= end; t += Q) if (isMarketOpen(symbol, t)) return t;
+  return null;
+}
+
 export function marketStatus(symbol, at = Date.now()) {
   const open = isMarketOpen(symbol, at);
   return { open, label: open ? "Market open" : "Market closed" };

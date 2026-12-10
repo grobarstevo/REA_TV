@@ -377,8 +377,10 @@ async function check(a, symbol, bar, test, i) {
 // One evaluation at a time: the timer and a manual "check now" must not both fire a "once" alert.
 // only(symbol) limits a check to some symbols; the timer uses it for the quick CME checks.
 let running = null;
-export function evaluate(only = null) {
-  running ||= evaluateOnce(only).finally(() => {
+// `who`: whose alerts to check here (the cloud copy checks yours only while your PC is off, and
+// those of the people you let in where your public link is: lib/peer.js alertsToRun).
+export function evaluate(only = null, who = { owner: true, guests: true }) {
+  running ||= evaluateOnce(only, who).finally(() => {
     running = null;
   });
   return running;
@@ -393,8 +395,8 @@ export async function isFastSymbol(symbol) {
   return sessionOf(id) === "cme";
 }
 
-async function evaluateOnce(only) {
-  const active = alerts.filter((a) => a.active);
+async function evaluateOnce(only, who = { owner: true, guests: true }) {
+  const active = alerts.filter((a) => a.active && (a.user ? who.guests : who.owner));
   // each person's watchlists, for alerts on a whole list
   const lists = new Map();
   const listsOf = (user) => {
@@ -465,6 +467,7 @@ async function evaluateOnce(only) {
 
 // Whether the timer's checks run now. The always-on cloud copy sets this so its alerts wait while
 // the PC is up (lib/peer.js); everywhere else they always run.
+// true/false for everyone's alerts, or { owner, guests } for yours and other people's apart
 let gate = async () => true;
 export function setGate(fn) {
   gate = fn;
@@ -479,8 +482,10 @@ export function start(intervalMs = 15000, fastMs = 3000) {
   let n = 0;
   const tick = async () => {
     try {
-      running_ = await gate();
-      if (running_) await evaluate(n % every === 0 ? null : isFastSymbol);
+      const g = await gate();
+      const who = g && typeof g === "object" ? { owner: !!g.owner, guests: !!g.guests } : { owner: !!g, guests: !!g };
+      running_ = who.owner; // yours, for /api/health and `cloud.js status`
+      if (who.owner || who.guests) await evaluate(n % every === 0 ? null : isFastSymbol, who);
     } catch {
       /* next tick */
     }

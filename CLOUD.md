@@ -10,7 +10,8 @@ A second Quant Terminal on Google Cloud's free server, so my phone still works w
 - **PC off (Fallback mode):** if NinjaTrader API credentials are not entered on the cloud server, the phone automatically falls back to delayed public data with the **Delayed · cloud copy** tag. When the PC and NinjaTrader desktop reopen, the phone automatically switches back to the local bridge feed.
 - **Every alert reaches my phone once:** from the PC while it's on, from the cloud copy while it's off. The cloud copy checks the PC every few seconds, and its alerts wait while the PC answers.
 - **The two stay in step:** a change on either reaches the other within seconds, or within a minute of the PC coming back. Whichever was changed last wins.
-- **Private:** only my own devices on my Tailscale network can reach either copy, and the two copies share a secret key between them. My data feed keys stay on the PC.
+- **The same sign-in on both:** my name and password, and the people I let in, work on either copy. The two swap the list (names and scrambled passwords only, never a real password or a recovery code); someone added, removed or given a new password on one is the same on the other within seconds.
+- **Private:** only my own devices on my Tailscale network can reach either copy, unless I move my public link to the cloud copy (step 6). The two copies share a secret key between them. My data feed keys stay on the PC.
 
 ## Cost
 
@@ -64,8 +65,23 @@ It copies the app (not my data folder), links the server and the PC with a secre
 ### 5. Check it
 
 1. Settings > **Alerts to my phone**: add my Discord link (below) and press **Send a test**. Both copies use it.
-2. Turn the PC off (or quit Quant Terminal), and open Quant Terminal on the phone. It switches to the always-on copy by itself, with the **Delayed · cloud copy** tag on the charts. Turn the PC back on, and it switches back.
+2. Turn the PC off (or quit Quant Terminal), and open Quant Terminal on the phone. It switches to the always-on copy by itself (sign in with my usual name and password the first time), with the **Delayed · cloud copy** tag on the charts. Turn the PC back on, and it switches back.
 3. `node scripts/cloud.js status` on the PC, once it's back on, says the cloud copy's alerts are waiting again.
+
+### 6. One public link that always opens
+
+The public link for friends (PHONE.md) lives on the PC, so it doesn't open while the PC is off, asleep or restarting. To put it on the always-on copy instead, once, at the PC:
+
+```
+node scripts/cloud.js public
+```
+
+- It checks the cloud copy already has my sign-in, copies over the charts, watchlists and alerts of the people I let in, opens the cloud copy to the internet (Tailscale Funnel), and closes the PC's own link. The first time, Tailscale prints a link to allow Funnel for that server: open it, say yes, and run the command again.
+- It prints the new address, like `https://qt-cloud.tail1234.ts.net`: that's the one to send friends. The old PC address keeps working on my own devices only.
+- **It always opens:** live while my NinjaTrader is shared with it (`node scripts/share-ninjatrader.js`), delayed otherwise, and each futures chart says **Market closed · opens …** over the daily break, at weekends and on holidays. The people I let in always get delayed futures, as before.
+- Everyone signs in with the same name and password as before. The same safety rules apply as on the PC's link: everything signs in, and nothing over the link changes what runs on the server.
+- The alerts of the people I let in now run on the cloud copy, so each goes out once whether the PC is on or not. Mine still come from the PC while it's on.
+- `node scripts/cloud.js private` puts it back (their charts and alerts come back to the PC), then `node scripts/remote.js public` puts the link on the PC again.
 
 ## Alerts on my phone through Discord
 

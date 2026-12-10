@@ -2,15 +2,14 @@
 
 - **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC is on it). `main` is a stale Dec 6 copy with unrelated history: don't use it.
 - **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book.
-- **PC (Dec 9)**: running the current code, starts with Windows (Startup folder), public link live (`remote.js public`). Add-on 1.1.0 compiled in NinjaTrader and answering.
-- **Completed (Dec 9, Claude, latest)**:
-  - Pin bug: only one tab could stay pinned. `pinTab` in `public/js/app.js` set the flag on the open tab's old record, which `captureView` then replaced; now it reads the record after. Several pinned tabs browser-checked, kept after reload.
-  - ⇄ view-swap button removed (index.html, app.css, app.js `otherView/swapView/lastView`); Tab / Shift+Tab still step through tabs.
-  - `scripts/pc.js`: unknown scheduled tasks now print what they run, when, and their script lines (links/passwords/tokens blanked) so GuardianWatchdog and NinjaGuardian can be judged; a newer add-on is a WAIT line (not FIX) unless NinjaTrader failed to load it by itself.
-  - Audit fixes: `clientAddress` ignores CF-Connecting-IP / X-Real-IP behind Tailscale (they were visitor-made, so a stranger could dodge the per-address limit); 25 wrong tries from the internet lock a name on the public link only, never at home, and the link and home have separate 30/min gates (`lib/people.js`, `server.js` passes `net:` addresses); friends' alert links rechecked when sent (`lib/alerts.js`); no phone long-press callout on tabs.
-  - Live link checked from outside (page loads only): sign-in page only, private routes 401, peer 403, traversal 403, CSP/X-Frame-Options/nosniff set.
-  - pc.js after the PC's run: GuardianWatchdog/NinjaGuardian are the user's NinjaTrader auto-login guardians (NT-Autologin, Pushover): keep them; pc.js no longer lists them ("watchdog" now means only the old `watchdog.ps1`), shows the lines that mention Quant Terminal, blanks `*Key`/`*Token` values and long codes, and an older running copy is WAIT when it restarts itself at the break.
-  - 464 tests pass.
-- **Earlier**: tabs strip at the very top / title bar (WCO), public link via Tailscale Funnel, public-link safety, pc.js, one copy per folder.
-- **Score**: 10/10 (9 Dec), on the user's checks at the PC: bridge through a trading session, alerts, indicators vs TradingView all clean. Recorded in AUDIT.md.
-- **Next Step**: nothing open. Add-on 1.1.0 installed by hand on 9 Dec (setup + F5), `ninjatrader.js check` answers and `pc.js` says "All good". In the installed app, "Hide title bar" (small arrow by the window buttons) once if not done.
+- **PC (Dec 9)**: running the current code, starts with Windows, public link on the PC (`remote.js public`). Add-on 1.1.0 compiled and answering. Dec 9 6:05 PM NY the PC link reset (PC off/asleep/restarting); back by 7:55 PM.
+- **Completed (Dec 10, Claude)**: a public link that opens with the PC off.
+  - Sign-ins sync PC ↔ cloud copy (`lib/people.js` `forPeer`/`adoptFromPeer`: per-record `at` stamps, `removed` tombstones kept 180 days, a changed hash or a removal drops that person's sessions; `lib/peer.js` workspace carries `people`). Before this the cloud copy had no accounts, so nobody could sign in there with the PC off.
+  - `scripts/cloud.js public|private`: Funnel on the cloud copy (its data/remote.json `public:true`), guests' `data/people/` folders copied over (service restarted), the PC's own link goes private, the PC's peer.json gets `cloudPublic`. `deploy` keeps whichever mode is set.
+  - Guests' alerts run on whichever copy has the public link (`peer.alertsToRun` → `{owner, guests}` gate in `lib/alerts.js`).
+  - "Market closed · opens …" tag in each futures chart's legend (`sessions.js nextOpen`, `chart.js closedNote`), browser-checked.
+  - `/api/peer/ping` also says `signIn` and `public`. CLOUD.md step 6, PHONE.md, README. 478 tests pass (new: `test/people-sync.test.js`, two-server sign-in in `test/peer.test.js`).
+- **Earlier (Dec 9)**: several pinned tabs, ⇄ swap removed, pc.js task details, audit fixes for the public link.
+- **Score**: 10/10 (9 Dec), on the user's checks at the PC. Recorded in AUDIT.md.
+- **Next Step** (user, at the PC, once it has this version): `node C:\Users\kezma\REA_TV\quant-terminal\scripts\cloud.js status`. If the cloud copy answers: `cloud.js deploy`, wait a minute, `cloud.js public`, send friends the printed address. If not set up: CLOUD.md steps 1–4 first.
+- **Optional**: pc.js check for the Windows sleep setting and last sleep/boot, to explain PC-link outages.

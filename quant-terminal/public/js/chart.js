@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf, wallTime, anchorOf, barEnd } from "../lib/sessions.js";
+import { sessionOf, wallTime, anchorOf, barEnd, isMarketOpen, nextOpen } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -189,6 +189,9 @@ export class ChartPane {
       this.updateCountdown();
       this.updateClock();
       this.updateLiveClock();
+      // the market closing or opening again changes the legend's "Market closed" note
+      const closed = this.closedNote();
+      if (closed !== this.closedShown) this.updateLegend();
     }, 500);
     this.updateLiveClock();
     el.addEventListener("mousedown", () => app.setActive(this), true);
@@ -1011,6 +1014,27 @@ export class ChartPane {
       this.app.syncCrosshair(this, p);
   }
 
+  // "Market closed · opens Sun 6:00 PM" while this chart's market is shut, or "" while it trades.
+  // Worked out once a minute (and again when the symbol changes).
+  closedNote(now = Date.now()) {
+    const minute = Math.floor(now / 60000);
+    const m = this.closedMemo;
+    if (m && m.minute === minute && m.symbol === this.cfg.symbol) return m.text;
+    let text = "";
+    try {
+      if (!isMarketOpen(this.cfg.symbol, now)) {
+        const at = nextOpen(this.cfg.symbol, now);
+        const sameDay = at && new Date(at).toDateString() === new Date(now).toDateString();
+        const when = at ? new Intl.DateTimeFormat(undefined, { ...(sameDay ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }).format(at) : "";
+        text = when ? `Market closed · opens ${when}` : "Market closed";
+      }
+    } catch {
+      text = "";
+    }
+    this.closedMemo = { minute, symbol: this.cfg.symbol, text };
+    return text;
+  }
+
   updateLegend(index = null) {
     const n = this.shown.length;
     const i = index ?? n - 1;
@@ -1021,6 +1045,10 @@ export class ChartPane {
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf}`;
     const tip = [...(this.notes || []), "Click to change the symbol"].join("\n");
     let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span>${delayed ? `<span class="delayed-tag" title="${esc(tip)}">delayed</span>` : ""}`;
+    // While the market is shut (CME's 5 to 6pm New York break, the weekend, holidays), the chart
+    // says so and when it opens again (this device's time), so a still chart doesn't look broken.
+    const closed = (this.closedShown = this.closedNote());
+    if (closed) html += `<span class="closed-tag" title="No trading right now, so the chart stays still until then">${esc(closed)}</span>`;
     html += "</div>";
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.

@@ -19,6 +19,8 @@ import path from "node:path";
 import { DATA_DIR } from "./store.js";
 import * as store from "./store.js";
 import { othersForPeer, adoptOthers } from "./feeds.js";
+import * as people from "./people.js";
+import { remotePublic } from "./remote.js";
 
 export const PEER_FILE = path.join(DATA_DIR, "peer.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
@@ -41,7 +43,8 @@ export function peerConfig() {
       const url = String(j.peer || "").replace(/\/+$/, "").toLowerCase();
       const okUrl = TS_URL.test(url) || (process.env.QT_PEER_ALLOW_LOCAL === "1" && LOCAL_URL.test(url));
       if (["primary", "standby"].includes(j.role) && okUrl && typeof j.token === "string" && j.token.length >= 32)
-        value = { role: j.role, peer: url, token: j.token };
+        // cloudPublic (the PC's file): the public link is on the cloud copy (scripts/cloud.js public)
+        value = { role: j.role, peer: url, token: j.token, cloudPublic: j.role === "primary" && j.cloudPublic === true };
       else console.error("data/peer.json needs a role (primary or standby), a Tailscale https address and a token, so the cloud link is off");
     } catch (e) {
       console.error(`data/peer.json isn't valid JSON, so the cloud link is off: ${e.message}`);
@@ -82,15 +85,20 @@ export function workspace() {
     notify: store.read("notify", {}),
     // the PC's list of NinjaTrader on your other computers, for the cloud copy to use while it's off
     ...(role() === "primary" ? { ntOthers: othersForPeer() } : {}),
+    // who can sign in (scrypt hashes only), so the same names and passwords work on both copies
+    people: people.forPeer(),
   };
 }
 
-// Take the other side's workspace if it's newer than ours. Returns true when it was taken.
+// Take the other side's workspace if it's newer than ours, and merge its sign-ins. Returns true when
+// either changed anything here.
 export function adopt(doc) {
   if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
   if (isStandby() && Array.isArray(doc.ntOthers)) adoptOthers(doc.ntOthers); // whatever the time stamps say
+  // merged record by record, whatever the workspace's time stamp
+  const peopleChanged = doc.people ? people.adoptFromPeer(doc.people) : false;
   const mine = Number(store.read("state", {}).savedAt) || 0;
-  if (!(Number(doc.savedAt) > mine)) return false;
+  if (!(Number(doc.savedAt) > mine)) return peopleChanged;
   store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) });
   if (Array.isArray(doc.alerts)) store.write("alerts", doc.alerts);
   if (doc.notify && typeof doc.notify === "object") store.write("notify", doc.notify);
@@ -140,6 +148,15 @@ export async function peerBuild() {
 export async function alertsShouldRun() {
   if (!isStandby()) return true;
   return !(await peerAlive());
+}
+
+// Whose alerts run on this copy: yours as above; those of the people you let in on whichever copy has
+// the public link, where they use Quant Terminal (on the PC unless `cloud.js public` moved it), so
+// each of theirs is sent once whether the PC is on or not.
+export async function alertsToRun() {
+  const c = peerConfig();
+  const guests = !c ? true : c.role === "standby" ? remotePublic() : !c.cloudPublic;
+  return { owner: await alertsShouldRun(), guests };
 }
 
 let pushTimer = null;
