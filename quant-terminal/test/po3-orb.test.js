@@ -56,3 +56,36 @@ test("the ORB carries on until the next one, and labels its lines on the price s
   const def = INDICATORS.find((d) => d.id === "orbny");
   assert.deepEqual(def.outputs.map((o) => [o.label, o.axisLabel]), [["ORB High", true], ["ORB Low", true]]);
 });
+
+// 5-minute NQ bars over a CME evening: the 5pm to 6pm New York break leaves an hour's gap.
+const withBreak = () => {
+  const out = [];
+  // Tuesday 1 Dec 2026, 4:50pm and 4:55pm New York (21:50, 21:55 UTC), then from 6pm (23:00 UTC) to Wednesday 11am
+  for (const t of ["2026-12-01T21:50:00", "2026-12-01T21:55:00"]) out.push(bar(utc(t), 100, 101, 99, 100));
+  for (let t = utc("2026-12-01T23:00:00"); t < utc("2026-12-02T16:00:00"); t += 300) out.push(bar(t, 100, t === utc("2026-12-02T14:35:00") ? 110 : 101, 99, 100));
+  return out;
+};
+
+test("a chart whose first bars straddle the daily break still gets its ORB", () => {
+  const bars = withBreak();
+  assert.ok(bars[1].time - bars[0].time === 300 && bars[2].time - bars[1].time > 900, "the gap is where the chart's history starts");
+  const r = compute("orbny", bars.slice(1), {}); // history starting just before the break
+  const i = bars.slice(1).findIndex((b) => b.time === utc("2026-12-02T14:45:00"));
+  assert.equal(r.high[i], 110, "9:30 to 9:45 New York, the 9:35 bar's high included");
+});
+
+test("the ORB says so on charts that can't show exactly 9:30 to 9:45", () => {
+  const every = (sec) => Array.from({ length: 200 }, (_, i) => bar(utc("2026-12-02T12:00:00") + i * sec, 100, 101, 99, 100));
+  assert.throws(() => compute("orbny", every(1800), {}), /15 minutes or less/);
+  assert.throws(() => compute("orbny", every(600), {}), /fit 9:30 to 9:45 exactly/);
+  assert.throws(() => compute("orbny", every(120), {}), /fit 9:30 to 9:45 exactly/);
+  for (const sec of [60, 180, 300, 900]) assert.doesNotThrow(() => compute("orbny", every(sec), {}), `${sec / 60} minutes`);
+});
+
+test("the ORB is the same whatever time zone the computer is set to", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const here = JSON.stringify(compute("orbny", withBreak(), {}));
+  const script = `import("${new URL("../public/lib/indicators.js", import.meta.url).href}").then(({ compute }) => process.stdout.write(JSON.stringify(compute("orbny", ${JSON.stringify(withBreak())}, {}))))`;
+  for (const TZ of ["Asia/Tokyo", "Europe/Belgrade", "America/Los_Angeles", "UTC"])
+    assert.equal(execFileSync(process.execPath, ["-e", script], { env: { ...process.env, TZ }, encoding: "utf8" }), here, TZ);
+});

@@ -371,6 +371,11 @@ body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
   pointer-events: auto;
   cursor: help;
 }
+/* while Replay or a drawing tool waits for a click on the chart, nothing over the candles takes it */
+body.picking .legend *,
+body.picking .cloud-tag {
+  pointer-events: none !important;
+}
 .legend .ind {
   pointer-events: auto;
   border-radius: 3px;

@@ -751,6 +751,20 @@ export function htfCandles(bars, tf = "1D", count = 1) {
 // The New York stock exchange's opening range: always 9:30 to 9:45 New York time (8:30 to 8:45
 // Chicago), whatever the chart's time zone, daylight saving included. Each bar gets the range of the
 // latest one that has finished, until the next one forms. NaN before the first.
+// A time-based chart's bar size in seconds: the smallest gap between bars, which most gaps share (the
+// first two bars can straddle the daily break or a weekend, so they alone can't say). 0 when the bars
+// come at uneven times (tick, volume and range bars), or there are too few to tell.
+export function barStep(bars) {
+  const gaps = [];
+  for (let i = 1; i < Math.min(bars.length, 400); i++) {
+    const g = bars[i].time - bars[i - 1].time;
+    if (g > 0) gaps.push(g);
+  }
+  if (!gaps.length) return 0;
+  const step = Math.min(...gaps);
+  return gaps.filter((g) => g === step).length >= gaps.length / 2 ? step : 0;
+}
+
 export function nyOpeningRange(bars, minutes = 15) {
   const high = new Array(bars.length).fill(N),
     low = new Array(bars.length).fill(N),
@@ -972,8 +986,10 @@ export const INDICATORS = [
       line("low", "ORB Low", "#ff5252", { lineWidth: 2, axisLabel: true }),
     ],
     calc: (bars) => {
-      if (bars.length > 1 && bars[1].time - bars[0].time > 900)
-        throw new Error("The ORB needs a chart of 15 minutes or less");
+      const step = barStep(bars);
+      if (step > 900) throw new Error("The ORB needs a chart of 15 minutes or less");
+      // bars that don't fit 9:30 to 9:45 exactly (2 or 10 minutes) would stretch the range past 9:45
+      if (step && 900 % step) throw new Error("The ORB needs bars that fit 9:30 to 9:45 exactly: 1, 3, 5 or 15 minutes");
       return nyOpeningRange(bars, 15);
     },
   },

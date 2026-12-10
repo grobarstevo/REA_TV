@@ -1271,6 +1271,9 @@ class App {
     }
     for (const p of this.panes) p.setInteractive(tool === "cursor");
     document.body.style.cursor = tool === "cursor" ? "" : "crosshair";
+    // a tool that waits for a click on the chart (Replay's start bar, a drawing): the indicator list
+    // and the tags over the candles let it through, or a click on them would do nothing
+    document.body.classList.toggle("picking", tool !== "cursor");
   }
 
   // ---------- modals ----------
