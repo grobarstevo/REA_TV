@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DATA_DIR } from "./store.js";
+import { DATA_DIR, mayHaveChanged } from "./store.js";
 import * as store from "./store.js";
 import { othersForPeer, adoptOthers } from "./feeds.js";
 import * as people from "./people.js";
@@ -36,7 +36,7 @@ export function peerConfig() {
   } catch {
     return null;
   }
-  if (st.mtimeMs !== memo.mtime) {
+  if (mayHaveChanged(st, memo)) {
     let value = null;
     try {
       const j = JSON.parse(fs.readFileSync(PEER_FILE, "utf8")) || {};
@@ -49,7 +49,7 @@ export function peerConfig() {
     } catch (e) {
       console.error(`data/peer.json isn't valid JSON, so the cloud link is off: ${e.message}`);
     }
-    memo = { mtime: st.mtimeMs, value };
+    memo = { mtime: st.mtimeMs, size: st.size, value };
   }
   return memo.value;
 }

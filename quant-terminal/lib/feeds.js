@@ -33,7 +33,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR, readJson } from "./store.js";
+import { DATA_DIR, readJson, mayHaveChanged } from "./store.js";
 import {
   parseTf,
   resample,
@@ -63,7 +63,7 @@ export function feedConfig() {
   } catch {
     return {};
   }
-  if (st.mtimeMs !== memo.mtime) {
+  if (mayHaveChanged(st, memo)) {
     let value = {};
     try {
       value = readJson(FEEDS_FILE) || {};
@@ -74,7 +74,7 @@ export function feedConfig() {
         `data/feeds.json isn't valid JSON, so your own keys are off: ${e.message}`,
       );
     }
-    memo = { mtime: st.mtimeMs, value };
+    memo = { mtime: st.mtimeMs, size: st.size, value };
   }
   return memo.value;
 }

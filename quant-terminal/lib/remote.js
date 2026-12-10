@@ -9,7 +9,7 @@
 // `node scripts/remote.js setup` / `public` write it. Only Tailscale names (ending in .ts.net) count.
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR } from "./store.js";
+import { DATA_DIR, mayHaveChanged } from "./store.js";
 
 export const REMOTE_FILE = path.join(DATA_DIR, "remote.json");
 const TS_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
@@ -22,7 +22,7 @@ function read() {
   } catch {
     return { hosts: [], public: false };
   }
-  if (st.mtimeMs !== memo.mtime) {
+  if (mayHaveChanged(st, memo)) {
     let hosts = [];
     let pub = false;
     try {
@@ -34,7 +34,7 @@ function read() {
     } catch (e) {
       console.error(`data/remote.json isn't valid JSON, so remote access is off: ${e.message}`);
     }
-    memo = { mtime: st.mtimeMs, hosts, public: pub && hosts.length > 0 };
+    memo = { mtime: st.mtimeMs, size: st.size, hosts, public: pub && hosts.length > 0 };
   }
   return memo;
 }

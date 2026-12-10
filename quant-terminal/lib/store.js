@@ -34,6 +34,11 @@ export function readJson(file) {
   }
 }
 
+// For settings kept in memory until their file changes: whether it may have. On Windows a file's
+// time moves in steps of about 15 ms, so two saves close together can leave the same time; a file
+// changed in the last 2 seconds is read again whatever its time says.
+export const mayHaveChanged = (st, memo) => st.mtimeMs !== memo.mtime || st.size !== memo.size || Date.now() - st.mtimeMs < 2000;
+
 export function read(name, fallback) {
   try {
     return readJson(path.join(DATA_DIR, `${name}.json`));

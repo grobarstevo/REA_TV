@@ -80,3 +80,22 @@ test("the public link is on only when said so, and only with a Tailscale name to
     fs.writeFileSync(R.REMOTE_FILE, was);
   }
 });
+
+test("a change saved within the same instant as the last is still seen (Windows file times move in ~15 ms steps)", async () => {
+  const R = await import("../lib/remote.js");
+  const was = fs.readFileSync(R.REMOTE_FILE, "utf8");
+  // both saves get the very same file time, as two saves close together can on Windows
+  const same = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const save = (o) => {
+    fs.writeFileSync(R.REMOTE_FILE, JSON.stringify(o));
+    fs.utimesSync(R.REMOTE_FILE, same, same);
+  };
+  try {
+    save({ hosts: ["trading-pc.tail1234.ts.net"], public: true });
+    assert.equal(R.remotePublic(), true);
+    save({ hosts: ["trading-pc.tail1234.ts.net"], public: false });
+    assert.equal(R.remotePublic(), false);
+  } finally {
+    fs.writeFileSync(R.REMOTE_FILE, was);
+  }
+});
