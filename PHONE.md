@@ -14,7 +14,7 @@ Until I turn on the public link (below), nothing is put on the internet: only de
 
 - **App Store or Play Store app:** needs developer accounts, fees and reviews, and would show the same screens.
 - **A website (Netlify or similar):** would be public, and live CME data can't go on a public site. The bridge and alerts live on the PC anyway.
-- **What we use instead:** Chrome installs Quant Terminal as an app (a PWA). It gets an icon on the home screen, opens full-screen with no address bar, and updates itself whenever the PC's copy is updated.
+- **What we use instead:** Chrome installs Quant Terminal as an app (a PWA). It gets an icon on the home screen, opens full-screen with no address bar, and updates itself whenever Quant Terminal is updated.
 
 ## Setting it up (after the PC install works)
 
@@ -73,9 +73,9 @@ At home the phone can also open `http://192.168.86.186:3777` (the PC's address o
 
 ### Updating from the phone
 
-Settings > **Updates** (only on my own sign-in). It shows what the PC runs and what's new on GitHub, with **Update now**. The PC has to be on.
+Settings > **Updates** (only on my own sign-in). The same page on every device and link (the PC's own link, the public link, the phone, the laptop): what's running now and whether a newer version is on GitHub, with **Update now**. The PC does the update (it keeps the copy from GitHub), so it has to be on; from the public link the page asks the PC, and if the PC is off it says updates wait until it's back. Right after the PC restarts on the new version it brings the cloud copy (the public link) to the same version, a minute or two later, so everything runs one version. If the two ever differ, the page says so and **Update now** brings the other one along.
 
-- **Updates install by themselves** (the switch at the top, on unless I turn it off), only while futures are closed so nothing restarts while I trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. I get a Discord message after each one, sent by the new version once it's running (or saying it went back, and why). The cloud copy is brought along in the same hours.
+- **Updates install by themselves** (the switch at the top, on unless I turn it off), only while futures are closed so nothing restarts while I trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. I get a Discord message after each one, sent by the new version once it's running (or saying it went back, and why). The cloud copy follows right after.
 - **Every update runs the new version's own tests first** (400-odd of them, on a separate copy, about a minute on the PC). A test file that fails is run once more on its own first, so a one-off hiccup on the PC (antivirus holding a file for a moment, a port Windows keeps for itself) doesn't stop an update. If it fails again, nothing changes, the page and Discord say which test or file and why, and the automatic one waits for a newer version. The whole test output is kept in `quant-terminal\data\update-tests.txt`. **Install anyway, without the tests** appears then, for when I know why (say, a test that only fails on the PC).
 - Then it checks the new version starts, and restarts Quant Terminal on the PC. If the new version won't start, the PC goes back to the one before by itself and says so. **Go back to the version before** undoes the last update by hand.
 - It never overwrites files changed on the PC; it stops and says which.

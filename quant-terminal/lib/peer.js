@@ -118,6 +118,20 @@ async function peerFetch(pathname, { method = "GET", body, timeout = 5000 } = {}
   return res.json();
 }
 
+// A request to the other copy that passes on what it said, error or not: { status, body }. Throws
+// only when it doesn't answer. (The cloud copy's Updates page asks the PC this way.)
+export async function ask(pathname, { method = "GET", body, timeout = 10000 } = {}) {
+  const c = peerConfig();
+  if (!c) throw new Error("No cloud link set up");
+  const res = await fetch(`${c.peer}${pathname}`, {
+    method,
+    headers: { "x-qt": "1", "x-qt-peer": c.token, ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeout),
+  });
+  return { status: res.status, body: await res.json().catch(() => ({})) };
+}
+
 // Is the other side answering? Asked by the standby's alert loop, so the answer is kept a while.
 let alive = { at: 0, ok: false };
 export async function peerAlive() {

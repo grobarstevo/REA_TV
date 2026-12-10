@@ -657,6 +657,13 @@ async function route(req, res, url, p, q, user) {
       if (p === "/api/peer/ping")
         return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic() });
       if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
+      // the cloud copy's Updates page, asking the PC (updateViaPc)
+      if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus());
+      if (p === "/api/peer/update" && req.method === "POST") {
+        const { action, skipTests, on } = await readBody(req);
+        if (!["update", "undo", "auto"].includes(action)) return send(res, 400, { error: "Unknown update action" });
+        return updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
+      }
       if (p === "/api/peer/workspace" && req.method === "PUT") {
         const adopted = peer.adopt(await readBody(req, 20e6));
         if (adopted) {
@@ -775,15 +782,15 @@ async function route(req, res, url, p, q, user) {
       fs.rmSync(path.join(CUSTOM, file), { force: true });
       return send(res, 200, { ok: true });
     }
-    // Settings > Updates: what's new on GitHub, update to it, or go back a version. Both restart
-    // the app on the same port (scripts/restart.js), so the page reloads on its own.
-    if (p === "/api/update" && req.method === "GET") return send(res, 200, { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() });
-    if (p === "/api/update/auto" && req.method === "POST") return send(res, 200, autoupdate.setOn((await readBody(req)).on));
-    if ((p === "/api/update" || p === "/api/update/undo") && req.method === "POST") {
-      const done = p === "/api/update" ? await update.apply(undefined, { skipTests: q.skipTests === "1" }) : await update.undo();
-      send(res, 200, { ok: true, ...done, restarting: true });
-      update.restart(req.socket.localPort);
-      return;
+    // Settings > Updates, the same on any device and either link: what's new on GitHub, update to
+    // it, or go back a version. The PC (a git copy) does it and restarts (scripts/restart.js), then
+    // brings the cloud copy to the same version; on the cloud copy the page's requests go to the PC.
+    const updateAction = { "GET /api/update": "status", "POST /api/update": "update", "POST /api/update/undo": "undo", "POST /api/update/auto": "auto" }[`${req.method} ${p}`];
+    if (updateAction) {
+      const body = updateAction === "auto" ? { on: (await readBody(req)).on } : updateAction === "update" ? { skipTests: q.skipTests === "1" } : {};
+      if (peer.isStandby()) return updateViaPc(res, updateAction, body);
+      if (updateAction === "status") return send(res, 200, await updateStatus());
+      return updateDo(res, updateAction, body, req.socket.localPort);
     }
     if (p === "/api/shutdown" && req.method === "POST") {
       // Lets the installer stop a running copy before updating it, on any OS.
@@ -803,6 +810,56 @@ async function route(req, res, url, p, q, user) {
 
 // The relay sharing this computer's NinjaTrader, when it does (lib/ntshare.js).
 let relay = null;
+// Updates by themselves, and bringing the cloud copy along (lib/autoupdate.js), when running.
+let updater = null;
+
+// What the Updates page shows. On the PC, also the cloud copy's version, so the page gives one
+// answer for both: { on: false } when it isn't answering.
+async function updateStatus() {
+  const st = { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() };
+  if (peer.role() === "primary") {
+    const b = await peer.peerBuild();
+    st.cloud = b === undefined ? { on: false } : { on: true, sha: b };
+  }
+  return st;
+}
+
+// Update now, Go back, or the switch for updates by themselves, done here (on the PC).
+async function updateDo(res, action, { skipTests = false, on } = {}, port) {
+  if (action === "auto") return send(res, 200, autoupdate.setOn(on));
+  if (action === "update" && peer.role() === "primary" && updater) {
+    // nothing new on GitHub, but the cloud copy runs another version: bring it to this one
+    const st = await update.check();
+    const cloud = st.ok && !st.behind && st.current ? await peer.peerBuild() : undefined;
+    if (cloud !== undefined && cloud !== st.current?.sha) {
+      updater.cloudFollow(true).catch(() => {});
+      return send(res, 200, { ok: true, cloudOnly: true, to: st.current.short, sha: st.current.sha });
+    }
+  }
+  const done = action === "update" ? await update.apply(undefined, { skipTests }) : await update.undo();
+  send(res, 200, { ok: true, ...done, restarting: true });
+  update.restart(port); // and once it's up again, the cloud copy follows
+}
+
+// On the cloud copy (no git of its own): the PC does it. What the PC said goes back as it was,
+// with this copy's own version (here), as the page shows what this link runs.
+const PC_OFF = "Your PC is off or not answering, so updates wait until it's back on. Everything else here works as usual.";
+async function updateViaPc(res, action, body) {
+  const here = await commitNow();
+  const status = action === "status";
+  let r;
+  try {
+    r = await peer.ask("/api/peer/update", status ? { timeout: 150000 } : { method: "POST", body: { action, ...body }, timeout: 15 * 60000 });
+  } catch {
+    return status ? send(res, 200, { ok: false, canUpdate: false, pcOff: true, reason: PC_OFF, current: here, here, via: "cloud" }) : send(res, 503, { error: PC_OFF });
+  }
+  const said =
+    r.status === 404
+      ? "Your PC runs an older Quant Terminal that can't be updated from here yet. Open Updates on your PC's own link once and press Update now."
+      : r.body?.error || `Your PC said ${r.status}.`;
+  if (status) return send(res, 200, r.status === 200 ? { ...r.body, here, via: "cloud" } : { ok: false, canUpdate: false, reason: said, current: here, here, via: "cloud" });
+  return send(res, r.status === 404 ? 409 : r.status, r.status === 200 ? { ...r.body, via: "cloud" } : { error: said });
+}
 
 // The version this copy runs (its git commit), looked up once.
 let commitP = null;
@@ -901,17 +958,16 @@ if (isMain) {
   peer.startPeerSync(() => alerts.reload());
   relay = ntshare.startRelay();
   // updates by themselves at the futures break, and the cloud copy follows (lib/autoupdate.js)
-  autoupdate
-    .autoUpdater({
-      restart: () => update.restart(port),
-      runningBuild: commitNow,
-      restartOnly: () => update.restart(port, "files"),
-      notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
-      peerRole: peer.role,
-      peerUrl: () => peer.peerConfig()?.peer,
-      cloudBuild: peer.peerBuild,
-    })
-    .start();
+  updater = autoupdate.autoUpdater({
+    restart: () => update.restart(port),
+    runningBuild: commitNow,
+    restartOnly: () => update.restart(port, "files"),
+    notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
+    peerRole: peer.role,
+    peerUrl: () => peer.peerConfig()?.peer,
+    cloudBuild: peer.peerBuild,
+  });
+  updater.start();
   // NinjaTrader's add-on follows updates by itself, while futures are closed (lib/ntaddon.js)
   ntaddon.keepUpToDate({
     bridge: feeds.localNinjaTrader,

@@ -176,6 +176,30 @@ test("the cloud copy follows the PC's version, and isn't pestered when it couldn
   assert.deepEqual(r.deployed, []);
 });
 
+test("right after the PC starts (an update, or Go back, from any device), the cloud copy follows, even while futures trade", async () => {
+  reset();
+  process.env.QT_CLOUD_SOON_MS = "5";
+  const r = rig({ when: MON_3PM, newer: null, cloudSha: "c".repeat(40) });
+  r.u.start();
+  for (let i = 0; i < 100 && !r.deployed.length; i++) await new Promise((ok) => setTimeout(ok, 10));
+  r.u.stop();
+  delete process.env.QT_CLOUD_SOON_MS;
+  assert.deepEqual(r.deployed, ["qt-cloud"]);
+  assert.equal(r.applied, 0, "the PC itself doesn't update outside the break");
+});
+
+test("asked for on the Updates page, the cloud copy is tried again even after a recent failed try", async () => {
+  reset();
+  const r = rig({ newer: null, cloudSha: "c".repeat(40) });
+  r.deployResult = { ok: false, text: "Couldn't copy to the server." };
+  await r.u.cloudFollow();
+  await r.u.cloudFollow();
+  assert.equal(r.deployed.length, 1, "by itself, not again for a while");
+  r.deployResult = { ok: true, text: "" };
+  await r.u.cloudFollow(true);
+  assert.equal(r.deployed.length, 2);
+});
+
 test("deployCloud reports what the deploy said when it didn't work", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "qt-autoupdate-root-"));
   fs.mkdirSync(path.join(root, "scripts"));

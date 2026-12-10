@@ -8,9 +8,11 @@
 //   the new version won't answer. A version that failed is left alone until a newer one is on GitHub.
 // - Telling you: a message to your Discord (Settings > Alerts to my phone) after each one, sent by
 //   the new version once it's running, or saying it went back and why.
-// - The cloud copy follows: in those same hours, the PC copies its version to the cloud copy
-//   (scripts/cloud.js deploy) whenever the two differ, so a cloud copy that was off catches up too.
-//   Turning this off stops both.
+// - The cloud copy follows: a little after the PC starts (so right after any update or Go back,
+//   whichever device it was pressed on), and in those same hours, the PC copies its version to the
+//   cloud copy (scripts/cloud.js deploy) whenever the two differ, so your public link runs the same
+//   version as the PC, and a cloud copy that was off catches up too. Turning this off stops the
+//   updates and the catching up in those hours; a version you install yourself is still brought along.
 //
 // Only on a git copy that isn't the cloud copy (that one has no git; the PC brings it its updates).
 import { spawn } from "node:child_process";
@@ -121,7 +123,8 @@ export function autoUpdater({
     return text;
   }
 
-  async function cloudFollow() {
+  // force: asked for on the Updates page, so a recent failed try doesn't hold it back
+  async function cloudFollow(force = false) {
     if (peerRole() !== "primary") return null;
     const me = await current();
     const name = cloudName(peerUrl());
@@ -129,7 +132,7 @@ export function autoUpdater({
     const theirs = await cloudBuild();
     if (theirs === undefined || theirs === me.sha) return null; // off, or already the same
     const tried = settings().cloud;
-    if (tried?.sha === me.sha && !tried.ok && now() - new Date(tried.at) < CLOUD_RETRY_MS) return null;
+    if (!force && tried?.sha === me.sha && !tried.ok && now() - new Date(tried.at) < CLOUD_RETRY_MS) return null;
     const r = await deploy(name, root);
     remember({ cloud: { sha: me.sha, ok: r.ok, at: now().toISOString(), text: r.text } });
     if (!r.ok) await notify(`Your cloud copy didn't take version ${me.short}: ${r.text} At the PC, run: node scripts/cloud.js deploy`).catch(() => {});
@@ -184,12 +187,16 @@ export function autoUpdater({
   }
 
   let timer = null;
+  let soon = null;
   return {
     tick,
     afterRestart,
     cloudFollow,
     start() {
       afterRestart().catch(() => {});
+      // the cloud copy to this version, once this one is settled in
+      soon = setTimeout(() => cloudFollow().catch(() => {}), Number(process.env.QT_CLOUD_SOON_MS) || 20000);
+      soon.unref?.();
       const loop = () => {
         timer = setTimeout(() => tick().catch(() => {}).finally(loop), EVERY_MS);
         timer.unref?.();
@@ -199,6 +206,7 @@ export function autoUpdater({
     },
     stop() {
       clearTimeout(timer);
+      clearTimeout(soon);
     },
   };
 }
