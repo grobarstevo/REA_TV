@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
+        shell: bash
         working-directory: quant-terminal
     steps:
       - uses: actions/checkout@v4
@@ -32,11 +33,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Throwaway data folder
-        run: node -e "require('fs').mkdirSync(process.env.QT_DATA_DIR, { recursive: true })"
+        run: mkdir -p "$QT_DATA_DIR"
         env:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
       - name: Tests
-        run: npm test -- --test-reporter=spec
+        run: npm test
         env:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
           QT_NO_OPEN: "1"
