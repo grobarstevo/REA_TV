@@ -170,15 +170,18 @@ test("one person's live-update connections are capped: the oldest makes way", as
   const first = await fetch(`${base}/api/events`, { headers: as("sam") });
   const reader = first.body.getReader();
   await reader.read(); // the first line
+  // each answer is kept: one nothing refers to can be collected and its connection closed
+  // (Node.js 26 does), and then the cap is never reached
   const more = [];
   for (let i = 0; i < 24; i++) {
     const c = new AbortController();
-    more.push(c);
-    assert.equal((await fetch(`${base}/api/events`, { headers: as("sam"), signal: c.signal })).status, 200);
+    const res = await fetch(`${base}/api/events`, { headers: as("sam"), signal: c.signal });
+    more.push({ c, res });
+    assert.equal(res.status, 200);
   }
   const r = await Promise.race([reader.read(), new Promise((res) => setTimeout(() => res({ done: "still open" }), 3000))]);
   assert.equal(r.done, true, "the oldest was closed");
-  for (const c of more) c.abort();
+  for (const { c } of more) c.abort();
 });
 
 test("a flood of sign-in tries is slowed for everyone (each one costs the PC real work)", async () => {
