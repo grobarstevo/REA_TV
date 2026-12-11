@@ -18,7 +18,10 @@ before(async () => {
   server = s.server;
   port = s.port;
 });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections?.(); // a page fetched without reading its body would keep its connection open
+  server.close();
+});
 
 const req = (pathname, { method = "GET", headers = {}, body } = {}) =>
   new Promise((resolve, reject) => {

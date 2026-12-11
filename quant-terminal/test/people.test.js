@@ -40,7 +40,10 @@ before(async () => {
   server = s.server;
   base = `http://127.0.0.1:${s.port}`;
 });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections?.(); // a page fetched without reading its body would keep its connection open
+  server.close();
+});
 
 test("passwords are kept only as hashes, and short ones are refused", () => {
   assert.throws(() => people.addPerson({ name: "Sam", password: "longenough" }), /your own name and password first/);

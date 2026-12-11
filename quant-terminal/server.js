@@ -165,6 +165,11 @@ function lanAddresses() {
 
 const CSP = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
+// The app's files, each compressed once and kept while it's unchanged (every request checks its
+// size and time), and sent whole with its exact size. A big file (none of the app's own are) is
+// streamed as it is.
+const STATIC_MAX = 5e6;
+const staticMemo = new Map(); // file -> { tag, raw, gz }
 function serveStatic(res, baseDir, rel) {
   const file = path.normalize(path.join(baseDir, rel));
   if (!file.startsWith(baseDir + path.sep)) return send(res, 403, "Forbidden");
@@ -188,11 +193,26 @@ function serveStatic(res, baseDir, rel) {
       res.writeHead(304, headers);
       return res.end();
     }
-    const zip = st.size >= GZIP_MIN && GZIP_TYPES.test(type) && takesGzip(res);
-    if (zip) Object.assign(headers, { "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    if (st.size > STATIC_MAX) {
+      res.writeHead(200, headers);
+      return fs.createReadStream(file).pipe(res);
+    }
+    let m = staticMemo.get(file);
+    if (!m || m.tag !== tag) {
+      let raw;
+      try {
+        raw = fs.readFileSync(file);
+      } catch {
+        return send(res, 404, "Not found");
+      }
+      m = { tag, raw, gz: raw.length >= GZIP_MIN && GZIP_TYPES.test(type) ? zlib.gzipSync(raw) : null };
+      staticMemo.set(file, m);
+    }
+    const body = m.gz && takesGzip(res) ? m.gz : m.raw;
+    if (body === m.gz) Object.assign(headers, { "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+    headers["Content-Length"] = body.length;
     res.writeHead(200, headers);
-    const stream = fs.createReadStream(file);
-    (zip ? stream.pipe(zlib.createGzip()) : stream).pipe(res);
+    res.end(body);
   });
 }
 

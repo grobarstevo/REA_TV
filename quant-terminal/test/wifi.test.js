@@ -26,7 +26,10 @@ const at = (host, p, opts = {}) => fetch(`http://${host}:${port}${p}`, { redirec
 before(async () => {
   ({ server, port } = await start(0));
 });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections?.(); // a page fetched without reading its body would keep its connection open
+  server.close();
+});
 
 test("on this PC, nobody signs in until you add a person, as before", async () => {
   const r = await at("127.0.0.1", "/api/me");

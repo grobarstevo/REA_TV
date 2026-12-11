@@ -13,7 +13,10 @@ let server, base;
 const H = { 'x-qt': '1', 'Content-Type': 'application/json' };
 
 before(async () => { const s = await start(0); server = s.server; base = `http://127.0.0.1:${s.port}`; });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections?.(); // a page fetched without reading its body would keep its connection open
+  server.close();
+});
 
 test('health and the app page load', async () => {
   const h = await (await fetch(`${base}/api/health`)).json();

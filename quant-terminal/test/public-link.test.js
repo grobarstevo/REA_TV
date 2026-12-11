@@ -30,7 +30,10 @@ const login = (name, password, headers) => call("POST", "/api/login", { body: { 
 before(async () => {
   ({ server } = await start(0).then((s) => ((base = `http://127.0.0.1:${s.port}`), s)));
 });
-after(() => server.close());
+after(() => {
+  server.closeAllConnections?.(); // a page fetched without reading its body would keep its connection open
+  server.close();
+});
 
 test("where a request came from: the address the proxy added last, never one the visitor wrote", () => {
   const req = (remoteAddress, headers = {}) => ({ socket: { remoteAddress }, headers });
