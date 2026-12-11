@@ -64,7 +64,9 @@ test("near the free allowance, live charts slow down until the 1st", () => {
   assert.equal(meter.status().saver, 1);
   assert.equal(s.budget, 800 * MB);
   card(925 * MB);
-  assert.equal(meter.look(DEC + 120000).saver, 2, "every 30 seconds, so it stays under 1 GB");
+  assert.equal(meter.look(DEC + 120000).saver, 2, "every 30 seconds");
+  card(975 * MB);
+  assert.equal(meter.look(DEC + 180000).saver, 3, "every 5 minutes: the last 30 MB are for opening it");
 });
 
 test("a server that started before this month: only this month's share of its count", () => {

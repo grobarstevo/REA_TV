@@ -101,4 +101,16 @@ test("on the cloud copy near the free data allowance, the page is told to slow l
   assert.equal(b.saver, 1);
   const h = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
   assert.equal(h.peer.dataSent.used, 1200000, "Settings and cloud.js status can show it");
+  // the people you let in slow down too: their pages use the same allowance
+  const people = await import("../lib/people.js");
+  people.setOwner({ name: "Me", password: "owner-pass-1" });
+  const sam = people.addPerson({ name: "Sam", password: "sam-pass-12" });
+  const asSam = { headers: { Cookie: `qt_session=${people.startSession(sam.id)}` } };
+  b = await (await fetch(`http://127.0.0.1:${port}/api/bridge`, asSam)).json();
+  assert.equal(b.guest, true);
+  assert.equal(b.saver, 1);
+  // and near the very end of it, everything every 5 minutes
+  fs.writeFileSync(process.env.QT_NETDEV_FILE, "h\nh\n  ens4: 1 1 0 0 0 0 0 0 172000000 5 0 0 0 0 0 0\n");
+  meter.look();
+  assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/bridge`, asSam)).json()).saver, 3);
 });

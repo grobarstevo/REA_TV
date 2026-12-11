@@ -474,8 +474,11 @@ export function initPanels(app) {
       /* offline */
     }
   }
-  setInterval(refreshQuotes, 5000);
-  refreshQuotes();
+  // every 5 seconds; less often on the public link near Google's free data allowance (app.every)
+  (async function again() {
+    await refreshQuotes();
+    setTimeout(again, app.every?.(5000) ?? 5000);
+  })();
 
   // ======================= ALERTS =======================
   async function renderAlerts() {

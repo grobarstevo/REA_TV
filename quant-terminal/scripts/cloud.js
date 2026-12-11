@@ -284,7 +284,7 @@ async function status() {
     const d = p?.dataSent;
     if (d?.month)
       say(
-        `Data it sent out this month (${d.month}, Pacific time): ${Math.round(d.used / 1e6)} MB. Google's free allowance is 1,000 MB a month; from ${Math.round(d.budget / 1e6)} MB its live charts slow to every 5 seconds, then every 30, until the 1st${d.saver ? " (they have, this month)" : ""}.`,
+        `Data it sent out this month (${d.month}, Pacific time): ${Math.round(d.used / 1e6)} MB. Google's free allowance is 1,000 MB a month; from ${Math.round(d.budget / 1e6)} MB its pages slow down until the 1st: live prices every 5 seconds, from ${Math.round(d.budget / 1e6) + 120} MB every 30, from ${Math.round(d.budget / 1e6) + 170} MB every 5 minutes${d.saver ? ` (slowed this month, step ${d.saver} of 3)` : ""}.`,
       );
   } catch {
     say("The cloud copy isn't answering. Is the server running, with Tailscale on?");

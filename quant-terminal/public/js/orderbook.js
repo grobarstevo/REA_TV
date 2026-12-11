@@ -62,8 +62,9 @@ export function renderOrderBook(el, app) {
 
   const tick = async () => {
     if (!alive()) return;
-    let wait = FAST_MS;
-    if (document.hidden) wait = SLOW_MS;
+    // less often on the public link near Google's free data allowance (app.every)
+    let wait = app.every?.(FAST_MS, true) ?? FAST_MS;
+    if (document.hidden) wait = Math.max(SLOW_MS, wait);
     else
       try {
         show(await api.get(`/api/depth?symbol=${encodeURIComponent(sym)}&levels=${LEVELS}`));
@@ -73,7 +74,7 @@ export function renderOrderBook(el, app) {
         $("[data-src]").textContent = "";
         $("[data-note]").hidden = false;
         $("[data-note]").textContent = e.message;
-        wait = SLOW_MS;
+        wait = Math.max(SLOW_MS, wait);
       }
     if (alive()) setTimeout(tick, wait);
   };

@@ -257,11 +257,9 @@ class App {
     this.panels = initPanels(this);
     this.bindKeys();
     this.listenAlerts();
-    this.checkHealth();
-    setInterval(() => this.checkHealth(), 60000);
-    this.checkBridge();
-    setInterval(() => this.checkBridge(), 5000);
-    setInterval(() => this.checkStamp(), 5000);
+    this.repeat(() => this.checkHealth(), 60000);
+    this.repeat(() => this.checkBridge(), 5000);
+    this.repeat(() => this.checkStamp(), 5000, 5000);
     setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
     // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -293,6 +291,29 @@ class App {
   // 10-minute delayed data when none does. The same on every device and link. When that changes, CME charts reload so each one shows where its prices
   // come from now. Going off takes two checks in a row (5 seconds apart), so one slow answer
   // doesn't flip the button and reload every futures chart; coming on shows at once.
+  // On the public link in a month it's near Google's free data allowance (this.saver 1 to 3, from
+  // lib/datameter.js through /api/bridge), everything the page asks for again and again waits
+  // longer: live futures and the order book (fast, twice a second) every 5 seconds, then 30, then
+  // 5 minutes; the rest (other charts, watchlist prices, the page's own checks) at least every 30
+  // seconds, then a minute, then 5 minutes. Elsewhere, ms as it is.
+  every(ms, fast = false) {
+    const s = this.saver || 0;
+    if (!s) return ms;
+    return fast ? [ms, 5000, 30000, 300000][s] : Math.max(ms, [0, 30000, 60000, 300000][s]);
+  }
+  // fn after `first` ms, then again and again, every(ms) apart
+  repeat(fn, ms, first = 0) {
+    const go = async () => {
+      try {
+        await fn();
+      } catch {
+        /* next time */
+      }
+      setTimeout(go, this.every(ms));
+    };
+    setTimeout(go, first);
+  }
+
   async checkBridge() {
     let s;
     try {
@@ -318,17 +339,19 @@ class App {
       return;
     }
     this.bridgeDoubt = false;
-    // the cloud copy near Google's free data allowance this month: live charts refresh less often
-    this.saver = Number(s.saver) || 0;
-    const saving = this.saver ? ` Saving data: on this link, live prices refresh every ${this.saver >= 2 ? 30 : 5} seconds until the 1st, to stay within Google Cloud's free allowance. Your PC's own link is full speed.` : "";
+    // the cloud copy near Google's free data allowance this month: the page asks less often (every())
+    this.saver = Math.min(3, Number(s.saver) || 0);
+    const saving = this.saver
+      ? ` Saving data: on this link, prices refresh every ${["", "5 seconds", "30 seconds", "5 minutes"][this.saver]} until the 1st, to stay within Google Cloud's free allowance.${s.guest ? "" : " Your PC's own link is full speed."}`
+      : "";
     const via = s.via ? ` on ${s.via}` : ""; // shown as plain text (the button's title, a toast)
     // Green BRIDGE ON or red BRIDGE OFF; hovering shows what that means for your charts.
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", (s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`) + saving],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
-      down: ["off", "BRIDGE OFF", s.standby ? "10-minute delay · Bridge disconnected. No NinjaTrader is answering (your PC is off, or NinjaTrader isn't logged in on it or the laptop), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is." : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      down: ["off", "BRIDGE OFF", s.standby ? "10-minute delay · Bridge disconnected. No NinjaTrader is answering (your PC is off, or NinjaTrader isn't logged in on it or the laptop), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is." + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
-      guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual."],
+      guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual." + saving],
     }[state];
     const btn = $("#bridgeBtn");
     btn.className = `bridge-pill ${cls}`;

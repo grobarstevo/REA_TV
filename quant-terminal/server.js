@@ -10,6 +10,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
+import crypto from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
@@ -93,7 +94,9 @@ function send(res, status, body, headers = {}) {
   res.end(out);
 }
 
-async function readBody(req, limit = 2e6) {
+// gzip: a compressed body may come (only the other copy sends one: the workspace, peer.pushSoon),
+// unpacked to no more than `limit` either
+async function readBody(req, limit = 2e6, { gzip = false } = {}) {
   let size = 0;
   const chunks = [];
   for await (const c of req) {
@@ -102,7 +105,15 @@ async function readBody(req, limit = 2e6) {
       throw Object.assign(new Error("Request too large"), { status: 413 });
     chunks.push(c);
   }
-  const text = Buffer.concat(chunks).toString("utf8");
+  let buf = Buffer.concat(chunks);
+  if (gzip && /^gzip$/i.test(String(req.headers["content-encoding"] || ""))) {
+    try {
+      buf = zlib.gunzipSync(buf, { maxOutputLength: limit });
+    } catch {
+      throw httpError(400, "The request body isn't valid gzip, or it's too large");
+    }
+  }
+  const text = buf.toString("utf8");
   if (!text) return {};
   let body;
   try {
@@ -434,10 +445,11 @@ async function route(req, res, url, p, q, user) {
     // build: the version running, so open pages reload themselves after an update (no Ctrl+F5)
     if (p === "/api/bridge") {
       const build = (await commitNow())?.short || null;
-      if (user?.guest) return send(res, 200, { guest: true, build });
-      if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
-      // saver: the cloud copy is near Google's free data allowance this month (lib/datameter.js)
+      // saver: the cloud copy is near Google's free data allowance this month (lib/datameter.js), so
+      // every page on it asks less often, friends' too
       const saver = peer.isStandby() ? datameter.status().saver : 0;
+      if (user?.guest) return send(res, 200, { guest: true, build, ...(saver ? { saver } : {}) });
+      if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
       return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, ...(saver ? { saver } : {}) });
     }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
@@ -713,7 +725,17 @@ async function route(req, res, url, p, q, user) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       if (p === "/api/peer/ping")
         return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
-      if (p === "/api/peer/workspace" && req.method === "GET") return send(res, 200, peer.workspace());
+      // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
+      // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
+      if (p === "/api/peer/workspace" && req.method === "GET") {
+        const doc = JSON.stringify(peer.workspace());
+        const tag = `"${crypto.createHash("sha256").update(doc).digest("base64url").slice(0, 27)}"`;
+        if (req.headers["if-none-match"] === tag) {
+          res.writeHead(304, { ...SAFE, ETag: tag, "Cache-Control": "no-store" });
+          return res.end();
+        }
+        return send(res, 200, doc, { "Content-Type": "application/json", ETag: tag });
+      }
       // the cloud copy reading this PC's NinjaTrader for your charts there (read-only)
       const ntPass = /^\/api\/peer\/nt(\/(?:health|bars|quote|depth))$/.exec(p);
       if (ntPass && req.method === "GET") {
@@ -728,7 +750,7 @@ async function route(req, res, url, p, q, user) {
         return updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
       }
       if (p === "/api/peer/workspace" && req.method === "PUT") {
-        const adopted = peer.adopt(await readBody(req, 20e6));
+        const adopted = peer.adopt(await readBody(req, 20e6, { gzip: true }));
         if (adopted) {
           alerts.reload();
           sync.saveSoon();

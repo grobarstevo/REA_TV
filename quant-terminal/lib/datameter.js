@@ -5,9 +5,11 @@
 // charts on the public link, your friends' charts, and its requests to the PC. So it counts what
 // the server's network card has sent (Linux keeps that count in /proc/net/dev, from the last
 // start of the server; Google counts the same thing), month by month in Pacific time, as Google's
-// billing does. Near the allowance, live charts on this link refresh less often until the 1st:
-// every 5 seconds from 800 MB (by default), every 30 seconds from 920 MB, instead of twice a
-// second (see /api/bridge "saver": 1 or 2).
+// billing does. Near the allowance, every page on this link (yours and your friends') asks less
+// often until the 1st (see /api/bridge "saver", app.js every()):
+//   from 800 MB (by default)  live futures every 5 seconds instead of twice a second, the rest every 30
+//   from 920 MB               live futures every 30 seconds, the rest every minute
+//   from 970 MB               everything every 5 minutes, so the last 30 MB are only for opening it
 //
 // Counted from when this version first runs; before that, from the server's own count since it
 // started, if it started this month, or a fair share of it otherwise.
@@ -22,6 +24,7 @@ const NETDEV = process.env.QT_NETDEV_FILE || "/proc/net/dev";
 const UPTIME = process.env.QT_UPTIME_FILE || "/proc/uptime";
 export const BUDGET = (Number(process.env.QT_DATA_BUDGET_MB) || 800) * 1e6;
 const LAST_STRETCH = 120e6; // from BUDGET + this, slower still
+const LAST_FEW = 170e6; // and from here, hardly anything
 const EVERY_MS = Number(process.env.QT_DATA_EVERY_MS) || 60000;
 // Not the network card itself: this computer talking to itself, Tailscale's tunnel (its traffic
 // goes out through the card, so it's counted there), and containers' virtual cards.
@@ -60,7 +63,7 @@ const readState = () => {
 
 let now = { month: null, used: 0, budget: BUDGET, saver: 0 };
 
-// One look at the count. Returns { month, used, budget, saver: 0, 1 or 2 }, or null where there's no
+// One look at the count. Returns { month, used, budget, saver: 0 to 3 }, or null where there's no
 // /proc/net/dev (Windows, the PC).
 export function look(at = Date.now()) {
   let cards;
@@ -96,7 +99,7 @@ export function look(at = Date.now()) {
   } catch {
     /* counted again next minute */
   }
-  now = { month, used, budget: BUDGET, saver: used >= BUDGET + LAST_STRETCH ? 2 : used >= BUDGET ? 1 : 0 };
+  now = { month, used, budget: BUDGET, saver: used >= BUDGET + LAST_FEW ? 3 : used >= BUDGET + LAST_STRETCH ? 2 : used >= BUDGET ? 1 : 0 };
   return now;
 }
 

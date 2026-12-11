@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { portPair } from "./helpers.js";
 
@@ -79,6 +80,29 @@ test("nothing gets in without the shared secret", async () => {
   assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`)).status, 403);
   assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`, { headers: { "x-qt-peer": "x".repeat(48) } })).status, 403);
   assert.equal((await fetch(`http://127.0.0.1:${cloudPort}/api/peer/ping`, { headers: { "x-qt-peer": token } })).status, 200);
+});
+
+test("the workspace goes again only when it changed, and the other copy's comes compressed", async () => {
+  const url = `http://127.0.0.1:${cloudPort}/api/peer/workspace`;
+  const P = { "x-qt": "1", "x-qt-peer": token };
+  const first = await fetch(url, { headers: P });
+  const tag = first.headers.get("etag");
+  const doc = await first.json();
+  assert.ok(tag && doc.state);
+  const same = await fetch(url, { headers: { ...P, "If-None-Match": tag } });
+  assert.equal(same.status, 304, "unchanged: nothing but the headers");
+  assert.equal((await same.text()).length, 0);
+  // a change from the other copy, compressed as peer.pushSoon sends it
+  const newer = { ...doc, savedAt: Date.now() + 500, state: { ...doc.state, savedAt: Date.now() + 500, activeView: "Packed", views: { Packed: { layout: "1", panes: [] } } } };
+  const r = await fetch(url, { method: "PUT", headers: { ...P, "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: zlib.gzipSync(JSON.stringify(newer)) });
+  assert.equal(r.status, 200);
+  assert.equal((await get(cloudPort, "/api/state")).activeView, "Packed");
+  const changed = await fetch(url, { headers: { ...P, "If-None-Match": tag } });
+  assert.equal(changed.status, 200, "changed: the whole of it");
+  assert.notEqual(changed.headers.get("etag"), tag);
+  assert.equal((await changed.json()).state.activeView, "Packed");
+  const bomb = await fetch(url, { method: "PUT", headers: { ...P, "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: Buffer.from("not gzip") });
+  assert.equal(bomb.status, 400);
 });
 
 test("with the PC off, the cloud copy's alerts take over", async () => {

@@ -1421,14 +1421,15 @@ export class ChartPane {
   }
 
   poll() {
-    // NinjaTrader's charts refresh twice a second (the last candle glides between them); every 5,
-    // then 30 seconds on the cloud copy in a month it's near Google's free data allowance (app.saver).
+    // NinjaTrader's charts refresh twice a second (the last candle glides between them); less often
+    // on the public link in a month it's near Google's free data allowance (app.every).
+    const every = (ms, fast) => this.app.every?.(ms, fast) ?? ms;
     const kind = () =>
       this.provider === "NinjaTrader"
-        ? [500, 5000, 30000][this.app.saver] || 500
+        ? every(500, true)
         : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(exchange(this.cfg.symbol))
-          ? 3000
-          : 10000;
+          ? every(3000)
+          : every(10000);
     const tick = async () => {
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5, true);

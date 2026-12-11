@@ -12,6 +12,7 @@
 // data/peer.json (scripts/cloud.js writes both):
 //   PC:    { "role": "primary", "peer": "https://qt-cloud.tail1234.ts.net", "token": "<secret>" }
 //   cloud: { "role": "standby", "peer": "https://trading-pc.tail1234.ts.net", "token": "<secret>" }
+import zlib from "node:zlib";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,8 +26,12 @@ import { remotePublic } from "./remote.js";
 export const PEER_FILE = path.join(DATA_DIR, "peer.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
 const LOCAL_URL = /^http:\/\/127\.0\.0\.1:\d{2,5}$/; // tests only (QT_PEER_ALLOW_LOCAL=1)
-const ALIVE_MS = Number(process.env.QT_PEER_TTL_MS) || 20000;
-const PULL_MS = Number(process.env.QT_PEER_PULL_MS) || 60000;
+// Each request between the PC and the cloud copy is data out of Google's server (its answer, when
+// the PC asks; the request itself, when the cloud copy asks), so they're kept few: is the PC on, once
+// a minute; anything new in the workspace, every 5 minutes (a change is sent at once anyway, so this
+// only catches up after one side was off), with an empty answer when nothing changed.
+const ALIVE_MS = Number(process.env.QT_PEER_TTL_MS) || 60000;
+const PULL_MS = Number(process.env.QT_PEER_PULL_MS) || 5 * 60000;
 
 let memo = { mtime: -1, value: null };
 export function peerConfig() {
@@ -105,13 +110,14 @@ export function adopt(doc) {
   return true;
 }
 
-async function peerFetch(pathname, { method = "GET", body, timeout = 5000 } = {}) {
+// gzip: send the body compressed (the workspace: from the cloud copy, that's Google data)
+async function peerFetch(pathname, { method = "GET", body, timeout = 5000, gzip = false } = {}) {
   const c = peerConfig();
   if (!c) throw new Error("No cloud link set up");
   const res = await fetch(`${c.peer}${pathname}`, {
     method,
-    headers: { "x-qt": "1", "x-qt-peer": c.token, ...(body ? { "Content-Type": "application/json" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { "x-qt": "1", "x-qt-peer": c.token, ...(body ? { "Content-Type": "application/json" } : {}), ...(body && gzip ? { "Content-Encoding": "gzip" } : {}) },
+    body: body ? (gzip ? zlib.gzipSync(JSON.stringify(body)) : JSON.stringify(body)) : undefined,
     signal: AbortSignal.timeout(timeout),
   });
   if (!res.ok) throw new Error(`The other copy answered ${res.status}`);
@@ -189,17 +195,25 @@ export function pushSoon(ms = 3000) {
   if (!peerConfig()) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
-    peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000 }).catch(() => {
+    peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000, gzip: true }).catch(() => {
       /* the other side is off; it asks for this when it's back */
     });
   }, ms);
   pushTimer.unref?.();
 }
 
+let pulledTag = null; // the other side's workspace as last taken (its ETag)
 export async function pullIfNewer(onAdopt = () => {}) {
-  if (!peerConfig()) return false;
+  const c = peerConfig();
+  if (!c) return false;
   try {
-    const doc = await peerFetch("/api/peer/workspace", { timeout: 10000 });
+    const res = await fetch(`${c.peer}/api/peer/workspace`, {
+      headers: { "x-qt": "1", "x-qt-peer": c.token, ...(pulledTag ? { "If-None-Match": pulledTag } : {}) },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.status === 304 || !res.ok) return false; // nothing new since last time, or not answering properly
+    const doc = await res.json();
+    pulledTag = res.headers.get("etag");
     if (adopt(doc)) {
       onAdopt(doc);
       return true;
