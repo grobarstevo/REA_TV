@@ -314,6 +314,26 @@ class App {
     setTimeout(go, first);
   }
 
+  // On the public link (the cloud copy), signed in as you: when this device can reach your PC's own
+  // link (the PC on, Tailscale on here), go there instead. It's full speed and uses none of Google's
+  // free data. Your PC's link opens this one by itself when the PC is off (offline.js), and this
+  // brings you back. Checked as the app opens and every 2 minutes; people you let in stay here.
+  async preferPc() {
+    if (!this.me?.owner || this.leaving) return;
+    const j = await api.get("/api/peer/public");
+    const pc = j?.primary;
+    if (!j?.primaryUp || !/^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(pc || "")) return;
+    try {
+      await fetch(`${pc}/api/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(4000) });
+    } catch {
+      return; // this device can't reach it (no Tailscale here)
+    }
+    if (this.saveTimer) return; // a change made here is still being saved: next time
+    this.leaving = true;
+    this.toast("Your PC is on: switching to its own link (full speed, no Google data).");
+    setTimeout(() => location.replace(pc), 1500);
+  }
+
   async checkBridge() {
     let s;
     try {
@@ -339,6 +359,10 @@ class App {
       return;
     }
     this.bridgeDoubt = false;
+    if (s.standby && !this.watchingPc) {
+      this.watchingPc = true;
+      this.repeat(() => this.preferPc(), 120000);
+    }
     // the cloud copy near Google's free data allowance this month: the page asks less often (every())
     this.saver = Math.min(3, Number(s.saver) || 0);
     const saving = this.saver
