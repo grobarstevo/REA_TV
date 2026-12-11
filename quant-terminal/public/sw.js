@@ -1,9 +1,9 @@
 // Quant Terminal's service worker: it makes the app installable from Chrome on a phone, and shows a
-// plain page when the PC can't be reached, which opens the always-on cloud copy by itself when there
+// plain page when the PC can't be reached, which opens your laptop's link or the always-on cloud copy by itself when there
 // is one. It never keeps prices or pages: everything else comes straight from your PC.
 const OFFLINE = "/offline.html";
 const PEER = "/api/peer/public"; // where the always-on copy is (no secrets)
-const CACHE = "qt-offline-v5";
+const CACHE = "qt-offline-v6";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll([OFFLINE, "/offline.js", PEER])).then(() => self.skipWaiting()));

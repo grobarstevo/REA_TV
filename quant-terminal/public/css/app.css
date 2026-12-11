@@ -223,23 +223,6 @@ select.tb option {
   text-align: center;
   flex: none;
 }
-.status {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--muted);
-  margin: 0 6px 0 8px;
-  flex: none;
-}
-.status.ok {
-  background: var(--up);
-}
-.status.warn {
-  background: #f7a600;
-}
-.status.bad {
-  background: var(--down);
-}
 
 /* main layout */
 .main {
@@ -1108,6 +1091,10 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .bridge-pill.demo i { background: var(--gold); }
 .bridge-pill.guest { color: var(--muted); }
 .bridge-pill.guest i { background: var(--gold); }
+/* PRI (your PC's or laptop's own link) or PUB (the public link, the cloud copy) in front */
+.bridge-pill em { font-style: normal; font-weight: 700; letter-spacing: 0.04em; color: var(--text); padding-right: 7px; margin-right: 1px; border-right: 1px solid var(--border); }
+.bridge-pill em:empty { display: none; }
+.bridge-pill em.pub { color: #f7a600; }
 
 /* People and sign-in: a guest (someone the owner added) doesn't see the owner's own tools */
 .is-guest .owner-only { display: none !important; }

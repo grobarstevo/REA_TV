@@ -1,0 +1,205 @@
+// The laptop as a second private link: three real servers, the PC, the always-on cloud copy and the
+// laptop. Linked with scripts/laptop.js, the laptop takes the PC's workspace and sign-ins (whatever
+// it had before, newer or not), changes go both ways through the cloud copy, each copy knows where
+// the others are, the laptop never runs alerts, the link code never goes over the public link, and
+// unlinking makes it a Quant Terminal of its own again.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { portPair, tidy } from "./helpers.js";
+import { decode } from "../scripts/laptop.js";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 20000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch {
+      /* not yet */
+    }
+    if (Date.now() > end) throw new Error("timed out");
+    await wait(250);
+  }
+};
+
+const token = "k".repeat(48);
+const PW = "the PC's own password 1";
+const [pcPort, cloudPort] = await portPair();
+const [laptopPort] = await portPair();
+const url = (port) => `http://127.0.0.1:${port}`;
+const dirs = [];
+const dir = (name, peerJson) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), `qt-link-${name}-`));
+  dirs.push(d);
+  if (peerJson) fs.writeFileSync(path.join(d, "peer.json"), JSON.stringify({ ...peerJson, token }));
+  return d;
+};
+const pcDir = dir("pc", { role: "primary", peer: url(cloudPort) });
+const cloudDir = dir("cloud", { role: "standby", peer: url(pcPort) });
+const laptopDir = dir("laptop");
+// the laptop, used on its own before: a newer workspace than the PC's, and its own password
+fs.writeFileSync(path.join(laptopDir, "state.json"), JSON.stringify({ savedAt: Date.now() + 3600e3, activeView: "Laptop on its own", views: { "Laptop on its own": { layout: "1", panes: [] } } }));
+
+const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort) });
+const procs = new Set();
+function run(port, dataDir) {
+  const p = spawn(process.execPath, [path.join(root, "server.js")], { env: env(dataDir, port), stdio: "ignore" });
+  procs.add(p);
+  p.on("exit", () => procs.delete(p));
+  return p;
+}
+after(() => {
+  procs.forEach((p) => p.kill());
+  setTimeout(() => dirs.forEach(tidy), 500).unref();
+});
+// this copy's own scripts show its local key (once anyone signs in, everything else must)
+const local = (d) => {
+  try {
+    return { "x-qt-local": JSON.parse(fs.readFileSync(path.join(d, "local-key.json"), "utf8")).key };
+  } catch {
+    return {};
+  }
+};
+const req = (port, d, p, { method = "GET", body, headers = {} } = {}) =>
+  fetch(`${url(port)}${p}`, { method, headers: { "x-qt": "1", ...local(d), ...(body ? { "Content-Type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+const get = async (port, d, p, o) => (await req(port, d, p, o)).json();
+const PC = [pcPort, pcDir];
+const CLOUD = [cloudPort, cloudDir];
+const LAPTOP = [laptopPort, laptopDir];
+// through Tailscale from your own device, or from the internet through the public link
+const TAILNET = { "x-forwarded-for": "100.64.0.9", "tailscale-user-login": "you@example.com" };
+const FUNNEL = { "x-forwarded-for": "203.0.113.9", "tailscale-funnel-request": "1" };
+
+run(...PC);
+run(...CLOUD);
+run(...LAPTOP);
+for (const [port, d] of [PC, CLOUD, LAPTOP]) await until(() => get(port, d, "/api/health"));
+// your password, set on the PC; the laptop had one of its own, set later
+assert.equal((await req(...PC, "/api/people/owner", { method: "PUT", body: { name: "Stevo", password: PW } })).status, 200);
+await wait(20);
+assert.equal((await req(...LAPTOP, "/api/people/owner", { method: "PUT", body: { name: "Stevo", password: "the laptop's old one 2" } })).status, 200);
+await put(PC, { savedAt: Date.now(), activeView: "NQ from the PC", views: { "NQ from the PC": { layout: "1", panes: [] } } });
+await until(async () => (await get(...CLOUD, "/api/state")).activeView === "NQ from the PC");
+async function put([port, d], state) {
+  assert.equal((await req(port, d, "/api/state", { method: "PUT", body: state })).status, 200);
+}
+
+test("each copy says which it is, to any page", async () => {
+  for (const [port, copy] of [[pcPort, "pc"], [cloudPort, "cloud"], [laptopPort, "pc"]]) {
+    const r = await fetch(`${url(port)}/api/here`, { headers: { Origin: "https://somewhere.example" } });
+    assert.equal(r.headers.get("access-control-allow-origin"), "*");
+    assert.deepEqual(await r.json(), { ok: true, app: "quant-terminal", copy });
+  }
+  assert.equal((await get(...PC, "/api/bridge")).copy, "pc");
+  assert.equal((await get(...CLOUD, "/api/bridge")).copy, "cloud");
+});
+
+let code;
+test("the link code comes from the PC, never over the public link", async () => {
+  const r = await get(...PC, "/api/link-laptop");
+  code = r.code;
+  assert.match(code, /^QTLINK-[A-Za-z0-9_-]+$/);
+  process.env.QT_PEER_ALLOW_LOCAL = "1"; // these tests' copies are on 127.0.0.1, not Tailscale
+  assert.deepEqual(decode(code), { peer: url(cloudPort), token });
+  assert.equal(decode("QTLINK-bm9wZQ"), null);
+  assert.equal(decode(`QTLINK-${Buffer.from(JSON.stringify({ p: "https://evil.example.com", t: token })).toString("base64url")}`), null);
+  // the cloud copy has none to give
+  assert.equal((await req(...CLOUD, "/api/link-laptop")).status, 409);
+  // over the public link, even signed in as you
+  const login = await fetch(`${url(pcPort)}/api/login`, { method: "POST", headers: { "x-qt": "1", "Content-Type": "application/json", ...FUNNEL }, body: JSON.stringify({ name: "Stevo", password: PW }) });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const far = await fetch(`${url(pcPort)}/api/link-laptop`, { headers: { ...FUNNEL, cookie } });
+  assert.equal(far.status, 403);
+  assert.doesNotMatch(await far.text(), /QTLINK/);
+  // from your own device over Tailscale, signed in: yes
+  const mine = await fetch(`${url(pcPort)}/api/login`, { method: "POST", headers: { "x-qt": "1", "Content-Type": "application/json", ...TAILNET }, body: JSON.stringify({ name: "Stevo", password: PW }) });
+  const near = await fetch(`${url(pcPort)}/api/link-laptop`, { headers: { ...TAILNET, cookie: mine.headers.get("set-cookie").split(";")[0] } });
+  assert.equal(near.status, 200);
+});
+
+test("linked, the laptop takes the PC's workspace and sign-ins, whatever it had", async () => {
+  const r = spawnSync(process.execPath, [path.join(root, "scripts", "laptop.js"), "link", code], { env: env(laptopDir, laptopPort), encoding: "utf8", timeout: 60000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^READY/m);
+  assert.match(r.stdout, new RegExp(url(laptopPort).replace(/[.]/g, "\\.")));
+  assert.doesNotMatch(r.stdout, new RegExp(token), "the key isn't shown");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "peer.json"), "utf8")).role, "laptop");
+  assert.equal((await get(...LAPTOP, "/api/state")).activeView, "NQ from the PC");
+  const signIn = (password) =>
+    fetch(`${url(laptopPort)}/api/login`, { method: "POST", headers: { "x-qt": "1", "Content-Type": "application/json", ...TAILNET }, body: JSON.stringify({ name: "Stevo", password }) });
+  assert.equal((await signIn(PW)).status, 200, "the PC's password works on the laptop");
+  assert.notEqual((await signIn("the laptop's old one 2")).status, 200, "the laptop's old one doesn't");
+  // and nothing of the laptop's own went the other way
+  await wait(1500);
+  assert.equal((await get(...PC, "/api/state")).activeView, "NQ from the PC");
+  // its own name, here and in its bridge answer
+  assert.equal((await (await fetch(`${url(laptopPort)}/api/here`)).json()).copy, "laptop");
+  assert.equal((await get(...LAPTOP, "/api/bridge")).copy, "laptop");
+});
+
+test("a change on the laptop reaches the PC, through the cloud copy", async () => {
+  await put(LAPTOP, { savedAt: Date.now(), activeView: "Gold on the laptop", views: { "Gold on the laptop": { layout: "1", panes: [] } } });
+  await until(async () => (await get(...CLOUD, "/api/state")).activeView === "Gold on the laptop");
+  await until(async () => (await get(...PC, "/api/state")).activeView === "Gold on the laptop");
+});
+
+test("a change on the PC reaches the laptop", async () => {
+  await put(PC, { savedAt: Date.now(), activeView: "Back at the PC", views: { "Back at the PC": { layout: "1", panes: [] } } });
+  await until(async () => (await get(...LAPTOP, "/api/state")).activeView === "Back at the PC");
+});
+
+test("each copy knows where the others are, for your devices to switch", async () => {
+  const cloud = await until(async () => {
+    const j = await get(...CLOUD, "/api/peer/public");
+    return j.laptop && j;
+  });
+  assert.equal(cloud.primary, url(pcPort));
+  assert.equal(cloud.laptop, url(laptopPort));
+  const pc = await until(async () => {
+    const j = await get(...PC, "/api/peer/public");
+    return j.laptop && j;
+  });
+  assert.deepEqual(pc, { standby: url(cloudPort), laptop: url(laptopPort) });
+  const lap = await until(async () => {
+    const j = await get(...LAPTOP, "/api/peer/public");
+    return j.primary && j;
+  });
+  assert.deepEqual(lap, { standby: url(cloudPort), primary: url(pcPort) });
+  // the PC's settings show the laptop as linked
+  assert.equal((await get(...PC, "/api/link-laptop")).laptop, url(laptopPort));
+  // nothing for people who aren't you
+  assert.deepEqual(await (await fetch(`${url(laptopPort)}/api/peer/public`, { headers: TAILNET })).json().catch(() => ({})), {});
+});
+
+test("the laptop never runs alerts: the PC or the cloud copy sends them", async () => {
+  const h = await until(async () => {
+    const x = await get(...LAPTOP, "/api/health");
+    return x.peer?.role === "laptop" && x;
+  });
+  assert.equal(h.peer.alertsRunning, false);
+  assert.equal((await get(...PC, "/api/health")).peer.alertsRunning, true);
+});
+
+test("unlinked, the laptop is a Quant Terminal of its own again", async () => {
+  const r = spawnSync(process.execPath, [path.join(root, "scripts", "laptop.js"), "off"], { env: env(laptopDir, laptopPort), encoding: "utf8" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Unlinked/);
+  assert.equal(fs.existsSync(path.join(laptopDir, "peer.json")), false);
+  await until(async () => (await (await fetch(`${url(laptopPort)}/api/here`)).json()).copy === "pc");
+  // and it sends nothing more
+  await put(LAPTOP, { savedAt: Date.now() + 5000, activeView: "Laptop alone again", views: { "Laptop alone again": { layout: "1", panes: [] } } });
+  await wait(2500);
+  assert.equal((await get(...PC, "/api/state")).activeView, "Back at the PC");
+  // run on the PC, it leaves the PC's link alone
+  const onPc = spawnSync(process.execPath, [path.join(root, "scripts", "laptop.js"), "link", code], { env: env(pcDir, pcPort), encoding: "utf8" });
+  assert.notEqual(onPc.status, 0);
+  assert.match(onPc.stdout, /this is your PC/);
+});

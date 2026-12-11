@@ -1396,7 +1396,6 @@ export class ChartPane {
     this.ws = ws;
     ws.onopen = () => {
       opened = true;
-      this.app.setStatus("ok");
     };
     ws.onmessage = (m) => {
       const k = JSON.parse(m.data).k;

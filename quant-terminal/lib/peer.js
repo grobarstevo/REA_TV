@@ -8,10 +8,16 @@
 // - The standby's alerts only run while the PC can't be reached, so every alert reaches the phone
 //   once: from the PC while it's on, from the cloud copy while it's off.
 // - Requests between the two carry a shared secret (x-qt-peer), on top of Tailscale.
+// - The laptop can be a third copy, a private link for when the PC is off ("laptop"): it keeps up
+//   with the cloud copy the same way (the cloud copy passes its changes on to the PC), shows its own
+//   NinjaTrader, and never runs alerts (the PC or the cloud copy does). The cloud copy learns where
+//   it is from its requests (x-qt-self) and tells the PC; your devices go to the PC's link first,
+//   then the laptop's, then the public one (offline.js, app.js preferPrivate).
 //
-// data/peer.json (scripts/cloud.js writes both):
-//   PC:    { "role": "primary", "peer": "https://qt-cloud.tail1234.ts.net", "token": "<secret>" }
-//   cloud: { "role": "standby", "peer": "https://trading-pc.tail1234.ts.net", "token": "<secret>" }
+// data/peer.json (scripts/cloud.js writes the first two, scripts/laptop.js the third):
+//   PC:     { "role": "primary", "peer": "https://qt-cloud.tail1234.ts.net", "token": "<secret>" }
+//   cloud:  { "role": "standby", "peer": "https://trading-pc.tail1234.ts.net", "token": "<secret>" }
+//   laptop: { "role": "laptop", "peer": "https://qt-cloud.tail1234.ts.net", "token": "<secret>" }
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,7 +27,7 @@ import { DATA_DIR, mayHaveChanged } from "./store.js";
 import * as store from "./store.js";
 import { othersForPeer, adoptOthers } from "./feeds.js";
 import * as people from "./people.js";
-import { remotePublic } from "./remote.js";
+import { remotePublic, remoteHosts } from "./remote.js";
 
 export const PEER_FILE = path.join(DATA_DIR, "peer.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
@@ -47,10 +53,10 @@ export function peerConfig() {
       const j = JSON.parse(fs.readFileSync(PEER_FILE, "utf8")) || {};
       const url = String(j.peer || "").replace(/\/+$/, "").toLowerCase();
       const okUrl = TS_URL.test(url) || (process.env.QT_PEER_ALLOW_LOCAL === "1" && LOCAL_URL.test(url));
-      if (["primary", "standby"].includes(j.role) && okUrl && typeof j.token === "string" && j.token.length >= 32)
+      if (["primary", "standby", "laptop"].includes(j.role) && okUrl && typeof j.token === "string" && j.token.length >= 32)
         // cloudPublic (the PC's file): the public link is on the cloud copy (scripts/cloud.js public)
         value = { role: j.role, peer: url, token: j.token, cloudPublic: j.role === "primary" && j.cloudPublic === true };
-      else console.error("data/peer.json needs a role (primary or standby), a Tailscale https address and a token, so the cloud link is off");
+      else console.error("data/peer.json needs a role (primary, standby or laptop), a Tailscale https address and a token, so the cloud link is off");
     } catch (e) {
       console.error(`data/peer.json isn't valid JSON, so the cloud link is off: ${e.message}`);
     }
@@ -60,6 +66,8 @@ export function peerConfig() {
 }
 export const role = () => peerConfig()?.role || null;
 export const isStandby = () => role() === "standby";
+// Which Quant Terminal this is: "cloud" (the public link), "laptop", or "pc" (also a copy with no link).
+export const copyName = () => (isStandby() ? "cloud" : role() === "laptop" ? "laptop" : "pc");
 export const newToken = () => crypto.randomBytes(24).toString("hex");
 
 // Requests from the other side carry the shared secret.
@@ -70,11 +78,44 @@ export function checkToken(req) {
   return Boolean(c) && got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
-// What the phone needs to switch by itself (nothing secret): on the PC, where the always-on copy
-// is; on the cloud copy, where the PC is and whether it's answering again.
+// Where your other Quant Terminals are (addresses only, nothing secret): { pc, laptop }. The cloud
+// copy knows the PC's (its peer) and learns the laptop's from the laptop's own requests; it passes
+// both on in its workspace, and the PC and the laptop keep them (adopt).
+const linkUrl = (u) => {
+  const url = String(u || "").replace(/\/+$/, "").toLowerCase();
+  return TS_URL.test(url) || (process.env.QT_PEER_ALLOW_LOCAL === "1" && LOCAL_URL.test(url)) ? url : null;
+};
+export const links = () => store.read("peer-links", {}) || {};
+function keepLink(name, url) {
+  const u = linkUrl(url);
+  if (u && links()[name] !== u) store.write("peer-links", { ...links(), [name]: u });
+}
+let laptopSeen = 0;
+// This laptop's own private address: its Tailscale name (scripts/laptop.js link sets it up).
+export function selfUrl() {
+  if (process.env.QT_PEER_ALLOW_LOCAL === "1" && process.env.QT_PEER_SELF) return linkUrl(process.env.QT_PEER_SELF);
+  const h = remoteHosts()[0];
+  return h ? linkUrl(`https://${h}`) : null;
+}
+// What the laptop's requests say about it
+const selfHeaders = () => (role() === "laptop" ? { "x-qt-copy": "laptop", ...(selfUrl() ? { "x-qt-self": selfUrl() } : {}) } : {});
+// On the cloud copy: a request from the laptop (its secret already checked) says where it is
+export function noteCaller(req) {
+  if (!isStandby() || req.headers["x-qt-copy"] !== "laptop") return false;
+  laptopSeen = Date.now();
+  keepLink("laptop", req.headers["x-qt-self"]);
+  return true;
+}
+
+// What your devices need to switch by themselves (nothing secret): on the PC, where the laptop and
+// the always-on copy are; on the laptop, where the PC and the always-on copy are; on the cloud copy,
+// where the PC and the laptop are, and whether the PC answers.
 export async function publicInfo() {
-  if (role() === "primary") return { standby: peerConfig().peer };
-  if (role() === "standby") return { primary: peerConfig().peer, primaryUp: await peerAlive() };
+  const l = links();
+  if (role() === "primary") return { standby: peerConfig().peer, ...(l.laptop ? { laptop: l.laptop } : {}) };
+  if (role() === "laptop") return { standby: peerConfig().peer, ...(l.pc ? { primary: l.pc } : {}) };
+  if (role() === "standby")
+    return { primary: peerConfig().peer, primaryUp: await peerAlive(), ...(l.laptop ? { laptop: l.laptop, laptopSeen: laptopSeen ? new Date(laptopSeen).toISOString() : null } : {}) };
   return {};
 }
 
@@ -90,6 +131,8 @@ export function workspace() {
     notify: store.read("notify", {}),
     // the PC's list of NinjaTrader on your other computers, for the cloud copy to use while it's off
     ...(role() === "primary" ? { ntOthers: othersForPeer() } : {}),
+    // from the cloud copy: where the PC and the laptop are, so each knows where the other is
+    ...(role() === "standby" ? { links: { pc: peerConfig().peer, laptop: links().laptop || null } } : {}),
     // who can sign in (scrypt hashes only), so the same names and passwords work on both copies
     people: people.forPeer(),
   };
@@ -99,7 +142,10 @@ export function workspace() {
 // either changed anything here.
 export function adopt(doc) {
   if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
+  if (role() === "laptop" && !joined()) return join(doc);
   if (isStandby() && Array.isArray(doc.ntOthers)) adoptOthers(doc.ntOthers); // whatever the time stamps say
+  if (doc.links && role() === "laptop") keepLink("pc", doc.links.pc);
+  if (doc.links && role() === "primary") keepLink("laptop", doc.links.laptop);
   // merged record by record, whatever the workspace's time stamp
   const peopleChanged = doc.people ? people.adoptFromPeer(doc.people) : false;
   const mine = Number(store.read("state", {}).savedAt) || 0;
@@ -110,13 +156,27 @@ export function adopt(doc) {
   return true;
 }
 
+// The laptop, linked: its first workspace from the cloud copy is taken as it is, sign-ins included,
+// whatever this laptop had before (newer or not), so a laptop that was used on its own never
+// overwrites the PC's views, alerts or passwords. Until then it sends nothing.
+const joined = () => !!peerConfig() && links().joined === peerConfig().peer;
+function join(doc) {
+  store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) || 0 });
+  store.write("alerts", Array.isArray(doc.alerts) ? doc.alerts : []);
+  store.write("notify", doc.notify && typeof doc.notify === "object" ? doc.notify : {});
+  if (doc.people) people.replaceFromPeer(doc.people);
+  if (doc.links) keepLink("pc", doc.links.pc);
+  store.write("peer-links", { ...links(), joined: peerConfig().peer });
+  return true;
+}
+
 // gzip: send the body compressed (the workspace: from the cloud copy, that's Google data)
 async function peerFetch(pathname, { method = "GET", body, timeout = 5000, gzip = false } = {}) {
   const c = peerConfig();
   if (!c) throw new Error("No cloud link set up");
   const res = await fetch(`${c.peer}${pathname}`, {
     method,
-    headers: { "x-qt": "1", "x-qt-peer": c.token, ...(body ? { "Content-Type": "application/json" } : {}), ...(body && gzip ? { "Content-Encoding": "gzip" } : {}) },
+    headers: { "x-qt": "1", "x-qt-peer": c.token, ...selfHeaders(), ...(body ? { "Content-Type": "application/json" } : {}), ...(body && gzip ? { "Content-Encoding": "gzip" } : {}) },
     body: body ? (gzip ? zlib.gzipSync(JSON.stringify(body)) : JSON.stringify(body)) : undefined,
     signal: AbortSignal.timeout(timeout),
   });
@@ -175,8 +235,10 @@ export async function peerBuild() {
   }
 }
 
-// The standby's alerts wait while the PC is up; the PC's always run.
+// The standby's alerts wait while the PC is up; the PC's always run; the laptop's never do (the PC
+// or the cloud copy sends them, so each comes once).
 export async function alertsShouldRun() {
+  if (role() === "laptop") return false;
   if (!isStandby()) return true;
   return !(await peerAlive());
 }
@@ -186,13 +248,13 @@ export async function alertsShouldRun() {
 // each of theirs is sent once whether the PC is on or not.
 export async function alertsToRun() {
   const c = peerConfig();
-  const guests = !c ? true : c.role === "standby" ? remotePublic() : !c.cloudPublic;
+  const guests = !c ? true : c.role === "laptop" ? false : c.role === "standby" ? remotePublic() : !c.cloudPublic;
   return { owner: await alertsShouldRun(), guests };
 }
 
 let pushTimer = null;
 export function pushSoon(ms = 3000) {
-  if (!peerConfig()) return;
+  if (!peerConfig() || (role() === "laptop" && !joined())) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000, gzip: true }).catch(() => {
@@ -203,12 +265,14 @@ export function pushSoon(ms = 3000) {
 }
 
 let pulledTag = null; // the other side's workspace as last taken (its ETag)
+let pulledAt = 0;
 export async function pullIfNewer(onAdopt = () => {}) {
   const c = peerConfig();
   if (!c) return false;
+  pulledAt = Date.now();
   try {
     const res = await fetch(`${c.peer}/api/peer/workspace`, {
-      headers: { "x-qt": "1", "x-qt-peer": c.token, ...(pulledTag ? { "If-None-Match": pulledTag } : {}) },
+      headers: { "x-qt": "1", "x-qt-peer": c.token, ...selfHeaders(), ...(pulledTag ? { "If-None-Match": pulledTag } : {}) },
       signal: AbortSignal.timeout(10000),
     });
     if (res.status === 304 || !res.ok) return false; // nothing new since last time, or not answering properly
@@ -224,7 +288,16 @@ export async function pullIfNewer(onAdopt = () => {}) {
   return false;
 }
 
+// The laptop, as a page opens there: anything newer from the cloud copy first (changes made on the
+// PC reach it this way, the PC having sent them to the cloud copy), at most every 20 seconds, and
+// no longer than 4 seconds' wait.
+export async function freshen(onAdopt = () => {}, gap = 20000) {
+  if (role() !== "laptop" || Date.now() - pulledAt < gap) return false;
+  return Promise.race([pullIfNewer(onAdopt), new Promise((r) => setTimeout(() => r(false), 4000).unref?.())]);
+}
+
 let pullTimer = null;
+let linkWatch = null;
 export function startPeerSync(onAdopt) {
   if (pullTimer) return;
   const tick = () => pullIfNewer(onAdopt).finally(() => {
@@ -233,9 +306,18 @@ export function startPeerSync(onAdopt) {
   });
   pullTimer = setTimeout(tick, 1500);
   pullTimer.unref?.();
+  // linked while running (scripts/laptop.js link): take the workspace at once, not 5 minutes later
+  let was = peerConfig();
+  linkWatch = setInterval(() => {
+    const now = peerConfig();
+    if (now && now !== was) pullIfNewer(onAdopt);
+    was = now;
+  }, 5000);
+  linkWatch.unref?.();
 }
 export function stopPeerSync() {
   clearTimeout(pullTimer);
   clearTimeout(pushTimer);
+  clearInterval(linkWatch);
   pullTimer = null;
 }

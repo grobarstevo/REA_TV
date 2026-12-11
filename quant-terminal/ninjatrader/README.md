@@ -85,8 +85,11 @@ When you're trading on the laptop instead of the PC, the laptop's NinjaTrader ca
 3. Start Quant Terminal there: `node scripts/launch.js`. The sharing runs inside it.
 4. `node scripts/share-ninjatrader.js`. It checks Tailscale, opens the laptop's sharing address (port 8443, your devices only) and shows a code starting `QTNT-`. Tailscale may ask once to allow HTTPS for your devices; do what it says and run it again.
 5. On the PC's Quant Terminal (open it in the laptop's browser): Settings > **Live data** > **NinjaTrader on your other computers** > paste the code > **Add**. It says whether the laptop is answering.
+6. To make the laptop a private link too, for when the PC is off: on the PC's Quant Terminal, Settings > **Private links** > **Your laptop as a private link** > **Copy**, then paste that command into PowerShell on the laptop. It ends with `READY` and the laptop's own link. Don't paste it anywhere else: it holds the key between your copies.
 
-The laptop's own Quant Terminal is only there to pass NinjaTrader on. Use the PC's (its Tailscale address, as on the phone) in the laptop's browser, and leave the laptop copy's Discord link empty, so alerts aren't sent twice.
+Linked (step 6), the laptop's Quant Terminal takes the PC's views, watchlists, alerts and sign-ins (same name and password), and changes on either one reach the other within a few minutes, through the cloud copy. Your devices open the PC's link while it's on, the laptop's while the PC is off and the laptop is on, and the public link when neither is; the bridge button starts with **PRI** on a private link and **PUB** on the public one. The laptop never sends alerts (the PC does, or the cloud copy while the PC is off), so nothing comes twice. `node scripts/laptop.js status` checks it; `node scripts/laptop.js off` unlinks it.
+
+Not linked, the laptop's own Quant Terminal is only there to pass NinjaTrader on: use the PC's link in the laptop's browser, and leave the laptop copy's Discord link empty, so alerts aren't sent twice.
 
 **Every day:** NinjaTrader open and logged in on the laptop, and Quant Terminal running there. The top button reads **BRIDGE ON** with *from NinjaTrader on <laptop>* when hovered. If both computers have NinjaTrader open, log out on the one you aren't using: NinjaTrader may sign the other out, and the charts follow the one with fresh prices anyway.
 

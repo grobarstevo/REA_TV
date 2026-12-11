@@ -280,6 +280,14 @@ export function adoptFromPeer(doc) {
   return true;
 }
 
+// The laptop, linked to the cloud copy for the first time: the sign-ins there, as they are, in place
+// of whatever this laptop had (everyone signed in here signs in again).
+export function replaceFromPeer(doc) {
+  store.write("people", {});
+  adoptFromPeer(doc);
+  dropSessions(() => true);
+}
+
 // ---------- this PC's own scripts ----------
 // stop.js, launch.js and the rest run on this PC and can read the data folder, so they show this key
 // instead of signing in. It changes each time the app starts.

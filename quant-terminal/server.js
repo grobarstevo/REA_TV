@@ -387,12 +387,12 @@ function pcOnly(p, method) {
 // (/custom/): that's for people you let in only.
 function openToAll(p) {
   if (!p.startsWith("/api/")) return p !== "/" && p !== "/index.html" && !p.startsWith("/custom/");
-  return ["/api/login", "/api/login/new-password", "/api/login/recover", "/api/me", "/api/health"].includes(p) || p.startsWith("/api/peer/");
+  return ["/api/login", "/api/login/new-password", "/api/login/recover", "/api/me", "/api/health", "/api/here"].includes(p) || p.startsWith("/api/peer/");
 }
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|ninjatrader|share-ninjatrader)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|ninjatrader|share-ninjatrader|link-laptop)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -413,6 +413,10 @@ async function route(req, res, url, p, q, user) {
   }
 
   try {
+    // Which Quant Terminal answers at this address, for your pages elsewhere checking whether your
+    // PC's or your laptop's private link answers from that device (app.js preferPrivate, offline.js)
+    if (p === "/api/here")
+      return send(res, 200, { ok: true, app: "quant-terminal", copy: peer.copyName() }, { "Access-Control-Allow-Origin": "*" });
     if (p === "/api/health") {
       // the details (folders, keys set up, alerts) are yours; anyone else sees that it's running
       if (!isOwner) return send(res, 200, { ok: true, app: "quant-terminal", version: VERSION });
@@ -448,9 +452,11 @@ async function route(req, res, url, p, q, user) {
       // saver: the cloud copy is near Google's free data allowance this month (lib/datameter.js), so
       // every page on it asks less often, friends' too
       const saver = peer.isStandby() ? datameter.status().saver : 0;
-      if (user?.guest) return send(res, 200, { guest: true, build, ...(saver ? { saver } : {}) });
+      // copy: which Quant Terminal answers, shown as PRI or PUB on the button (lib/peer.js copyName)
+      const copy = peer.copyName();
+      if (user?.guest) return send(res, 200, { guest: true, build, copy, ...(saver ? { saver } : {}) });
       if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
-      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, ...(saver ? { saver } : {}) });
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(saver ? { saver } : {}) });
     }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
     // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
@@ -691,6 +697,8 @@ async function route(req, res, url, p, q, user) {
     }
     if (p === "/api/state") {
       if (req.method === "GET") {
+        // On your laptop: anything newer from the PC (through the cloud copy) first.
+        await peer.freshen(() => alerts.reload());
         // A newer workspace in your sync folder (from another computer) is picked up on opening.
         let pickedUp = null;
         try {
@@ -716,13 +724,26 @@ async function route(req, res, url, p, q, user) {
     }
     if (p === "/api/sync/save" && req.method === "POST") return send(res, 200, sync.save());
     // When the workspace was last changed: open pages reload when another device changed it.
-    if (p === "/api/state/stamp") return send(res, 200, { savedAt: Number(store.read(people.fileOf("state"), {}).savedAt) || 0 });
+    if (p === "/api/state/stamp") {
+      // on your laptop, a change made on the PC shows within a couple of minutes
+      if (!user?.guest) await peer.freshen(() => alerts.reload(), 120000);
+      return send(res, 200, { savedAt: Number(store.read(people.fileOf("state"), {}).savedAt) || 0 });
+    }
+    // On the PC, from your own devices only: the code that makes your laptop a private link too
+    // (scripts/laptop.js link). It holds the key between your copies, so never over the public link.
+    if (p === "/api/link-laptop") {
+      if (fromInternet(req)) return send(res, 403, { error: "Only from your own devices: at the PC, on the home Wi-Fi, or over your own Tailscale." });
+      if (peer.role() !== "primary") return send(res, 409, { error: "Set up the cloud copy first (node scripts/cloud.js), then link the laptop." });
+      const c = peer.peerConfig();
+      return send(res, 200, { code: `QTLINK-${Buffer.from(JSON.stringify({ p: c.peer, t: c.token })).toString("base64url")}`, laptop: peer.links().laptop || null });
+    }
     // The always-on cloud copy and the PC (lib/peer.js).
     // Where your cloud copy is, for your devices' can't-reach-the-PC page. Not for guests: the
     // cloud copy has no sign-in of its own, so it stays yours alone.
     if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
+      const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
       if (p === "/api/peer/ping")
         return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
@@ -754,6 +775,7 @@ async function route(req, res, url, p, q, user) {
         if (adopted) {
           alerts.reload();
           sync.saveSoon();
+          if (fromLaptop) peer.pushSoon(1000); // and on to the PC
         }
         return send(res, 200, { adopted });
       }
@@ -1045,6 +1067,8 @@ if (isMain) {
   alerts.setGate(peer.alertsToRun);
   // a sign-in changed here (someone added, a new password): the cloud copy takes it within seconds
   people.onChange(() => peer.pushSoon());
+  // notes from this copy to your phone; from the laptop, they say so
+  const tellOwner = (text) => people.runAs(people.OWNER, () => alerts.tellOwner(peer.role() === "laptop" ? `Laptop: ${text}` : text));
   const seeded = alerts.seedMyAlerts();
   if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();
@@ -1057,7 +1081,7 @@ if (isMain) {
     restart: () => update.restart(port),
     runningBuild: commitNow,
     restartOnly: () => update.restart(port, "files"),
-    notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
+    notify: tellOwner,
     peerRole: peer.role,
     peerUrl: () => peer.peerConfig()?.peer,
     cloudBuild: peer.peerBuild,
@@ -1067,10 +1091,10 @@ if (isMain) {
   ntaddon.keepUpToDate({
     bridge: feeds.localNinjaTrader,
     quiet: () => autoupdate.quietNow(),
-    notify: (text) => people.runAs(people.OWNER, () => alerts.tellOwner(text)),
+    notify: tellOwner,
   });
   const crashNote = crash.takeNote();
-  if (crashNote) people.runAs(people.OWNER, () => alerts.tellOwner(crashNote)).catch(() => {});
+  if (crashNote) tellOwner(crashNote).catch(() => {});
   if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);
   console.log(
     `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,

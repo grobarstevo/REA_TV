@@ -14,6 +14,18 @@ import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
+// Your PC's or laptop's private link (a Tailscale name), not the one this page is on
+const privateUrl = (u) => /^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(u || "") && u !== location.origin;
+// Whether your Quant Terminal answers there from this device, as that copy: "pc" or "laptop" (it
+// says so to any page: server.js /api/here). A laptop unlinked since says "pc", and doesn't count.
+async function answers(u, copy) {
+  try {
+    const j = await (await fetch(`${u}/api/here`, { cache: "no-store", signal: AbortSignal.timeout(4000) })).json();
+    return j?.ok === true && j.app === "quant-terminal" && j.copy === copy;
+  } catch {
+    return false;
+  }
+}
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 // The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
@@ -257,7 +269,6 @@ class App {
     this.panels = initPanels(this);
     this.bindKeys();
     this.listenAlerts();
-    this.repeat(() => this.checkHealth(), 60000);
     this.repeat(() => this.checkBridge(), 5000);
     this.repeat(() => this.checkStamp(), 5000, 5000);
     setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
@@ -314,24 +325,27 @@ class App {
     setTimeout(go, first);
   }
 
-  // On the public link (the cloud copy), signed in as you: when this device can reach your PC's own
-  // link (the PC on, Tailscale on here), go there instead. It's full speed and uses none of Google's
-  // free data. Your PC's link opens this one by itself when the PC is off (offline.js), and this
-  // brings you back. Checked as the app opens and every 2 minutes; people you let in stay here.
-  async preferPc() {
+  // Signed in as you on the public link (the cloud copy), or on your laptop's link from another
+  // device: when this device can reach a better private link (Tailscale on here), go there. Your
+  // PC's first (it sends the alerts and reads both NinjaTraders), then, from the public link, your
+  // laptop's. Private links are full speed and use none of Google's free data. When the copy a page
+  // is on can't be reached, its can't-reach page goes the other way by itself (offline.js). Checked
+  // as the app opens and every 2 minutes; people you let in stay where they are.
+  async preferPrivate() {
     if (!this.me?.owner || this.leaving) return;
-    const j = await api.get("/api/peer/public");
-    const pc = j?.primary;
-    if (!j?.primaryUp || !/^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(pc || "")) return;
-    try {
-      await fetch(`${pc}/api/health`, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(4000) });
-    } catch {
-      return; // this device can't reach it (no Tailscale here)
+    const j = (await api.get("/api/peer/public")) || {};
+    const tries = [
+      [j.primaryUp === false ? null : j.primary, "pc", "Your PC"],
+      [this.copy === "cloud" ? j.laptop : null, "laptop", "Your laptop"],
+    ].filter(([u]) => privateUrl(u));
+    for (const [u, copy, who] of tries) {
+      if (!(await answers(u, copy))) continue; // off, or this device can't reach it (no Tailscale here)
+      if (this.saveTimer || this.leaving) return; // a change made here is still being saved: next time
+      this.leaving = true;
+      this.toast(`${who} is on: switching to its private link (full speed, no Google data).`);
+      setTimeout(() => location.replace(u), 1500);
+      return;
     }
-    if (this.saveTimer) return; // a change made here is still being saved: next time
-    this.leaving = true;
-    this.toast("Your PC is on: switching to its own link (full speed, no Google data).");
-    setTimeout(() => location.replace(pc), 1500);
   }
 
   async checkBridge() {
@@ -359,9 +373,11 @@ class App {
       return;
     }
     this.bridgeDoubt = false;
-    if (s.standby && !this.watchingPc) {
+    // on the public link, or on the laptop's link from another device: back to the PC when it's on
+    this.copy = s.copy;
+    if (!this.watchingPc && (s.copy === "cloud" || (s.copy === "laptop" && location.hostname.endsWith(".ts.net")))) {
       this.watchingPc = true;
-      this.repeat(() => this.preferPc(), 120000);
+      this.repeat(() => this.preferPrivate(), 120000);
     }
     // the cloud copy near Google's free data allowance this month: the page asks less often (every())
     this.saver = Math.min(3, Number(s.saver) || 0);
@@ -377,10 +393,17 @@ class App {
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual." + saving],
     }[state];
+    // which copy this page is on: PRI, your PC's or laptop's own link; PUB, the public link
+    const copy = { pc: ["PRI", "Private link: your PC."], laptop: ["PRI", "Private link: your laptop."], cloud: ["PUB", "Public link: the always-on cloud copy (it uses Google Cloud's free data allowance)."] }[s.copy];
     const btn = $("#bridgeBtn");
     btn.className = `bridge-pill ${cls}`;
+    const tag = btn.querySelector("em");
+    if (tag) {
+      tag.textContent = copy?.[0] || "";
+      tag.className = copy?.[0] === "PUB" ? "pub" : "";
+    }
     btn.querySelector("b").textContent = main;
-    btn.title = note;
+    btn.title = copy ? `${copy[1]} ${note}` : note;
     this.bridgeNote = note;
     if (this.bridgeState && this.bridgeState !== state) {
       this.toast(note, state === "live" ? "" : "err");
@@ -1563,7 +1586,8 @@ class App {
       : "";
     const updates = owner
       ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
-        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on the laptop once it's added here; with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>`
+        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on the laptop once it's added here; with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>
+        <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Your laptop can be a private link too, for when the PC is off and the laptop is on. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
       : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
@@ -1603,6 +1627,7 @@ class App {
     card.querySelector("#sRecovery")?.addEventListener("click", () => this.makeRecoveryCode());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
     card.querySelector("#sOtherNt")?.addEventListener("click", () => this.openOtherNinjaTraders());
+    card.querySelector("#sLaptopLink")?.addEventListener("click", () => this.openLaptopLink());
     card.querySelector("#sBeep").onclick = () => {
       this.beepedAt = 0;
       this.beep();
@@ -1874,6 +1899,44 @@ class App {
         .then(() => this.openOtherNinjaTraders(`Removed ${esc(b.dataset.name)}.`))
         .catch((x) => this.toast(x.message, "err"));
     };
+  }
+
+  // Your laptop as a second private link (scripts/laptop.js link): its own Quant Terminal, kept in
+  // step with the PC through the cloud copy, that your devices open while the PC is off.
+  async openLaptopLink() {
+    let r;
+    try {
+      r = await api.get("/api/link-laptop");
+    } catch (e) {
+      return this.toast(e.message, "err");
+    }
+    const cmd = `node $HOME\\REA_TV\\quant-terminal\\scripts\\laptop.js link ${r.code}`;
+    const card = this.modal(
+      "Your laptop as a private link",
+      `<p class="hint-text" id="llNow">${r.laptop ? `Linked: <code>${esc(r.laptop)}</code> · checking…` : "Not linked yet."}</p>
+      <ol class="hint-text people-steps">
+        <li>On the laptop: Quant Terminal running, and Tailscale signed in with your account (the same as for sharing its NinjaTrader).</li>
+        <li>There, in PowerShell (a normal window), run this. If Quant Terminal is in another folder there, change the path to it.</li>
+      </ol>
+      <div class="form-grid"><label class="field" style="grid-column:1/-1">The command<input id="llCmd" readonly spellcheck="false" value="${esc(cmd)}"></label></div>
+      <div class="row-flex"><button class="btn primary" data-copy type="button">Copy</button></div>
+      <p class="hint-text">It ends with READY and the laptop's link. From then on, your devices open your PC's link while it's on, else the laptop's while it's on, else the public link. The laptop shows its own NinjaTrader (live while it's logged in there) and your same views, watchlists, alerts and sign-ins: changes on either one reach the other within a few minutes, through the cloud copy. Alerts keep coming from the PC, or the cloud copy while the PC is off, never twice.</p>
+      <p class="hint-text">The command holds the key between your Quant Terminals: copy it only to your laptop, never into a chat or an email. To undo, on the laptop: <code>node $HOME\\REA_TV\\quant-terminal\\scripts\\laptop.js off</code></p>`,
+      { wide: true },
+    );
+    card.querySelector("[data-copy]").onclick = () =>
+      navigator.clipboard
+        .writeText(cmd)
+        .then(() => this.toast("Copied. Paste it into PowerShell on the laptop."))
+        .catch(() => {
+          card.querySelector("#llCmd").select();
+          this.toast("Select the command and copy it (Ctrl+C).", "err");
+        });
+    if (r.laptop) {
+      const ok = await answers(r.laptop, "laptop");
+      const now = card.querySelector("#llNow");
+      if (now) now.innerHTML = `Linked: <code>${esc(r.laptop)}</code> · ${ok ? "answering from this device" : "not answering from this device right now (off, asleep, or Quant Terminal not running there)"}.`;
+    }
   }
 
   // ---------- candle colours (the two-candle button on the toolbar) ----------
@@ -2403,31 +2466,6 @@ class App {
       }
     };
     for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, go, { once: true, capture: true });
-  }
-
-  async checkHealth() {
-    try {
-      const h = await api.get("/api/health");
-      const failing = Object.entries(h.providers || {})
-        .filter(([, v]) => !v.ok)
-        .map(([k]) => k);
-      this.setStatus(
-        failing.length ? "warn" : "ok",
-        failing.length
-          ? `Some sources are failing (${failing.join(", ")}); fallbacks are in use.`
-          : "All data sources responding",
-      );
-    } catch {
-      this.setStatus(
-        "bad",
-        "The local server is not responding. Is it still running?",
-      );
-    }
-  }
-  setStatus(level, title) {
-    const el = $("#status");
-    el.className = `status ${level}`;
-    if (title) el.title = title;
   }
 
   // action: { label, run } adds a button (Undo, say), used once.
