@@ -53,6 +53,7 @@ before(async () => {
   base = `http://127.0.0.1:${s.port}`;
 });
 after(() => {
+  server.closeAllConnections?.();
   server.close();
   pc.close();
   tidy(DATA);
@@ -72,6 +73,13 @@ test("on the cloud copy, the Updates page shows what the PC says, and what this 
   assert.equal(r.body.current.sha, "a".repeat(40), "the PC's version");
   assert.ok(r.body.here?.sha, "and this copy's own");
   assert.equal(asked.at(-1).url, "/api/peer/update");
+});
+
+test("the app's own check as it opens goes to the PC too, which may answer from its last look", async () => {
+  const r = await call("GET", "/api/update?startup=1");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.behind, 2, "so the app can say a newer version is ready");
+  assert.equal(asked.at(-1).url, "/api/peer/update?startup=1");
 });
 
 test("Update now, Go back and the switch on the cloud copy are done by the PC", async () => {

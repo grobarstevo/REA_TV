@@ -39,12 +39,13 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | 13 drawing tools | Trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, rectangle, fib retracement, measure, long and short position, text. Drag a drawing to move it or drag its points to resize it; hold Shift for 45° steps and Ctrl (Cmd on Mac) to snap to a candle's open, high, low or close |
 | Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. They behave like TradingView's: no expiry, Only once, Once per bar, Once per bar close and Once per minute, price alerts that catch spikes between checks, and {{ticker}}/{{close}} message placeholders. Checked every 15 seconds on your machine, every 3 seconds for CME futures on your NinjaTrader feed. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
 | Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
-| Bar replay | Pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. |
+| Bar replay | The replay button turns it on and off: press it, pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Press it again (or Esc while picking) and replay ends on every chart. |
 | Screener | Crypto (Binance USDT pairs), US stocks, US ETFs and India's 100 largest NSE stocks, with a technical filter such as RSI below 30 |
 | Heatmap | The 200 largest US companies by sector, or the 100 most traded crypto pairs |
 | Calendars | Economic events by impact, plus US earnings and dividends for the next five trading days |
 | News and financials | Headlines for crypto and US stocks; income statement, balance sheet, cash flow, ratios and key stats for US companies; market cap, supply, volume and all-time high for coins |
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
+| Updates | When you open the app, it checks GitHub once. If a newer Quant Terminal is there, a note says so with an **Update…** button (Settings > Updates); when you're up to date, nothing shows. Only you see it, not people you let in |
 | Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes. Every panel (watchlist, alerts, drawing tools, tester, screener...) opens from the icons down the right edge and folds away for full-screen charts. Mouse wheel zooms, Ctrl+drag moves a chart any way |
 
 ## Where the data comes from

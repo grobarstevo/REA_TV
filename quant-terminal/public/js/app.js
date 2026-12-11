@@ -262,6 +262,7 @@ class App {
     this.checkBridge();
     setInterval(() => this.checkBridge(), 5000);
     setInterval(() => this.checkStamp(), 5000);
+    setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
     // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     if (this.state.pickedUp) {
@@ -1097,6 +1098,7 @@ class App {
   }
 
   onPaneLoaded(pane) {
+    $("#replayBtn").classList.toggle("on", this.replayOn()); // a chart that loads again ends its replay
     if (pane === this.active) {
       this.syncToolbar();
       this.panels?.onActiveChange?.();
@@ -1143,7 +1145,9 @@ class App {
       this.toggleLayoutMenu();
     };
     $("#replayBtn").onclick = () => {
-      if (this.active.replay) return this.active.stopReplay();
+      // on/off: a second click turns replay off everywhere, whether it's still waiting for a bar
+      // or already replaying on one chart or all of them
+      if (this.replayOn()) return this.stopAllReplay();
       this.setTool("replay-pick");
       this.toast("Click the bar you want replay to start from.");
     };
@@ -1184,7 +1188,7 @@ class App {
     $("#tfLabel").textContent = p.cfg.tf;
     $("#chartType").value = p.cfg.type;
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
-    $("#replayBtn").classList.toggle("on", !!p.replay);
+    $("#replayBtn").classList.toggle("on", this.replayOn());
     this.renderTopTabs(false); // a tab made with + is named by its chart
   }
 
@@ -1257,6 +1261,7 @@ class App {
     // a tool that waits for a click on the chart (Replay's start bar, a drawing): the indicator list
     // and the tags over the candles let it through, or a click on them would do nothing
     document.body.classList.toggle("picking", tool !== "cursor");
+    $("#replayBtn")?.classList.toggle("on", this.replayOn());
   }
 
   // ---------- modals ----------
@@ -2254,6 +2259,16 @@ class App {
   }
 
   // ---------- replay across charts ----------
+  // Replay is on while it waits for its start bar or while any chart is replaying.
+  replayOn() {
+    return this.tool === "replay-pick" || this.panes.some((p) => p.replay);
+  }
+  stopAllReplay() {
+    if (this.tool === "replay-pick") this.setTool("cursor");
+    for (const p of this.panes) if (p.replay && !p.replay.follower) p.stopReplay(); // also stops the charts following it
+    for (const p of this.panes) if (p.replay) p.stopReplay();
+    this.syncToolbar();
+  }
   syncReplayFrom(pane, bar) {
     if (!bar) return;
     const end = barEnd(bar.time, parseTf(pane.cfg.tf).seconds, anchorOf(pane.cfg.symbol));
@@ -2384,8 +2399,39 @@ class App {
       };
       el.append(" ", b);
     }
+    // ms 0: it stays until you press its button or ×
+    if (!ms) {
+      const x = document.createElement("button");
+      x.className = "toast-x";
+      x.type = "button";
+      x.title = "Close";
+      x.textContent = "×";
+      x.onclick = () => el.remove();
+      el.classList.add("stays");
+      el.append(x);
+    }
     $("#toasts").appendChild(el);
-    setTimeout(() => el.remove(), ms);
+    if (ms) setTimeout(() => el.remove(), ms);
+  }
+
+  // As the app opens: is a newer Quant Terminal on GitHub? Says so only when there is one (up to
+  // date, nothing shows), and only to you: people you let in can't update it. On the public link
+  // the PC answers, and with the PC off nothing shows.
+  async checkForUpdate() {
+    if (!this.me?.owner) return;
+    let st;
+    try {
+      st = await api.get("/api/update?startup=1");
+    } catch {
+      return;
+    }
+    const n = Number(st?.behind) || 0;
+    if (!st?.ok || n < 1) return;
+    const by = st.auto?.on && st.canUpdate && !st.testsFailed ? " It installs by itself next time futures are closed, or update now." : "";
+    this.toast(`Quant Terminal is out of date: a newer version is on GitHub (${n} change${n === 1 ? "" : "s"}).${by}`, "", 0, {
+      label: "Update…",
+      run: () => location.assign("/update.html"),
+    });
   }
 }
 

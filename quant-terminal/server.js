@@ -721,7 +721,7 @@ async function route(req, res, url, p, q, user) {
         return send(res, r.status, r.body);
       }
       // the cloud copy's Updates page, asking the PC (updateViaPc)
-      if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus());
+      if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus({ recent: q.startup === "1" }));
       if (p === "/api/peer/update" && req.method === "POST") {
         const { action, skipTests, on } = await readBody(req);
         if (!["update", "undo", "auto"].includes(action)) return send(res, 400, { error: "Unknown update action" });
@@ -851,8 +851,10 @@ async function route(req, res, url, p, q, user) {
     const updateAction = { "GET /api/update": "status", "POST /api/update": "update", "POST /api/update/undo": "undo", "POST /api/update/auto": "auto" }[`${req.method} ${p}`];
     if (updateAction) {
       const body = updateAction === "auto" ? { on: (await readBody(req)).on } : updateAction === "update" ? { skipTests: q.skipTests === "1" } : {};
-      if (peer.isStandby()) return updateViaPc(res, updateAction, body);
-      if (updateAction === "status") return send(res, 200, await updateStatus());
+      // ?startup=1: the app asking as it opens (app.js checkForUpdate); a recent answer will do
+      const recent = q.startup === "1";
+      if (peer.isStandby()) return updateViaPc(res, updateAction, body, { recent });
+      if (updateAction === "status") return send(res, 200, await updateStatus({ recent }));
       return updateDo(res, updateAction, body, req.socket.localPort);
     }
     if (p === "/api/shutdown" && req.method === "POST") {
@@ -877,13 +879,19 @@ let relay = null;
 let updater = null;
 
 // What the Updates page shows. On the PC, also the cloud copy's version, so the page gives one
-// answer for both: { on: false } when it isn't answering.
-async function updateStatus() {
+// answer for both: { on: false } when it isn't answering. The app asks too as it opens (recent):
+// an answer from the last 10 minutes does for that, so opening it on every phone and tab looks at
+// GitHub once. The Updates page always looks again.
+const UPDATE_RECENT_MS = 10 * 60000;
+let lastUpdateStatus = { at: 0, st: null };
+async function updateStatus({ recent = false } = {}) {
+  if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return lastUpdateStatus.st;
   const st = { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() };
   if (peer.role() === "primary") {
     const b = await peer.peerBuild();
     st.cloud = b === undefined ? { on: false } : { on: true, sha: b };
   }
+  lastUpdateStatus = { at: Date.now(), st };
   return st;
 }
 
@@ -907,12 +915,12 @@ async function updateDo(res, action, { skipTests = false, on } = {}, port) {
 // On the cloud copy (no git of its own): the PC does it. What the PC said goes back as it was,
 // with this copy's own version (here), as the page shows what this link runs.
 const PC_OFF = "Your PC is off or not answering, so updates wait until it's back on. Everything else here works as usual.";
-async function updateViaPc(res, action, body) {
+async function updateViaPc(res, action, body, { recent = false } = {}) {
   const here = await commitNow();
   const status = action === "status";
   let r;
   try {
-    r = await peer.ask("/api/peer/update", status ? { timeout: 150000 } : { method: "POST", body: { action, ...body }, timeout: 15 * 60000 });
+    r = await peer.ask(`/api/peer/update${status && recent ? "?startup=1" : ""}`, status ? { timeout: 150000 } : { method: "POST", body: { action, ...body }, timeout: 15 * 60000 });
   } catch {
     return status ? send(res, 200, { ok: false, canUpdate: false, pcOff: true, reason: PC_OFF, current: here, here, via: "cloud" }) : send(res, 503, { error: PC_OFF });
   }

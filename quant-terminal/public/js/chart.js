@@ -552,6 +552,7 @@ export class ChartPane {
     this.notes = r.notes || [];
     this.bars = r.candles;
     this.mtf = Object.fromEntries(extra);
+    clearInterval(this.replayTimer);
     this.replay = null;
     this.el.querySelector(".replay-bar")?.remove();
     this.drawings.setItems(this.app.getDrawings(r.symbol));
