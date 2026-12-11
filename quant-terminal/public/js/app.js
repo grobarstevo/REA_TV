@@ -325,18 +325,18 @@ class App {
     setTimeout(go, first);
   }
 
-  // Signed in as you on the public link (the cloud copy), or on your laptop's link from another
-  // device: when this device can reach a better private link (Tailscale on here), go there. Your
-  // PC's first (it sends the alerts and reads both NinjaTraders), then, from the public link, your
-  // laptop's. Private links are full speed and use none of Google's free data. When the copy a page
-  // is on can't be reached, its can't-reach page goes the other way by itself (offline.js). Checked
-  // as the app opens and every 2 minutes; people you let in stay where they are.
+  // Signed in as you on the public link (the cloud copy): when this device can reach a private link
+  // (Tailscale on here), go there, your PC's first, then your laptop's. Private links are full
+  // speed and use none of Google's free data, and the PC and the laptop are each live from either
+  // one's NinjaTrader, so a page on one stays there. When the one a page is on can't be reached,
+  // its can't-reach page opens the other, else the public link (offline.js). Checked as the app
+  // opens and every 2 minutes; people you let in stay where they are.
   async preferPrivate() {
     if (!this.me?.owner || this.leaving) return;
     const j = (await api.get("/api/peer/public")) || {};
     const tries = [
       [j.primaryUp === false ? null : j.primary, "pc", "Your PC"],
-      [this.copy === "cloud" ? j.laptop : null, "laptop", "Your laptop"],
+      [j.laptop, "laptop", "Your laptop"],
     ].filter(([u]) => privateUrl(u));
     for (const [u, copy, who] of tries) {
       if (!(await answers(u, copy))) continue; // off, or this device can't reach it (no Tailscale here)
@@ -373,9 +373,9 @@ class App {
       return;
     }
     this.bridgeDoubt = false;
-    // on the public link, or on the laptop's link from another device: back to the PC when it's on
+    // on the public link: off to a private one (the PC's or the laptop's) when this device can reach it
     this.copy = s.copy;
-    if (!this.watchingPc && (s.copy === "cloud" || (s.copy === "laptop" && location.hostname.endsWith(".ts.net")))) {
+    if (!this.watchingPc && s.copy === "cloud") {
       this.watchingPc = true;
       this.repeat(() => this.preferPrivate(), 120000);
     }
@@ -389,7 +389,7 @@ class App {
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", (s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`) + saving],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
-      down: ["off", "BRIDGE OFF", s.standby ? "10-minute delay · Bridge disconnected. No NinjaTrader is answering (your PC is off, or NinjaTrader isn't logged in on it or the laptop), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is." + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      down: ["off", "BRIDGE OFF", s.standby || s.partner ? `10-minute delay · Bridge disconnected. NinjaTrader isn't logged in on your PC or your laptop (or ${s.standby ? "they're off" : `your ${s.partner} is off`}), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is.` + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual." + saving],
     }[state];
@@ -1586,8 +1586,8 @@ class App {
       : "";
     const updates = owner
       ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
-        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on the laptop once it's added here; with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>
-        <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Your laptop can be a private link too, for when the PC is off and the laptop is on. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
+        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on your laptop once it's linked (below); with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>
+        <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Link your laptop and it works the same way: a private link of its own, for when the PC is off, and the PC and the laptop each live from either one's NinjaTrader. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
       : "";
     const s = this.settings;
     const look = { ...LOOK_DEFAULTS, ...s.look };
@@ -1920,7 +1920,7 @@ class App {
       </ol>
       <div class="form-grid"><label class="field" style="grid-column:1/-1">The command<input id="llCmd" readonly spellcheck="false" value="${esc(cmd)}"></label></div>
       <div class="row-flex"><button class="btn primary" data-copy type="button">Copy</button></div>
-      <p class="hint-text">It ends with READY and the laptop's link. From then on, your devices open your PC's link while it's on, else the laptop's while it's on, else the public link. The laptop shows its own NinjaTrader (live while it's logged in there) and your same views, watchlists, alerts and sign-ins: changes on either one reach the other within a few minutes, through the cloud copy. Alerts keep coming from the PC, or the cloud copy while the PC is off, never twice.</p>
+      <p class="hint-text">It ends with READY and the laptop's link. From then on, your devices open your PC's link while it's on, else the laptop's while it's on, else the public link. The PC and the laptop each read the other's NinjaTrader, so both are live while you're logged in on either one, with your same views, watchlists, alerts and sign-ins: changes on either one reach the other within a few minutes, through the cloud copy. No QTNT- code needed for a linked laptop. Alerts keep coming from the PC, or the cloud copy while the PC is off, never twice.</p>
       <p class="hint-text">The command holds the key between your Quant Terminals: copy it only to your laptop, never into a chat or an email. To undo, on the laptop: <code>node $HOME\\REA_TV\\quant-terminal\\scripts\\laptop.js off</code></p>`,
       { wide: true },
     );

@@ -1,17 +1,20 @@
 // The laptop as a second private link: three real servers, the PC, the always-on cloud copy and the
-// laptop. Linked with scripts/laptop.js, the laptop takes the PC's workspace and sign-ins (whatever
-// it had before, newer or not), changes go both ways through the cloud copy, each copy knows where
-// the others are, the laptop never runs alerts, the link code never goes over the public link, and
-// unlinking makes it a Quant Terminal of its own again.
+// laptop, with stand-ins for the PC's and the laptop's NinjaTrader. Linked with scripts/laptop.js,
+// the laptop takes the PC's workspace and sign-ins (whatever it had before, newer or not), changes
+// go both ways through the cloud copy, each copy knows where the others are, the PC and the laptop
+// are each live from either one's NinjaTrader, the laptop never runs alerts, the link code never
+// goes over the public link, and unlinking makes it a Quant Terminal of its own again.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { portPair, tidy } from "./helpers.js";
 import { decode } from "../scripts/laptop.js";
+import { versionOf } from "../lib/ntaddon.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,7 +50,29 @@ const laptopDir = dir("laptop");
 // the laptop, used on its own before: a newer workspace than the PC's, and its own password
 fs.writeFileSync(path.join(laptopDir, "state.json"), JSON.stringify({ savedAt: Date.now() + 3600e3, activeView: "Laptop on its own", views: { "Laptop on its own": { layout: "1", panes: [] } } }));
 
-const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort) });
+// Stand-ins for NinjaTrader's add-on on the PC and on the laptop: `fresh` says whether NQ prices are
+// coming in (you're logged in there). This version's add-on, so nothing tries to update it.
+const ADDON = versionOf(fs.readFileSync(path.join(root, "ninjatrader", "QuantTerminalBridge.cs"), "utf8"));
+function addon(label) {
+  const a = { label, fresh: true };
+  a.server = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://x");
+    const send = (o, status = 200) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify(o)));
+    const now = Math.floor(Date.now() / 1000);
+    if (u.pathname === "/health") return send({ ok: true, app: "QuantTerminalBridge", version: ADDON, from: label });
+    if (u.pathname === "/quote") return send({ instrument: "NQ 03-27", last: 21000, time: a.fresh ? now - 3 : now - 3600, from: label });
+    if (u.pathname === "/depth") return send({ instrument: "NQ 03-27", bids: [[20999.75, 5]], asks: [[21000, 4]], from: label });
+    send({ error: "Unknown path" }, 404);
+  });
+  return a;
+}
+const listen = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () => r(server.address().port)));
+const pcNt = addon("pc");
+const laptopNt = addon("laptop");
+fs.writeFileSync(path.join(pcDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(pcNt.server)) } }));
+fs.writeFileSync(path.join(laptopDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(laptopNt.server)) } }));
+
+const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort), QT_NT_PICK_MS: "200", QT_NT_STATUS_MS: "0" });
 const procs = new Set();
 function run(port, dataDir) {
   const p = spawn(process.execPath, [path.join(root, "server.js")], { env: env(dataDir, port), stdio: "ignore" });
@@ -57,6 +82,10 @@ function run(port, dataDir) {
 }
 after(() => {
   procs.forEach((p) => p.kill());
+  for (const s of [pcNt.server, laptopNt.server]) {
+    s.close();
+    s.closeAllConnections?.();
+  }
   setTimeout(() => dirs.forEach(tidy), 500).unref();
 });
 // this copy's own scripts show its local key (once anyone signs in, everything else must)
@@ -186,6 +215,46 @@ test("the laptop never runs alerts: the PC or the cloud copy sends them", async 
   });
   assert.equal(h.peer.alertsRunning, false);
   assert.equal((await get(...PC, "/api/health")).peer.alertsRunning, true);
+});
+
+test("the PC and the laptop are each live from either one's NinjaTrader", async () => {
+  const bridge = async ([port, d]) => get(port, d, "/api/bridge");
+  const is = (where, via) => until(async () => {
+    const b = await bridge(where);
+    return b.connected && b.via === via && b;
+  });
+  // logged in on both: each its own
+  assert.equal((await is(PC, null)).partner, "laptop");
+  assert.equal((await is(LAPTOP, null)).partner, "PC");
+  // logged in on the laptop only: the PC (and the public link) follow it
+  pcNt.fresh = false;
+  await is(PC, "your laptop");
+  await is(LAPTOP, null);
+  await is(CLOUD, "your laptop");
+  // and the other way round
+  pcNt.fresh = true;
+  laptopNt.fresh = false;
+  await is(LAPTOP, "your PC");
+  await is(PC, null);
+  await is(CLOUD, "your PC");
+  // NinjaTrader closed on the laptop altogether: still live there, from the PC
+  laptopNt.server.close();
+  laptopNt.server.closeAllConnections?.();
+  await is(LAPTOP, "your PC");
+  // and the order book with it
+  const depth = await until(async () => {
+    const r = await req(...LAPTOP, "/api/depth?symbol=CME:NQ1!");
+    return r.ok && r.json();
+  });
+  assert.ok(depth, "order book on the laptop");
+  // the PC's NinjaTrader closed too: delayed everywhere, and the button says why
+  pcNt.server.close();
+  pcNt.server.closeAllConnections?.();
+  const off = await until(async () => {
+    const b = await bridge(LAPTOP);
+    return b.connected === false && b;
+  });
+  assert.equal(off.partner, "PC");
 });
 
 test("unlinked, the laptop is a Quant Terminal of its own again", async () => {

@@ -213,15 +213,55 @@ export async function peerAlive() {
   return ok;
 }
 
-// On the cloud copy: where to read your PC's NinjaTrader (through the PC, /api/peer/nt), while the
-// PC answers; null when it doesn't. Whether it answers is checked in the background every 20
-// seconds or so, so a chart never waits on a PC that's off.
-let checking = null;
-export function pcNinjaTrader() {
+// Whether another of your copies answers (its /api/peer/ping), checked in the background at most
+// once a minute, so a chart never waits on a computer that's off: url -> { at, ok, checking }
+const seen = new Map();
+function answersNow(url) {
   const c = peerConfig();
-  if (c?.role !== "standby") return null;
-  if (Date.now() - alive.at >= ALIVE_MS) checking ??= peerAlive().finally(() => (checking = null));
-  return alive.ok ? { url: `${c.peer}/api/peer/nt`, token: c.token } : null;
+  const s = seen.get(url) || { at: 0, ok: false, checking: null };
+  if (Date.now() - s.at >= ALIVE_MS && !s.checking) {
+    s.checking = fetch(`${url}/api/peer/ping`, { headers: { "x-qt": "1", "x-qt-peer": c.token, ...selfHeaders() }, signal: AbortSignal.timeout(4000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j?.ok === true)
+      .catch(() => false)
+      .then((ok) => seen.set(url, { at: Date.now(), ok, checking: null }));
+    seen.set(url, s);
+  }
+  return s.ok;
+}
+
+// Your other computers' NinjaTrader, read through their own Quant Terminal (/api/peer/nt, with the
+// key your copies share), while they answer: on the PC, the laptop's; on the laptop, the PC's; on
+// the cloud copy, the PC's, then the laptop's. lib/feeds.js uses whichever has live prices, after
+// this computer's own, so the PC and the laptop are each live from either one's NinjaTrader.
+let checking = null;
+export function peerNinjaTraders() {
+  const c = peerConfig();
+  if (!c) return [];
+  const l = links();
+  const out = [];
+  if (c.role === "standby") {
+    if (Date.now() - alive.at >= ALIVE_MS) checking ??= peerAlive().finally(() => (checking = null));
+    if (alive.ok) out.push({ name: "your PC", url: c.peer, pc: true });
+  }
+  if (c.role === "laptop" && l.pc && answersNow(l.pc)) out.push({ name: "your PC", url: l.pc, pc: true });
+  if ((c.role === "standby" || c.role === "primary") && l.laptop && answersNow(l.laptop)) out.push({ name: "your laptop", url: l.laptop });
+  return out.map((x) => ({ ...x, url: `${x.url}/api/peer/nt`, token: c.token }));
+}
+// The other computer whose NinjaTrader this one reads ("laptop" on the PC, "PC" on the laptop), for
+// the bridge button's words; null when there's none.
+export function partnerName() {
+  const r = role();
+  if (r === "primary" && links().laptop) return "laptop";
+  if (r === "laptop" && links().pc) return "PC";
+  return null;
+}
+// The same, waiting (4 seconds at most) for any check under way: the bridge button's first answer
+// is right.
+export async function peerNinjaTradersChecked() {
+  peerNinjaTraders();
+  await Promise.all([checking, ...[...seen.values()].map((s) => s.checking)].filter(Boolean));
+  return peerNinjaTraders();
 }
 
 // The version the other copy runs (its commit), so the PC can bring the cloud copy its updates:

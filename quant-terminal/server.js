@@ -37,7 +37,7 @@ import * as datameter from "./lib/datameter.js";
 
 // On the cloud copy, your PC's NinjaTrader is a live source too (read through the PC while it's
 // on), ahead of your other computers', so every link has live futures whenever one of them does.
-feeds.usePcNinjaTrader(peer.pcNinjaTrader);
+feeds.usePeerNinjaTraders(peer.peerNinjaTraders);
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
@@ -455,8 +455,9 @@ async function route(req, res, url, p, q, user) {
       // copy: which Quant Terminal answers, shown as PRI or PUB on the button (lib/peer.js copyName)
       const copy = peer.copyName();
       if (user?.guest) return send(res, 200, { guest: true, build, copy, ...(saver ? { saver } : {}) });
-      if (peer.isStandby()) await peer.peerAlive(); // whether your PC's NinjaTrader can be asked (kept 20 s)
-      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(saver ? { saver } : {}) });
+      // whether your other computers' NinjaTrader can be asked (checked once a minute)
+      const partner = (await peer.peerNinjaTradersChecked(), peer.partnerName());
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
     }
     // NinjaTrader on your other computers (Settings > Live data): added from the code their
     // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.

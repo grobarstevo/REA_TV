@@ -76,28 +76,25 @@ To stay on one contract for `NQ1!`, for example during roll week, add it to `dat
 
 ## NinjaTrader on the laptop too
 
-When you're trading on the laptop instead of the PC, the laptop's NinjaTrader can feed the PC's Quant Terminal, your phone, and the cloud copy (the public link). The cloud copy also reads the PC's own NinjaTrader through the PC, so it's live from whichever computer you're logged in on. One NinjaTrader login streams to one computer at a time, so the charts follow whichever computer you're logged in on, within about 10 seconds. The PC's own NinjaTrader comes first whenever it has live prices.
+Link the laptop and it works just like the PC: a private link of its own, with the same views, watchlists, alerts and sign-ins, and the PC and the laptop each read the other's NinjaTrader. So every link (the PC's, the laptop's, the public one) is live while NinjaTrader is logged in on either computer, and about 10 minutes delayed when it's logged in on neither. One NinjaTrader login streams to one computer at a time, so the charts follow whichever computer you're logged in on, within about 10 seconds; a computer's own NinjaTrader comes first whenever it has live prices.
 
 **Once, on the laptop** (Windows, with NinjaTrader 8 and Tailscale signed in with the same account as the PC):
 
 1. Install Node.js (the LTS version from nodejs.org) and Git, then get Quant Terminal the same way as on the PC (a git copy of your GitHub repository, so it can update itself).
 2. In a terminal in the laptop's `quant-terminal` folder: `node scripts/ninjatrader.js setup`, then in NinjaTrader **New > NinjaScript Editor** and press **F5**, as on the PC.
-3. Start Quant Terminal there: `node scripts/launch.js`. The sharing runs inside it.
-4. `node scripts/share-ninjatrader.js`. It checks Tailscale, opens the laptop's sharing address (port 8443, your devices only) and shows a code starting `QTNT-`. Tailscale may ask once to allow HTTPS for your devices; do what it says and run it again.
-5. On the PC's Quant Terminal (open it in the laptop's browser): Settings > **Live data** > **NinjaTrader on your other computers** > paste the code > **Add**. It says whether the laptop is answering.
-6. To make the laptop a private link too, for when the PC is off: on the PC's Quant Terminal, Settings > **Private links** > **Your laptop as a private link** > **Copy**, then paste that command into PowerShell on the laptop. It ends with `READY` and the laptop's own link. Don't paste it anywhere else: it holds the key between your copies.
+3. Start Quant Terminal there: `node scripts/launch.js`.
+4. On the PC's Quant Terminal: Settings > **Private links** > **Your laptop as a private link** > **Copy**, then paste that command into PowerShell on the laptop. It ends with `READY` and the laptop's own link. Don't paste it anywhere else: it holds the key between your copies. Tailscale may ask once to allow HTTPS for your devices; do what it says and run it again.
 
-Linked (step 6), the laptop's Quant Terminal takes the PC's views, watchlists, alerts and sign-ins (same name and password), and changes on either one reach the other within a few minutes, through the cloud copy. Your devices open the PC's link while it's on, the laptop's while the PC is off and the laptop is on, and the public link when neither is; the bridge button starts with **PRI** on a private link and **PUB** on the public one. The laptop never sends alerts (the PC does, or the cloud copy while the PC is off), so nothing comes twice. `node scripts/laptop.js status` checks it; `node scripts/laptop.js off` unlinks it.
+Linked, the laptop takes the PC's views, watchlists, alerts and sign-ins (same name and password), and changes on either one reach the other within a few minutes, through the cloud copy. Your devices open the PC's link while it's on, else the laptop's while it's on, else the public link, and a page on the laptop's link stays there while the laptop is on. The bridge button starts with **PRI** on a private link and **PUB** on the public one, and hovering it says where live prices come from. The laptop never sends alerts (the PC does, or the cloud copy while the PC is off), so nothing comes twice.
 
-Not linked, the laptop's own Quant Terminal is only there to pass NinjaTrader on: use the PC's link in the laptop's browser, and leave the laptop copy's Discord link empty, so alerts aren't sent twice.
+- `node scripts/laptop.js status`: linked, and does the cloud copy answer?
+- `node scripts/laptop.js off`: unlink it; it's a Quant Terminal of its own again.
 
-**Every day:** NinjaTrader open and logged in on the laptop, and Quant Terminal running there. The top button reads **BRIDGE ON** with *from NinjaTrader on <laptop>* when hovered. If both computers have NinjaTrader open, log out on the one you aren't using: NinjaTrader may sign the other out, and the charts follow the one with fresh prices anyway.
+**Every day:** the laptop on, with Quant Terminal running, and NinjaTrader logged in on whichever computer you're trading on. If both computers have NinjaTrader open, log out on the one you aren't using: NinjaTrader may sign the other out, and the charts follow the one with fresh prices anyway.
 
-- `node scripts/share-ninjatrader.js status`: is the laptop sharing, and is NinjaTrader answering there?
-- `node scripts/share-ninjatrader.js code`: the code again.
-- `node scripts/share-ninjatrader.js off`: stop sharing; its code stops working. Remove it on the PC too (Settings > Live data).
+**Without linking** (another computer that only lends its NinjaTrader to the PC): there, `node scripts/share-ninjatrader.js` opens a sharing address (port 8443, your devices only) and shows a code starting `QTNT-`; on the PC, Settings > **Live data** > **NinjaTrader on your other computers** > paste the code > **Add**. `share-ninjatrader.js status`, `code` and `off` check it, show the code again, and stop it. Use the PC's link in that computer's browser, and leave its own Discord link empty, so alerts aren't sent twice. A linked laptop needs none of this.
 
-**Safe:** the laptop only answers your own devices on Tailscale, each request must carry the laptop's secret (inside the code), only the same read-only requests go through (prices, bars, order book), and web pages are refused. People you let in still get delayed data only.
+**Safe:** your copies only answer each other over your own Tailscale, each request must carry the key they share, only read-only requests go through (prices, bars, order book), and web pages are refused. People you let in still get delayed data only.
 
 ## Is it safe?
 

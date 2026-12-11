@@ -157,7 +157,7 @@ test("NinjaTrader closed on the PC: straight to the laptop", async () => {
   assert.equal(s.standby, true);
   const r = await fromPc("/api/peer/nt/health");
   assert.equal(r.status, 502);
-  assert.match((await r.json()).error, /isn't running on the PC/);
+  assert.match((await r.json()).error, /isn't running there/);
 });
 
 test("the PC off: the laptop, without waiting on the PC", async () => {

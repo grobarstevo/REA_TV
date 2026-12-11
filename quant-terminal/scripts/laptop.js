@@ -1,6 +1,7 @@
 // Your laptop as a second private link (lib/peer.js): its own Quant Terminal, kept in step with your
 // PC through the always-on cloud copy, which your devices open while the PC is off and the laptop
-// is on. It shows the laptop's own NinjaTrader, and your same views, watchlists, alerts and sign-ins.
+// is on. The PC and the laptop each read the other's NinjaTrader (lib/peer.js peerNinjaTraders), so
+// both are live while you're logged in on either; and the same views, watchlists, alerts and sign-ins.
 //
 //   node scripts/laptop.js link QTLINK-…   link this laptop. The command, with its code, is on the
 //                                          PC: Settings > Private links > Your laptop as a private link.
@@ -105,7 +106,7 @@ async function link(code) {
         ? "It now has your PC's views, watchlists, alerts and sign-ins (sign in with the same name and password as on the PC)."
         : "It takes your PC's views, watchlists, alerts and sign-ins within a few minutes.",
       "Your devices open your PC's link while it's on, this laptop's while the PC is off and the laptop is on, and the public link otherwise.",
-      "Live futures here come from this laptop's NinjaTrader while it's logged in. Alerts keep coming from the PC or the cloud copy, not from here.",
+      "Live futures here and on the PC come from whichever of the two has NinjaTrader logged in. Alerts keep coming from the PC or the cloud copy, not from here.",
       "To undo: node scripts/laptop.js off",
     ].join("\n"),
   );
