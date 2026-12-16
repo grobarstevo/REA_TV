@@ -25,13 +25,10 @@
 //            { "NQ": "NQ 03-27" } picks a contract instead of NinjaTrader's front month.
 //            "merge" joins older contracts onto NQ1!'s history: "plain" (the default, like
 //            TradingView's NQ1!), "adjusted" (NinjaTrader's back-adjusted) or "none".
-//            "others": NinjaTrader on your other computers (the laptop), each sharing its own
-//            through scripts/share-ninjatrader.js over Tailscale: [{ "name": "laptop", "url":
-//            "https://laptop.tail1234.ts.net:8443", "token": "..." }]. Settings > Live data adds
-//            them from the code that script shows. "local": false when this computer has no
-//            NinjaTrader of its own (the cloud copy). Your copies also read each other's own
-//            NinjaTrader through each other while they're on (lib/peer.js peerNinjaTraders), ahead
-//            of these: the PC and the laptop each other's, the cloud copy the PC's and the laptop's.
+//            "local": false when this computer has no NinjaTrader of its own (the cloud copy).
+//            Your copies read each other's own NinjaTrader through each other while they're on
+//            (lib/peer.js peerNinjaTraders): the PC and the laptop each other's, the cloud copy the
+//            PC's and the laptop's. (An "others" list from the old QTNT- share codes is ignored.)
 
 import fs from "node:fs";
 import path from "node:path";
@@ -96,10 +93,9 @@ const oandaCfg = () => {
 const oandaHost = () => (oandaCfg()?.account === "live" ? OANDA.live : OANDA.practice);
 export const hasOanda = () => Boolean(oandaCfg());
 // NinjaTrader's add-on only listens on its own computer, so this computer's is at a 127.0.0.1 or
-// localhost address. Another computer's comes through its share-ninjatrader relay, at a Tailscale
-// address, with that relay's token.
+// localhost address. Another computer's comes through that computer's own Quant Terminal
+// (/api/peer/nt, see peerNinjaTraders below).
 const NT_URL = "http://127.0.0.1:8789";
-export const OTHER_NT_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net(:\d{2,5})?$/;
 const ntMemo = new WeakMap(); // feeds.json as read -> what it says about NinjaTrader
 // Your other copies' NinjaTrader, read through their own Quant Terminal while they answer
 // ([{ name, url, token, pc }]). Set by server.js from lib/peer.js.
@@ -114,12 +110,7 @@ const ntCfg = () => {
   const base = ntFromFile(cfg);
   const peers = peerNinjaTraders() || [];
   if (!peers.length) return base;
-  // a computer also shared with a QTNT- code (scripts/share-ninjatrader.js) is read once, this way
-  // (the same Tailscale name; the tests' copies all on 127.0.0.1 differ by port)
-  const machine = (u) => (u.hostname === "127.0.0.1" ? u.host : u.hostname);
-  const hosts = new Set(peers.map((x) => machine(new URL(x.url))));
-  const others = (base?.others || []).filter((o) => !hosts.has(machine(new URL(o.url))));
-  return { url: base?.url ?? null, others, contracts: base?.contracts || {}, merge: base?.merge || "plain", peers };
+  return { url: base?.url ?? null, contracts: base?.contracts || {}, merge: base?.merge || "plain", peers };
 };
 const ntFromFile = (cfg) => {
   const n = cfg.ninjatrader;
@@ -131,20 +122,12 @@ const ntFromFile = (cfg) => {
     console.error(`data/feeds.json: ninjatrader.url must look like ${NT_URL}, so this computer's NinjaTrader is off`);
     url = null;
   }
-  const others = otherList(o.others);
   const contracts = o.contracts && typeof o.contracts === "object" ? o.contracts : {};
   const merge = ["plain", "adjusted", "none"].includes(o.merge) ? o.merge : "plain";
-  const value = url || others.length ? { url, others, contracts, merge } : null;
+  const value = url ? { url, contracts, merge } : null;
   ntMemo.set(cfg, value);
   return value;
 };
-// The other computers' NinjaTrader, as saved: only Tailscale addresses with a proper token.
-function otherList(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((x) => ({ name: String(x?.name || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim().slice(0, 40), url: String(x?.url || "").replace(/\/+$/, "").toLowerCase(), token: String(x?.token || "") }))
-    .filter((x) => (OTHER_NT_URL.test(x.url) || (process.env.QT_NT_ALLOW_LOCAL_OTHERS === "1" && /^http:\/\/127\.0\.0\.1:\d+$/.test(x.url))) && /^[A-Za-z0-9_-]{32,128}$/.test(x.token))
-    .map((x) => ({ ...x, name: x.name || x.url.replace(/^https:\/\//, "").split(".")[0] }));
-}
 export const hasNinjaTrader = () => Boolean(ntCfg());
 // Names only: the keys themselves never leave this module.
 export const configured = () =>
@@ -432,15 +415,12 @@ export function futuresChain(root, tf, limit, { polygon = true, instrument = nul
 const NT_BARS_TIMEOUT_MS = Number(process.env.QT_NT_TIMEOUT_MS) || 35000;
 const NT_LAST = new Map(); // root or named contract -> { name, demo } of the contract NinjaTrader charted last
 
-// Where NinjaTrader can be asked: this computer's first, then your other computers' in the order
-// you added them.
+// Where NinjaTrader can be asked: this computer's first, then your other copies' (the PC first).
 function ntSources(k = ntCfg()) {
   if (!k) return [];
   return [
     ...(k.url ? [{ name: "this computer", url: k.url, headers: {}, local: true }] : []),
-    // your other copies (the PC first), then other computers sharing their NinjaTrader
     ...(k.peers || []).map((x) => ({ name: x.name, url: x.url, headers: { "x-qt": "1", "x-qt-peer": x.token }, local: false, pc: !!x.pc, peer: true })),
-    ...k.others.map((o) => ({ name: o.name, url: o.url, headers: { "x-qt-bridge": o.token }, local: false })),
   ];
 }
 
@@ -474,7 +454,7 @@ async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
             ? "NinjaTrader isn't running, or its Quant Terminal add-on is off"
             : src.pc
               ? "Your PC isn't answering (off or asleep)"
-              : `${src.name} isn't answering (off, asleep, or not sharing its NinjaTrader)`,
+              : `${src.name} isn't answering (off, asleep, or Quant Terminal not running there)`,
         timeout ? "timeout" : e.cause?.code,
       ),
       { unreachable: true, busy: timeout || e.cause?.code === "ECONNRESET" },
@@ -706,85 +686,6 @@ export function probes() {
   return out;
 }
 
-// ---------- NinjaTrader on your other computers (Settings > Live data) ----------
-// A computer sharing its NinjaTrader (scripts/share-ninjatrader.js) shows a code: "QTNT-" and its
-// name, address and token. Kept in data/feeds.json, never shown again (names and addresses only).
-export function parseShareCode(code) {
-  const m = /QTNT-([A-Za-z0-9_-]+)/.exec(String(code || "").replace(/\s+/g, ""));
-  let j = null;
-  try {
-    j = m && JSON.parse(Buffer.from(m[1], "base64url").toString("utf8"));
-  } catch {
-    /* not one */
-  }
-  const [o] = otherList(j ? [{ name: j.n, url: j.u, token: j.t }] : []);
-  if (!o) throw Object.assign(new Error("That isn't a code from share-ninjatrader. Copy the whole line starting QTNT- from that computer."), { status: 400 });
-  return o;
-}
-
-// The file as it is, for changing part of it: nothing there is {}, but one that can't be read is an
-// error, so a change can't write over your keys with an empty file.
-const rawFeeds = () => {
-  try {
-    return readJson(FEEDS_FILE) || {};
-  } catch (e) {
-    if (e.code === "ENOENT") return {};
-    throw e;
-  }
-};
-function writeOthers(change) {
-  const raw = rawFeeds();
-  const nt = raw.ninjatrader === true ? {} : { ...(raw.ninjatrader || {}) };
-  nt.others = change(otherList(nt.others));
-  if (!nt.others.length) delete nt.others;
-  // a computer with no NinjaTrader of its own and no others: nothing left to use
-  if (nt.local === false && !nt.others) delete raw.ninjatrader;
-  else raw.ninjatrader = nt;
-  fs.mkdirSync(path.dirname(FEEDS_FILE), { recursive: true });
-  const tmp = `${FEEDS_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(raw, null, 2));
-  fs.renameSync(tmp, FEEDS_FILE);
-  picked.at = 0;
-}
-
-// Names and addresses only, with whether each answers now.
-export async function otherNinjaTraders() {
-  const k = ntCfg();
-  return Promise.all(
-    (k?.others || []).map(async (o) => {
-      const src = ntSources().find((s) => s.url === o.url);
-      try {
-        await ntAsk(src, "/health", {}, 4000);
-        return { name: o.name, url: o.url, answering: true };
-      } catch (e) {
-        return { name: o.name, url: o.url, answering: false, reason: e.message };
-      }
-    }),
-  );
-}
-
-export async function addOtherNinjaTrader(code) {
-  const o = parseShareCode(code);
-  const src = { name: o.name, url: o.url, headers: { "x-qt-bridge": o.token }, local: false };
-  let answering = true;
-  try {
-    await ntAsk(src, "/health", {}, 6000);
-  } catch (e) {
-    if (e.status === 403) throw Object.assign(new Error(`${o.name} refused that code. Run share-ninjatrader there again and copy the code it shows now.`), { status: 400 });
-    answering = false; // off or asleep: saved all the same, it's used when it answers
-  }
-  writeOthers((list) => [...list.filter((x) => x.url !== o.url), o]);
-  return { name: o.name, url: o.url, answering };
-}
-
-export function removeOtherNinjaTrader(url) {
-  writeOthers((list) => list.filter((x) => x.url !== String(url).toLowerCase()));
-  return { ok: true };
-}
-
-// For the cloud copy: your PC's list, the cloud copy having no NinjaTrader of its own.
-export const othersForPeer = () => ntCfg()?.others || [];
-
 // Your other copies reading this computer's NinjaTrader (/api/peer/nt/...): the cloud copy and the
 // laptop reading the PC's, the PC and the cloud copy reading the laptop's. This computer's own
 // add-on only (never passed on again), read-only, with this computer's contract pins and history
@@ -820,18 +721,4 @@ export async function passToLocalNinjaTrader(pathname, params) {
     body = { error: `NinjaTrader's add-on answered ${res.status}` };
   }
   return { status: res.status, body };
-}
-export function adoptOthers(list) {
-  const next = otherList(list);
-  const raw = rawFeeds();
-  const now = otherList(raw.ninjatrader?.others);
-  if (JSON.stringify(now) === JSON.stringify(next)) return false;
-  if (!raw.ninjatrader) {
-    if (!next.length) return false;
-    raw.ninjatrader = { local: false };
-    fs.mkdirSync(path.dirname(FEEDS_FILE), { recursive: true });
-    fs.writeFileSync(FEEDS_FILE, JSON.stringify(raw, null, 2));
-  }
-  writeOthers(() => next);
-  return true;
 }

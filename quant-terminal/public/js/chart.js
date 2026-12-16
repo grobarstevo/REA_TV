@@ -64,6 +64,7 @@ const ICON = {
   x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   up: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  reload: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>',
 };
 const css = (name) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -539,18 +540,32 @@ export class ChartPane {
       err = e;
     }
     if (together) await together();
-    if (token !== this.loadToken) return;
+    if (token !== this.loadToken || this.dead) return; // reloaded meanwhile, or the chart was closed
     if (err) {
+      // A chart that's already showing this symbol keeps its candles when a reload fails (the
+      // bridge switching over, NinjaTrader still loading its history, the server restarting) and
+      // tries again soon, instead of going blank until someone reloads it.
+      if (keepView && this.bars.length && !this.replay) {
+        this.loadFails = (this.loadFails || 0) + 1;
+        this.showMsg("");
+        this.liveTimer = setTimeout(() => this.load({ keepView: true }), Math.min(30000, 1500 * 2 ** Math.min(this.loadFails, 5)));
+        return;
+      }
       this.bars = [];
       this.render(true);
       this.showMsg(`Couldn't load ${esc(this.cfg.symbol)} on ${esc(this.cfg.tf)}.\n${esc(err.message)}`);
       return;
     }
+    this.loadFails = 0;
+    // The bridge went off: the delayed prices run about 10 minutes behind, so the last candles
+    // NinjaTrader drew are kept on the end until the delayed ones catch up (stitch).
+    const tail = keepView ? this.liveTail(r) : [];
+    this.heldUntil = tail.length ? tail.at(-1).time : 0;
     this.cfg.symbol = r.symbol;
     this.provider = r.provider;
     this.contract = r.contract || null;
     this.notes = r.notes || [];
-    this.bars = r.candles;
+    this.bars = tail.length ? r.candles.filter((b) => b.time < tail[0].time).concat(tail) : r.candles;
     this.mtf = Object.fromEntries(extra);
     clearInterval(this.replayTimer);
     this.replay = null;
@@ -561,6 +576,92 @@ export class ChartPane {
     this.render(!keepView);
     this.startLive();
     this.app.onPaneLoaded(this);
+  }
+
+  // NinjaTrader's candles from the delayed data's latest one on, when a chart that was live from
+  // NinjaTrader reloads onto delayed prices (the bridge went off), so the switch doesn't take the
+  // last ~10 minutes of candles off the end. Only when the two agree on a candle both have (the
+  // same contract), so a roll never joins two contracts' prices.
+  liveTail(r) {
+    const fresh = r.candles || [];
+    if (this.provider !== "NinjaTrader" || !/delayed/i.test(r.provider || "") || r.symbol !== this.cfg.symbol || !fresh.length || !this.bars.length) return [];
+    const cut = fresh.at(-1).time;
+    if (this.bars.at(-1).time <= cut) return [];
+    const at = new Map(this.bars.slice(-400).map((b) => [b.time, b]));
+    for (let i = fresh.length - 2; i >= Math.max(0, fresh.length - 8); i--) {
+      const mine = at.get(fresh[i].time);
+      if (mine) return Math.abs(fresh[i].close - mine.close) <= Math.abs(mine.close) * 0.002 ? this.bars.filter((b) => b.time >= cut) : [];
+    }
+    return [];
+  }
+
+  // Every half a minute in view (and when the page is looked at again), the chart checks itself:
+  // an indicator that should be on it but isn't (worked out before its extra bars came, or it
+  // didn't draw), extra bars that failed to load, candles and their times out of step. Anything
+  // off and the chart is drawn again, so nobody has to hide and show an indicator to get it back.
+  selfCheck() {
+    if (this.dead || this.replay || !this.bars.length || this.filling || !this.shown?.length) return;
+    const now = Date.now();
+    for (const [tf, h] of Object.entries(this.mtf || {})) if (h.error && now - h.at > 30000) this.loadMtf(tf);
+    const own = parseTf(this.cfg.tf).seconds;
+    let redo = this.times?.length !== this.shown.length;
+    for (const ind of redo ? [] : this.cfg.indicators || []) {
+      const def = BY_ID[ind.id];
+      if (!def || ind.hidden) continue;
+      const res = this.indResults?.[ind.uid];
+      if (!res) redo = true;
+      else if (res.error) continue;
+      else if (res.pending) redo = Boolean(this.mtf?.[ind.tf]);
+      else if ((def.outputs.some((o) => Array.isArray(res[o.key]) && !o.hidden) || res.candles) && !this.indSeries.has(ind.uid)) redo = true;
+      else if (def.dailyBars && (!ind.tf || ind.tf === this.cfg.tf) && own < 86400 && !res.withDaily && this.mtf?.["1D"]?.bars?.length) redo = true;
+      if (redo) break;
+    }
+    if (redo) this.render(false);
+  }
+
+  // A reload by hand (the ⟳ next to the symbol): the candles, the extra bars the indicators read,
+  // and the indicators, all fetched again, keeping the view where it is.
+  reload() {
+    if (this.replay) return this.app.toast("Stop the replay first.");
+    this.load({ keepView: true });
+  }
+
+  // Candles this chart missed: a phone or laptop asleep, a tab you weren't looking at, the bridge
+  // switching over, a few refreshes that failed. Everything from the last candle it had to now is
+  // fetched and put in its place, so none is missing; a long gap reloads the chart.
+  async backfill(since) {
+    if (this.filling || this.replay) return;
+    this.filling = true;
+    const token = this.loadToken;
+    try {
+      const sec = parseTf(this.cfg.tf).seconds;
+      const want = Math.ceil((Date.now() / 1000 - since) / sec) + 10;
+      if (want > (this.app.settings.bars || 3000) / 2) return void this.load({ keepView: true });
+      const r = await api.candles(this.cfg.symbol, this.cfg.tf, Math.max(want, 10), true);
+      if (token !== this.loadToken || this.dead || this.replay || !this.bars.length) return;
+      if ((r.contract && this.contract && r.contract !== this.contract) || (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture"))
+        return void this.load({ keepView: true });
+      this.spliceIn(r.candles);
+    } catch {
+      /* the next refresh notices the gap and tries again */
+    } finally {
+      this.filling = false;
+    }
+  }
+
+  // Put freshly fetched candles in place: everything from their first one on is replaced by them,
+  // so a candle that was missing is filled in and one that changed is corrected.
+  spliceIn(fresh) {
+    if (!fresh?.length || !this.bars.length) return;
+    const from = fresh[0].time;
+    const to = fresh.at(-1).time;
+    let i = this.bars.length;
+    while (i > 0 && this.bars[i - 1].time >= from) i--;
+    this.bars = this.bars.slice(0, i).concat(fresh, this.bars.filter((b) => b.time > to));
+    if (to >= this.heldUntil) this.heldUntil = 0;
+    this.app.onPrice(this.cfg.symbol, this.bars.at(-1).close);
+    this.lastFull = Date.now();
+    this.render(false);
   }
 
   // The other timeframes this chart's indicators read: an indicator set to its own (higher)
@@ -738,7 +839,10 @@ export class ChartPane {
   // Indicator values for one instance: on the chart's bars, on another indicator's output
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
-    return withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol, daily: this.dailyBarsFor(ind, bars) });
+    const daily = this.dailyBarsFor(ind, bars);
+    const res = withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol, daily });
+    if (daily && res && typeof res === "object") res.withDaily = true; // selfCheck: worked out with its daily bars
+    return res;
   }
 
   // Daily bars for an indicator that asks for them (dailyBars: true in its definition, read with
@@ -790,14 +894,24 @@ export class ChartPane {
     this.mtfLoading ||= {};
     if (this.mtfLoading[tf]) return;
     this.mtfLoading[tf] = true;
+    // the chart may move to another symbol or timeframe while these bars are on their way
+    const token = this.loadToken, sym = this.cfg.symbol, own = this.cfg.tf;
+    let got;
     try {
-      if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
-      const r = await api.candles(this.cfg.symbol, tf, 2000);
-      this.mtf[tf] = { bars: r.candles, at: Date.now() };
+      if (parseTf(tf).seconds < parseTf(own).seconds) throw new Error(`Pick a timeframe at or above the chart's (${own})`);
+      const r = await api.candles(sym, tf, 2000);
+      got = { bars: r.candles, at: Date.now() };
     } catch (e) {
-      this.mtf[tf] = { error: e.message, at: Date.now() };
+      got = { error: e.message, at: Date.now() };
     }
     delete this.mtfLoading[tf];
+    if (this.dead) return;
+    if (token !== this.loadToken || sym !== this.cfg.symbol || own !== this.cfg.tf) {
+      // they were the old symbol's: ask again for this one, if an indicator still waits for them
+      if (this.mtf && !this.mtf[tf] && this.extraTfs().includes(tf)) this.loadMtf(tf);
+      return;
+    }
+    (this.mtf ||= {})[tf] = got;
     this.render(false);
   }
 
@@ -813,6 +927,8 @@ export class ChartPane {
     this.indResults = {};
     this.mtf ||= {};
     const bars = this.shown, n = bars.length;
+    // the indicators' points go on the candles' times: line them up again if they drifted apart
+    if (this.times?.length !== n) this.times = bars.map((b) => this.toChart(b.time));
     const timeAt = (i) => (i < n ? this.times[i] : this.toChart(bars[n - 1].time + (i - n + 1) * this.step));
     // indicators built on another indicator's output go after their source
     const byUid = new Map(this.cfg.indicators.map((x) => [x.uid, x]));
@@ -838,109 +954,129 @@ export class ChartPane {
       try { res = n ? this.computeIndicator(ind, bars) : {}; } catch (e) { res = { error: e.message }; }
       this.indResults[ind.uid] = res;
       if (ind.hidden || !n) continue;
-      if (res.markers && !ind.tf) markers.push(...res.markers);
-      if (Array.isArray(res.barColors) && !ind.tf)
-        res.barColors.forEach((c, i) => c && i < n && barColorAt.set(bars[i].time, c));
-      if (res.volumeProfile) {
-        const vp = new VolumeProfile(this, res.volumeProfile);
-        this.main.attachPrimitive(vp);
-        this.vpPrims.push(vp);
-      }
-      if (res.rangeProfile) {
-        const rp = new RangeVolumeProfile(this, res.rangeProfile);
-        this.main.attachPrimitive(rp);
-        this.vpPrims.push(rp);
-      }
-      if (res.clockPanel) clockPanel = res.clockPanel;
-      if (res.panel && !ind.tf) panels.push(res.panel);
-      // boxes, lines and labels a rewritten script draws (Pine's box.new, line.new, label.new)
-      if (res.shapes && !ind.tf) {
-        const sh = new IndicatorShapes(this, res.shapes);
-        this.main.attachPrimitive(sh);
-        this.vpPrims.push(sh);
-        // room for drawings past the latest bar (SATS's TP/SL tags sit 12 bars ahead, MSB boxes 10)
-        const last = bars[n - 1].time, ahead = (t) => Math.ceil((t - last) / this.step);
-        let room = 0;
-        for (const b of res.shapes.boxes || []) room = Math.max(room, ahead(b.to) + 2);
-        for (const l of res.shapes.lines || []) room = Math.max(room, ahead(Math.max(l.from, l.to)) + 2);
-        // a label centred on its point (Key Levels' names at the line ends) needs half its text's width too
-        const spacing = this.chart.timeScale().options().barSpacing || 6;
-        const half = (l) => Math.ceil((Math.max(...String(l.text ?? "").split("\n").map((r) => r.length)) * 3.6) / spacing);
-        let textRoom = 0;
-        for (const l of res.shapes.labels || []) {
-          const r = ahead(l.time) + (l.position === "right" ? 20 : l.position === "center" && !l.background ? half(l) + 1 : 2);
-          if (l.position === "center" && !l.background && ahead(l.time) > 0) textRoom = Math.max(textRoom, r);
-          else room = Math.max(room, r);
+      // One indicator that can't be drawn doesn't stop the ones after it from being drawn.
+      let made = [];
+      try {
+        if (res.markers && !ind.tf) markers.push(...res.markers);
+        if (Array.isArray(res.barColors) && !ind.tf)
+          res.barColors.forEach((c, i) => c && i < n && barColorAt.set(bars[i].time, c));
+        if (res.volumeProfile) {
+          const vp = new VolumeProfile(this, res.volumeProfile);
+          this.main.attachPrimitive(vp);
+          this.vpPrims.push(vp);
         }
-        needRight = Math.max(needRight, Math.min(room, 40), Math.min(textRoom, 80));
+        if (res.rangeProfile) {
+          const rp = new RangeVolumeProfile(this, res.rangeProfile);
+          this.main.attachPrimitive(rp);
+          this.vpPrims.push(rp);
+        }
+        if (res.clockPanel) clockPanel = res.clockPanel;
+        if (res.panel && !ind.tf) panels.push(res.panel);
+        // boxes, lines and labels a rewritten script draws (Pine's box.new, line.new, label.new)
+        if (res.shapes && !ind.tf) {
+          const sh = new IndicatorShapes(this, res.shapes);
+          this.main.attachPrimitive(sh);
+          this.vpPrims.push(sh);
+          // room for drawings past the latest bar (SATS's TP/SL tags sit 12 bars ahead, MSB boxes 10)
+          const last = bars[n - 1].time, ahead = (t) => Math.ceil((t - last) / this.step);
+          let room = 0;
+          for (const b of res.shapes.boxes || []) room = Math.max(room, ahead(b.to) + 2);
+          for (const l of res.shapes.lines || []) room = Math.max(room, ahead(Math.max(l.from, l.to)) + 2);
+          // a label centred on its point (Key Levels' names at the line ends) needs half its text's width too
+          const spacing = this.chart.timeScale().options().barSpacing || 6;
+          const half = (l) => Math.ceil((Math.max(...String(l.text ?? "").split("\n").map((r) => r.length)) * 3.6) / spacing);
+          let textRoom = 0;
+          for (const l of res.shapes.labels || []) {
+            const r = ahead(l.time) + (l.position === "right" ? 20 : l.position === "center" && !l.background ? half(l) + 1 : 2);
+            if (l.position === "center" && !l.background && ahead(l.time) > 0) textRoom = Math.max(textRoom, r);
+            else room = Math.max(room, r);
+          }
+          needRight = Math.max(needRight, Math.min(room, 40), Math.min(textRoom, 80));
+        }
+        if (res.po3) {
+          const po3 = new PowerOfThree(this, res.po3);
+          this.main.attachPrimitive(po3);
+          this.vpPrims.push(po3);
+          needRight = Math.max(needRight, 4 + 5 * res.po3.candles.length + (res.po3.prices ? 9 : 0)); // + room for its price labels
+        }
+        if (res.sessionProfile) {
+          const sp = new SessionVolumeProfile(this, res.sessionProfile);
+          sp.keyOf = (t, period) => periodKey(t, period, sessionOf(this.cfg.symbol));
+          sp.tfSeconds = parseTf(this.cfg.tf).seconds;
+          this.main.attachPrimitive(sp);
+          this.vpPrims.push(sp);
+        }
+        // hidden outputs (alert signals like UT BOT Buy) are for alerts and the tester, not drawn
+        const outs = def.outputs.filter((o) => Array.isArray(res[o.key]) && !o.hidden);
+        if (!outs.length && !res.fills && !res.candles) continue;
+        const src = String(ind.params?.source || "");
+        const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
+        const pane = parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
+        paneOf[ind.uid] = pane;
+        const list = (made = []);
+        for (const out of outs) {
+          const color = ind.colors?.[out.key] || out.color;
+          const opts = {
+            ...(def.noAutoscale ? { autoscaleInfoProvider: () => null } : {}),
+            ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
+            color,
+            priceLineVisible: false,
+            lastValueVisible: out.axisLabel === false ? false : pane > 0 || out.axisLabel === true,
+            crosshairMarkerVisible: false,
+            title: out.axisLabel === true ? out.label || out.key : "",
+          };
+          const s = out.kind === "histogram"
+            ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
+            : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: out.dotRadius || 1.5 } : {}) }, pane);
+          const vals = res[out.key];
+          s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.lineAlpha?.[out.key], color, ind.colors?.[out.key] ? null : res.lineColors?.[out.key], out.dots));
+          list.push(s);
+        }
+        // candles an indicator draws (Pine's plotcandle), each in its own colour
+        if (res.candles) {
+          const c = res.candles;
+          const cs = this.chart.addSeries(LW.CandlestickSeries, { upColor: "#4caf50", downColor: "#ff5252", wickUpColor: "#4caf50", wickDownColor: "#ff5252", borderVisible: true, priceLineVisible: false, lastValueVisible: false }, pane);
+          cs.setData(bars.map((b, i) => {
+            const o = c.open[i], h = c.high[i], l = c.low[i], cl = c.close[i];
+            if (![o, h, l, cl].every(Number.isFinite)) return { time: timeAt(i) };
+            const col = c.colors?.[i];
+            return col ? { time: timeAt(i), open: o, high: h, low: l, close: cl, color: col, wickColor: col, borderColor: col } : { time: timeAt(i), open: o, high: h, low: l, close: cl };
+          }));
+          list.push(cs);
+        }
+        // fills between two lines (Pine's fill), drawn under them
+        if (res.fills && !ind.tf) {
+          const arr = (x) => (typeof x === "string" ? res[x] : x);
+          const fills = res.fills.map((f) => ({ ...f, a: arr(f.a) || [], b: arr(f.b) || [] }));
+          const fp = new IndicatorFills(this, fills);
+          if (pane === 0) {
+            this.main.attachPrimitive(fp);
+            this.vpPrims.push(fp);
+          } else if (list[0]) list[0].attachPrimitive(fp);
+        }
+        if (!list.length) continue;
+        if (parentPane === undefined)
+          for (const lv of def.levels || [])
+            list[0].createPriceLine({ price: lv, color: css("--muted"), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
+        this.indSeries.set(ind.uid, list);
+      } catch (e) {
+        console.warn(`Couldn't draw ${def.name}:`, e);
+        for (const x of made) {
+          try { this.chart.removeSeries(x); } catch { /* already gone */ }
+        }
+        this.indResults[ind.uid] = { ...res, error: "Couldn't draw this one" };
+        this.drawFailed = true;
       }
-      if (res.po3) {
-        const po3 = new PowerOfThree(this, res.po3);
-        this.main.attachPrimitive(po3);
-        this.vpPrims.push(po3);
-        needRight = Math.max(needRight, 4 + 5 * res.po3.candles.length + (res.po3.prices ? 9 : 0)); // + room for its price labels
-      }
-      if (res.sessionProfile) {
-        const sp = new SessionVolumeProfile(this, res.sessionProfile);
-        sp.keyOf = (t, period) => periodKey(t, period, sessionOf(this.cfg.symbol));
-        sp.tfSeconds = parseTf(this.cfg.tf).seconds;
-        this.main.attachPrimitive(sp);
-        this.vpPrims.push(sp);
-      }
-      // hidden outputs (alert signals like UT BOT Buy) are for alerts and the tester, not drawn
-      const outs = def.outputs.filter((o) => Array.isArray(res[o.key]) && !o.hidden);
-      if (!outs.length && !res.fills && !res.candles) continue;
-      const src = String(ind.params?.source || "");
-      const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
-      const pane = parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
-      paneOf[ind.uid] = pane;
-      const list = [];
-      for (const out of outs) {
-        const color = ind.colors?.[out.key] || out.color;
-        const opts = {
-          ...(def.noAutoscale ? { autoscaleInfoProvider: () => null } : {}),
-          ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
-          color,
-          priceLineVisible: false,
-          lastValueVisible: out.axisLabel === false ? false : pane > 0 || out.axisLabel === true,
-          crosshairMarkerVisible: false,
-          title: out.axisLabel === true ? out.label || out.key : "",
-        };
-        const s = out.kind === "histogram"
-          ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
-          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: out.dotRadius || 1.5 } : {}) }, pane);
-        const vals = res[out.key];
-        s.setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n, res.lineAlpha?.[out.key], color, ind.colors?.[out.key] ? null : res.lineColors?.[out.key], out.dots));
-        list.push(s);
-      }
-      // candles an indicator draws (Pine's plotcandle), each in its own colour
-      if (res.candles) {
-        const c = res.candles;
-        const cs = this.chart.addSeries(LW.CandlestickSeries, { upColor: "#4caf50", downColor: "#ff5252", wickUpColor: "#4caf50", wickDownColor: "#ff5252", borderVisible: true, priceLineVisible: false, lastValueVisible: false }, pane);
-        cs.setData(bars.map((b, i) => {
-          const o = c.open[i], h = c.high[i], l = c.low[i], cl = c.close[i];
-          if (![o, h, l, cl].every(Number.isFinite)) return { time: timeAt(i) };
-          const col = c.colors?.[i];
-          return col ? { time: timeAt(i), open: o, high: h, low: l, close: cl, color: col, wickColor: col, borderColor: col } : { time: timeAt(i), open: o, high: h, low: l, close: cl };
-        }));
-        list.push(cs);
-      }
-      // fills between two lines (Pine's fill), drawn under them
-      if (res.fills && !ind.tf) {
-        const arr = (x) => (typeof x === "string" ? res[x] : x);
-        const fills = res.fills.map((f) => ({ ...f, a: arr(f.a) || [], b: arr(f.b) || [] }));
-        const fp = new IndicatorFills(this, fills);
-        if (pane === 0) {
-          this.main.attachPrimitive(fp);
-          this.vpPrims.push(fp);
-        } else if (list[0]) list[0].attachPrimitive(fp);
-      }
-      if (!list.length) continue;
-      if (parentPane === undefined)
-        for (const lv of def.levels || [])
-          list[0].createPriceLine({ price: lv, color: css("--muted"), lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
-      this.indSeries.set(ind.uid, list);
     }
+    // and the chart tries once more shortly (a few times at most), on its own
+    if (this.drawFailed) {
+      this.drawFailed = false;
+      this.heals = (this.heals || 0) + 1;
+      if (this.heals <= 3) {
+        clearTimeout(this.healTimer);
+        this.healTimer = setTimeout(() => !this.dead && this.bars.length && this.render(false), 2000 * this.heals);
+      }
+    } else this.heals = 0;
     this.clockPanel = clockPanel;
     this.updateClock();
     this.showPanels(panels);
@@ -1045,7 +1181,7 @@ export class ChartPane {
     const delayed = /delayed/i.test(this.provider || "");
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf}`;
     const tip = [...(this.notes || []), "Click to change the symbol"].join("\n");
-    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span>${delayed ? `<span class="delayed-tag" title="${esc(tip)}">delayed</span>` : ""}`;
+    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span><button class="legend-reload" data-act="reload" title="Reload this chart: its candles and indicators, fetched again">${ICON.reload}</button>${delayed ? `<span class="delayed-tag" title="${esc(tip)}">delayed</span>` : ""}`;
     // While the market is shut (CME's 5 to 6pm New York break, the weekend, holidays), the chart
     // says so and when it opens again (this device's time), so a still chart doesn't look broken.
     const closed = (this.closedShown = this.closedNote());
@@ -1097,6 +1233,7 @@ export class ChartPane {
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === "symbol") return this.app.openSymbolSearch();
+      if (act === "reload") return this.reload();
       if (act === "fold") {
         this.cfg.legendCollapsed = !this.cfg.legendCollapsed;
         this.app.persist();
@@ -1376,7 +1513,7 @@ export class ChartPane {
   // ---------- live updates ----------
   startLive() {
     this.stopLive();
-    if (this.replay || !this.bars.length) return;
+    if (this.dead || this.replay || !this.bars.length) return;
     const ex = exchange(this.cfg.symbol);
     const wsTf = BINANCE_WS_TF[this.cfg.tf];
     if (ex === "BINANCE" && this.provider === "Binance" && wsTf)
@@ -1429,28 +1566,51 @@ export class ChartPane {
         : ["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(exchange(this.cfg.symbol))
           ? every(3000)
           : every(10000);
+    // Each run of the refresh loop has its own number: a refresh still on its way when the chart
+    // stops (a new symbol, a reload) is dropped, so it never puts another symbol's prices in.
+    const gen = (this.liveGen = (this.liveGen || 0) + 1);
     const tick = async () => {
+      this.liveTimer = null;
+      this.ticking = true;
       try {
         const r = await api.candles(this.cfg.symbol, this.cfg.tf, 5, true);
+        if (gen !== this.liveGen) return;
         // NQ1! rolled to the next contract (or the source changed): reload the whole chart, so it
         // shows one contract's history joined the way the source joins them, not two mixed together.
         if (r.contract && this.contract && r.contract !== this.contract) {
           this.app.toast(`${ticker(this.cfg.symbol)} rolled to ${r.contract}.`);
-          return this.load({ keepView: true });
+          return void this.load({ keepView: true });
         }
         // The source changed (the bridge came on after this chart loaded from Yahoo, or went off):
         // reload all of it, so the history and the label come from one place.
-        if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return this.load({ keepView: true });
+        if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return void this.load({ keepView: true });
         this.merge(r.candles);
       } catch {
         /* keep trying */
+      } finally {
+        if (gen === this.liveGen) this.ticking = false;
       }
-      this.liveTimer = setTimeout(tick, kind());
+      if (gen === this.liveGen && !this.liveTimer) this.liveTimer = setTimeout(tick, kind());
+    };
+    // Back on this tab, or the device woke up: refresh at once instead of waiting for the next turn.
+    this.pollNow = () => {
+      if (gen !== this.liveGen || this.ticking || !this.liveTimer) return;
+      clearTimeout(this.liveTimer);
+      tick();
     };
     this.liveTimer = setTimeout(tick, kind());
   }
 
+  // The chart is in view again (the tab, the phone screen, the laptop lid): catch up now.
+  catchUp() {
+    if (this.dead || this.replay || !this.bars.length) return;
+    this.pollNow?.();
+  }
+
   stopLive() {
+    this.liveGen = (this.liveGen || 0) + 1;
+    this.ticking = false;
+    this.pollNow = null;
     clearTimeout(this.liveTimer);
     this.liveTimer = null;
     if (this.ws) {
@@ -1461,30 +1621,56 @@ export class ChartPane {
   }
 
   merge(newBars) {
-    if (!this.bars.length || this.replay) return;
-    let changed = false,
-      newBar = false;
-    for (const b of newBars) {
+    if (!this.bars.length || this.replay || !newBars?.length) return;
+    const fresh = newBars.some((b, i) => i && b.time <= newBars[i - 1].time)
+      ? [...new Map(newBars.map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time)
+      : newBars;
+    // The last candles NinjaTrader drew before the bridge went off stay until the delayed prices
+    // pass them (see liveTail).
+    if (this.heldUntil) {
+      if (fresh.at(-1).time <= this.heldUntil) return;
+      this.heldUntil = 0;
+    }
+    // None of these candles is one the chart already has, and the first comes more than a candle
+    // after its last: some in between were missed. Fetch them all first, so none is left out.
+    const lastBefore = this.bars.at(-1).time;
+    if (fresh[0].time > lastBefore && fresh[0].time - lastBefore > parseTf(this.cfg.tf).seconds * 1.5) return void this.backfill(lastBefore);
+    let added = 0,
+      changed = false,
+      older = false;
+    for (const b of fresh) {
       const last = this.bars.at(-1);
-      if (b.time === last.time) {
-        this.bars[this.bars.length - 1] = b;
-        changed = true;
-      } else if (b.time > last.time) {
+      if (b.time > last.time) {
         this.bars.push(b);
-        changed = newBar = true;
+        added++;
+        changed = true;
+        continue;
       }
+      // a candle the chart has: the latest one still forming, or one just before it that closed
+      // or was corrected since
+      let j = this.bars.length - 1;
+      while (j > 0 && this.bars[j].time > b.time && this.bars.length - j < 12) j--;
+      const had = this.bars[j];
+      if (had.time !== b.time || (had.open === b.open && had.high === b.high && had.low === b.low && had.close === b.close && had.volume === b.volume)) continue;
+      this.bars[j] = b;
+      changed = true;
+      if (j < this.bars.length - 1) older = true;
     }
     if (!changed) return;
     const last = this.bars.at(-1);
     this.app.onPrice(this.cfg.symbol, last.close);
     const simple = this.isSimple();
     const now = Date.now();
-    if (simple) {
+    // More than one new candle at once, or an earlier one changed: the whole chart is drawn again
+    // (its candles and its indicators' times line up again), not just the latest candle.
+    let full = added > 1 || older;
+    if (simple && !full) {
       this.shown = this.bars;
-      if (this.times.at(-1) !== this.toChart(last.time))
-        this.times.push(this.toChart(last.time));
-      this.drawLast(newBar);
+      if (added) this.times.push(this.toChart(last.time));
+      if (this.times.length !== this.bars.length) full = true;
+      else this.drawLast(added > 0);
     }
+    if (full) this.needFull = true;
     if (now - (this.mtfCheckedAt || 0) > 60000) {
       this.mtfCheckedAt = now;
       for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > 60000) this.loadMtf(tf);
@@ -1493,7 +1679,7 @@ export class ChartPane {
     // every 1.5 s, or less often when that would keep this device busy (8 charts on a phone).
     // Charts take turns (app.queueRefresh), so they never all redraw at once, and a tab you can't
     // see waits until you look at it.
-    if (!simple || newBar || now - (this.lastFull || 0) > this.refreshEvery()) {
+    if (full || !simple || added || now - (this.lastFull || 0) > this.refreshEvery()) {
       this.lastFull = now;
       this.app.queueRefresh(this);
     }
@@ -1534,10 +1720,20 @@ export class ChartPane {
     if (this.dead || !this.bars.length) return;
     const t = performance.now();
     this.lastFull = Date.now();
-    if (this.isSimple()) {
-      this.renderIndicators();
-      this.updateLegend();
-    } else this.render(false);
+    const full = this.needFull || !this.isSimple();
+    this.needFull = false;
+    try {
+      if (full) this.render(false);
+      else {
+        this.renderIndicators();
+        this.updateLegend();
+      }
+    } catch (e) {
+      // Something didn't draw: draw the whole chart again from its candles, so no indicator is
+      // left off until someone hides and shows it.
+      console.warn("Chart refresh failed, drawing it again:", e);
+      if (!full) this.render(false);
+    }
     const ms = performance.now() - t;
     this.refreshMs = this.refreshMs ? this.refreshMs * 0.7 + ms * 0.3 : ms;
   }
@@ -1817,6 +2013,7 @@ export class ChartPane {
   destroy() {
     this.dead = true;
     clearTimeout(this.drawTimer);
+    clearTimeout(this.healTimer);
     this.stopLive();
     clearInterval(this.replayTimer);
     clearInterval(this.countdownTimer);

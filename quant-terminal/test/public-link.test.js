@@ -116,8 +116,6 @@ test("over the public link, even the owner can't change what runs on the PC", as
     ["POST", "/api/custom"],
     ["DELETE", "/api/custom/evil.js"],
     ["PUT", "/api/sync"],
-    ["POST", "/api/ninjatrader/others"],
-    ["POST", "/api/share-ninjatrader"],
     ["POST", "/api/shutdown"],
   ]) {
     const r = await call(method, p, { ...viaLink, body: {} });

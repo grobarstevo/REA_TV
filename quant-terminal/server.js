@@ -23,7 +23,6 @@ import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
 import * as people from "./lib/people.js";
 import * as update from "./lib/update.js";
-import * as ntshare from "./lib/ntshare.js";
 import * as autoupdate from "./lib/autoupdate.js";
 import * as crash from "./lib/crash.js";
 import * as ntaddon from "./lib/ntaddon.js";
@@ -375,11 +374,11 @@ export function clientAddress(req) {
   return (said || a).replace(/^::ffff:/, "").slice(0, 64);
 }
 // Changes to what runs on the PC itself: your own indicators' code (it runs here), the sync folder,
-// other NinjaTraders to read from, sharing NinjaTrader, stopping the app. Not over the public link,
+// stopping the app. Not over the public link,
 // even signed in as you: a password stolen there can't run code on this PC or point it elsewhere.
 function pcOnly(p, method) {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|ninjatrader\/others|share-ninjatrader|shutdown)$/.test(p);
+  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|shutdown)$/.test(p);
 }
 
 // What answers without signing in: the sign-in page and the app's files (no data in them), and the
@@ -392,7 +391,7 @@ function openToAll(p) {
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|ninjatrader|share-ninjatrader|link-laptop)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -458,27 +457,6 @@ async function route(req, res, url, p, q, user) {
       // whether your other computers' NinjaTrader can be asked (checked once a minute)
       const partner = (await peer.peerNinjaTradersChecked(), peer.partnerName());
       return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
-    }
-    // NinjaTrader on your other computers (Settings > Live data): added from the code their
-    // share-ninjatrader shows, and passed on to the cloud copy, which uses them while the PC is off.
-    if (p === "/api/ninjatrader/others") {
-      if (req.method === "GET") return send(res, 200, await feeds.otherNinjaTraders());
-      if (req.method === "POST") {
-        const r = await feeds.addOtherNinjaTrader((await readBody(req)).code);
-        peer.pushSoon(0);
-        return send(res, 200, r);
-      }
-      if (req.method === "DELETE") {
-        const r = feeds.removeOtherNinjaTrader(q.url);
-        peer.pushSoon(0);
-        return send(res, 200, r);
-      }
-    }
-    // This computer sharing its own NinjaTrader (scripts/share-ninjatrader.js turns it on and off).
-    if (p === "/api/share-ninjatrader" && (req.method === "POST" || req.method === "DELETE")) {
-      await new Promise((done) => (relay ? relay.close(done) : done()));
-      relay = req.method === "POST" ? ntshare.startRelay() : null;
-      return send(res, 200, { ok: true, sharing: !!relay });
     }
     // ---------- signing in, and the people you let in ----------
     if (p === "/api/me") {
@@ -918,8 +896,6 @@ async function route(req, res, url, p, q, user) {
   }
 }
 
-// The relay sharing this computer's NinjaTrader, when it does (lib/ntshare.js).
-let relay = null;
 // Updates by themselves, and bringing the cloud copy along (lib/autoupdate.js), when running.
 let updater = null;
 
@@ -1076,7 +1052,6 @@ if (isMain) {
   peer.startPeerSync(() => alerts.reload());
   // the cloud copy counts what it sends out, to stay within Google's free allowance
   if (peer.isStandby()) datameter.start();
-  relay = ntshare.startRelay();
   // updates by themselves at the futures break, and the cloud copy follows (lib/autoupdate.js)
   updater = autoupdate.autoUpdater({
     restart: () => update.restart(port),

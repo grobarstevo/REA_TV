@@ -155,11 +155,15 @@ test("the link code comes from the PC, never over the public link", async () => 
 });
 
 test("linked, the laptop takes the PC's workspace and sign-ins, whatever it had", async () => {
+  // it shared its NinjaTrader with a QTNT- code before: linking turns that off, it isn't needed
+  fs.writeFileSync(path.join(laptopDir, "share-ninjatrader.json"), JSON.stringify({ token: "s".repeat(43), port: 8790 }));
   const r = spawnSync(process.execPath, [path.join(root, "scripts", "laptop.js"), "link", code], { env: env(laptopDir, laptopPort), encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^READY/m);
   assert.match(r.stdout, new RegExp(url(laptopPort).replace(/[.]/g, "\\.")));
   assert.doesNotMatch(r.stdout, new RegExp(token), "the key isn't shown");
+  assert.match(r.stdout, /Turned off the old NinjaTrader sharing/);
+  assert.equal(fs.existsSync(path.join(laptopDir, "share-ninjatrader.json")), false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "peer.json"), "utf8")).role, "laptop");
   assert.equal((await get(...LAPTOP, "/api/state")).activeView, "NQ from the PC");
   const signIn = (password) =>

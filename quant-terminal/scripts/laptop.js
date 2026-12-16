@@ -18,6 +18,7 @@ import { PEER_FILE } from "../lib/peer.js";
 import { DATA_DIR } from "../lib/store.js";
 import { remoteHosts } from "../lib/remote.js";
 import { myPort } from "./local-key.js";
+import { tidyOldSharing, oldSharingHere } from "./share-ninjatrader.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LINKS_FILE = path.join(DATA_DIR, "peer-links.json");
@@ -93,6 +94,8 @@ async function link(code) {
   fs.writeFileSync(PEER_FILE, `${JSON.stringify({ role: "laptop", peer: link.peer, token: link.token }, null, 2)}\n`, { mode: 0o600 });
   await ping(link, self); // the cloud copy learns where the laptop is now, and tells the PC
   // the running app takes your PC's workspace and sign-ins within a few seconds (lib/peer.js join)
+  // the old QTNT- sharing, if it was set up here, isn't needed any more (the PC reads this one directly)
+  const tidied = tidyOldSharing({ tailscale: !(process.env.QT_PEER_ALLOW_LOCAL === "1" && process.env.QT_PEER_SELF) });
   let joined = false;
   for (let i = 0; i < 40 && !joined; i++) {
     joined = readJson(LINKS_FILE)?.joined === link.peer;
@@ -107,6 +110,7 @@ async function link(code) {
         : "It takes your PC's views, watchlists, alerts and sign-ins within a few minutes.",
       "Your devices open your PC's link while it's on, this laptop's while the PC is off and the laptop is on, and the public link otherwise.",
       "Live futures here and on the PC come from whichever of the two has NinjaTrader logged in. Alerts keep coming from the PC or the cloud copy, not from here.",
+      ...(tidied ? [tidied] : []),
       "To undo: node scripts/laptop.js off",
     ].join("\n"),
   );
@@ -122,6 +126,7 @@ async function status() {
   console.log(p.ok ? "The cloud copy answers." : `The cloud copy isn't answering: ${p.error}`);
   const l = readJson(LINKS_FILE) || {};
   console.log(l.joined === c.peer ? "Your PC's workspace and sign-ins are here, and keep in step." : "Waiting to take your PC's workspace (Quant Terminal running here does it).");
+  if (oldSharingHere()) console.log("The old QTNT- sharing is still set up here; it isn't needed. Turn it off: node scripts/share-ninjatrader.js off");
 }
 
 function off() {

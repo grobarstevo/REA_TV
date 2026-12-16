@@ -1117,6 +1117,10 @@ body:not(.is-guest) .guest-only { display: none !important; }
 .legend .legend-toggle { pointer-events: auto; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 3px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
 .legend .legend-toggle:hover { color: var(--text); background: var(--panel); border-color: var(--border); }
 .legend .legend-toggle svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+/* ⟳ next to the symbol: reload this chart by hand (it catches up on its own too) */
+.legend .legend-reload { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; margin-left: -4px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0.55; cursor: pointer; }
+.legend .legend-reload:hover { opacity: 1; color: var(--text); background: var(--panel); border-color: var(--border); }
+.legend .legend-reload svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; }
 
 
 /* Bar close countdown under the last price on the price scale, like TradingView */

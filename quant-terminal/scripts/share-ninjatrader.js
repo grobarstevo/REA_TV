@@ -1,147 +1,46 @@
 #!/usr/bin/env node
-// Share this computer's NinjaTrader with your other Quant Terminals (the PC, the cloud copy), so
-// they stay live while you're logged in to NinjaTrader here instead of there. Run it on the
-// computer with the NinjaTrader to share (the laptop):
+// Sharing NinjaTrader with a QTNT- code is gone: your linked computers (scripts/laptop.js link)
+// read each other's NinjaTrader through their own private links, and the cloud copy reads both.
+// This only turns off what the old sharing set up on this computer, if it's still there: port 8443
+// on its Tailscale name, and data/share-ninjatrader.json. scripts/laptop.js link does the same.
 //
-//   node scripts/share-ninjatrader.js          set it up, and show the code to add on the PC
-//   node scripts/share-ninjatrader.js code     show the code again
-//   node scripts/share-ninjatrader.js status   is it sharing, and is NinjaTrader answering?
-//   node scripts/share-ninjatrader.js off      stop sharing (the code stops working)
-//
-// Then on the PC's Quant Terminal (open it in any browser): Settings > Live data > NinjaTrader on
-// your other computers > paste the code. The PC uses its own NinjaTrader first and this one when
-// that has no live prices; the cloud copy uses this one while the PC is off.
-//
-// Needs Tailscale signed in here with the same account as the PC, NinjaTrader 8 with the Quant
-// Terminal add-on (node scripts/ninjatrader.js setup, then F5 in its NinjaScript Editor), and
-// Quant Terminal running here (node scripts/launch.js): the relay runs inside it.
+//   node scripts/share-ninjatrader.js off
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { SHARE_FILE, RELAY_PORT, HTTPS_PORT, shareConfig, newShareToken, shareCode } from "../lib/ntshare.js";
-import { localHeaders, myPort } from "./local-key.js";
-import { peerConfig } from "../lib/peer.js";
+import { fileURLToPath } from "node:url";
+import { DATA_DIR } from "../lib/store.js";
 
-const run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
-const say = (...lines) => console.log(lines.join("\n"));
+export const OLD_SHARE_FILE = path.join(DATA_DIR, "share-ninjatrader.json");
+const OLD_HTTPS_PORT = 8443;
 
 function tailscaleCmd() {
   for (const c of ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]) {
     if ((c.includes("\\") || c.includes("/")) && !fs.existsSync(c)) continue;
-    const r = run(c, ["version"]);
+    const r = spawnSync(c, ["version"], { encoding: "utf8" });
     if (!r.error && r.status === 0) return c;
   }
   return null;
 }
-function tailnetName(ts) {
-  const r = run(ts, ["status", "--json"]);
-  if (r.status !== 0) return { error: (r.stderr || r.stdout || "Tailscale isn't running").trim() };
-  const j = JSON.parse(r.stdout);
-  if (j.BackendState !== "Running") return { error: `Tailscale is ${j.BackendState || "not running"}. Open the Tailscale app and sign in.` };
-  const name = String(j.Self?.DNSName || "").replace(/\.$/, "").toLowerCase();
-  if (!name.endsWith(".ts.net")) return { error: "Turn on MagicDNS in the Tailscale admin page (DNS tab), then run this again." };
-  return { name, host: String(j.Self?.HostName || name.split(".")[0]) };
-}
-const appPort = () => myPort();
-// Ask the Quant Terminal running here to start (or stop) the relay.
-async function tellApp(method) {
-  const port = await appPort();
-  if (!port) return false;
-  const r = await fetch(`http://127.0.0.1:${port}/api/share-ninjatrader`, { method, headers: { "x-qt": "1", ...localHeaders() } }).catch(() => null);
-  return !!r?.ok;
-}
-// Is the relay answering, and what does NinjaTrader say through it?
-async function relayCheck(token) {
-  try {
-    const r = await fetch(`http://127.0.0.1:${RELAY_PORT}/health`, { headers: { "x-qt-bridge": token }, signal: AbortSignal.timeout(3000) });
-    const j = await r.json().catch(() => ({}));
-    return { relay: true, ninjatrader: r.ok, said: j.error || "" };
-  } catch {
-    return { relay: false };
-  }
+
+// Whether the old sharing was set up here.
+export const oldSharingHere = () => fs.existsSync(OLD_SHARE_FILE);
+
+// Turn it off. Returns what it did, in words; nothing when there was nothing to do.
+export function tidyOldSharing({ tailscale = true } = {}) {
+  if (!oldSharingHere()) return "";
+  const ts = tailscale ? tailscaleCmd() : null;
+  if (ts) spawnSync(ts, ["serve", `--https=${OLD_HTTPS_PORT}`, "off"], { encoding: "utf8" });
+  fs.rmSync(OLD_SHARE_FILE, { force: true });
+  return `Turned off the old NinjaTrader sharing here (the QTNT- code${ts ? ` and Tailscale's port ${OLD_HTTPS_PORT}` : ""}): linked computers don't need it.`;
 }
 
-function codeLines(ts) {
-  const c = shareConfig();
-  const n = tailnetName(ts);
-  if (!c || n.error) return null;
-  return [
-    "The code for your other Quant Terminals (copy the whole line):",
-    "",
-    `  ${shareCode({ name: n.host, url: `https://${n.name}:${HTTPS_PORT}`, token: c.token })}`,
-    "",
-    "Paste it on the PC's Quant Terminal (open it in any browser): Settings > Live data >",
-    "NinjaTrader on your other computers > Add. Keep it to yourself: it reads your live prices.",
-  ];
-}
-
-async function setup() {
-  const ts = tailscaleCmd();
-  if (!ts) return say("NOT READY: Tailscale isn't installed here. Get it from https://tailscale.com/download, sign in with the same account as the PC, then run this again.");
-  const n = tailnetName(ts);
-  if (n.error) return say(`NOT READY: ${n.error}`);
-  if (!(await appPort()))
-    return say("NOT READY: Quant Terminal isn't running here. Start it (node scripts/launch.js), then run this again. The sharing runs inside it.");
-
-  if (!shareConfig()) {
-    fs.mkdirSync(path.dirname(SHARE_FILE), { recursive: true });
-    fs.writeFileSync(SHARE_FILE, JSON.stringify({ token: newShareToken(), port: RELAY_PORT, note: "Shares this computer's NinjaTrader with your other Quant Terminals (scripts/share-ninjatrader.js). Delete it, or run that script with off, to stop." }, null, 2));
-  }
-  if (!(await tellApp("POST"))) return say("NOT READY: Quant Terminal here didn't start the sharing. Update it (Settings > Updates), then run this again.");
-
-  // HTTPS on this computer's Tailscale name, port 8443, for your devices only. --bg keeps it after restarts.
-  const r = run(ts, ["serve", "--bg", `--https=${HTTPS_PORT}`, `http://127.0.0.1:${RELAY_PORT}`]);
-  if (r.status !== 0)
-    return say(`Tailscale needs one more step:\n${`${r.stdout || ""}${r.stderr || ""}`.trim()}\n\nDo what it says (it may ask you to allow HTTPS for your devices), then run this again.`);
-
-  const chk = await relayCheck(shareConfig().token);
-  // On the PC the cloud copy stands in for: the cloud copy is live from it, but only while this PC is on.
-  const onThePC = peerConfig()?.role === "primary";
-  say(
-    "READY: this computer's NinjaTrader is shared with your other Quant Terminals.",
-    ...(onThePC
-      ? [
-          "This is your PC, so the cloud copy is live from it only while this PC is on. For live prices",
-          "with the PC off, do the same on the laptop (NinjaTrader open and logged in there) and add its code too.",
-        ]
-      : []),
-    chk.ninjatrader ? "NinjaTrader is answering here." : `NinjaTrader isn't answering here yet${chk.said ? ` (${chk.said})` : ""}: open it, with the Quant Terminal add-on on. Sharing starts by itself when it's open.`,
-    "",
-    ...codeLines(ts),
-    "",
-    "Quant Terminal has to be running here for the sharing to work (it starts it each time).",
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const done = tidyOldSharing();
+  console.log(
+    done ||
+      "Nothing to turn off: the old NinjaTrader sharing isn't set up here.",
+    "\nSharing with QTNT- codes is gone. Link the laptop instead (on your PC: Settings > Private links): the PC and the laptop then read each other's NinjaTrader, and the cloud copy reads both.",
   );
-}
-
-async function status() {
-  const c = shareConfig();
-  if (!c) return say("Not sharing. Run: node scripts/share-ninjatrader.js");
-  const chk = await relayCheck(c.token);
-  const ts = tailscaleCmd();
-  say(
-    chk.relay ? "Sharing: yes, Quant Terminal here is passing requests on." : "Sharing is set up, but Quant Terminal isn't running here, so nothing is passed on. Start it: node scripts/launch.js",
-    chk.relay ? (chk.ninjatrader ? "NinjaTrader: answering." : `NinjaTrader: not answering${chk.said ? ` (${chk.said})` : ""}.`) : "",
-    ts ? run(ts, ["serve", "status"]).stdout.trim() || "Tailscale isn't serving anything." : "Tailscale isn't installed here.",
-  );
-}
-
-async function off() {
-  const ts = tailscaleCmd();
-  if (ts) run(ts, ["serve", `--https=${HTTPS_PORT}`, "off"]);
-  fs.rmSync(SHARE_FILE, { force: true });
-  await tellApp("DELETE");
-  say("Stopped sharing this computer's NinjaTrader. Its code doesn't work any more; remove it on the PC in Settings > Live data.");
-}
-
-const cmd = process.argv[2] || "setup";
-if (cmd === "setup") await setup();
-else if (cmd === "code") {
-  const ts = tailscaleCmd();
-  const lines = ts && codeLines(ts);
-  say(...(lines || ["Not sharing yet. Run: node scripts/share-ninjatrader.js"]));
-} else if (cmd === "status") await status();
-else if (cmd === "off") await off();
-else {
-  say("Use one of: setup, code, status, off   (for example: node scripts/share-ninjatrader.js)");
-  process.exitCode = 1;
 }

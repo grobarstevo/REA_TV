@@ -65,6 +65,8 @@ All free and public, with automatic fallbacks:
 
 `npm run doctor` tells you which sources work from your connection.
 
+Charts keep themselves complete. Candles missed while a phone or laptop slept, a tab was in the background, a few refreshes failed, or the bridge switched over are fetched as soon as the chart notices, so none is missing. When the bridge goes off, NinjaTrader's last candles stay on the end until the delayed data catches up. A reload that fails keeps the chart and tries again. Every half a minute each chart also checks that its indicators are all drawn and redraws any that aren't. The ⟳ next to a chart's symbol reloads it by hand.
+
 ## Your own data feed (optional)
 
 The public sources need no account. If you have a market data key, add it and charts use it first. When your key can't load a chart, the public sources carry it and the chart says why. Every chart's legend names the source it's on.

@@ -250,8 +250,8 @@ async function setPublic(server, open) {
         "",
         "READY. Your public link is now:",
         `  https://${n.cloud}`,
-        "It opens whether this PC is on or not: live while your NinjaTrader is shared with it",
-        "(node scripts/share-ninjatrader.js), delayed otherwise, and it says when the market is closed.",
+        "It opens whether this PC is on or not: live while NinjaTrader is logged in on this PC or your",
+        "linked laptop, delayed otherwise, and it says when the market is closed.",
         "Everyone signs in with the same name and password as before. Send your friends this new address:",
         `the old one (https://${n.me}) now opens only on your own devices, through Tailscale.`,
       );

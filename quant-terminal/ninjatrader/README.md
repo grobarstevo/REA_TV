@@ -92,7 +92,7 @@ Linked, the laptop takes the PC's views, watchlists, alerts and sign-ins (same n
 
 **Every day:** the laptop on, with Quant Terminal running, and NinjaTrader logged in on whichever computer you're trading on. If both computers have NinjaTrader open, log out on the one you aren't using: NinjaTrader may sign the other out, and the charts follow the one with fresh prices anyway.
 
-**Without linking** (another computer that only lends its NinjaTrader to the PC): there, `node scripts/share-ninjatrader.js` opens a sharing address (port 8443, your devices only) and shows a code starting `QTNT-`; on the PC, Settings > **Live data** > **NinjaTrader on your other computers** > paste the code > **Add**. `share-ninjatrader.js status`, `code` and `off` check it, show the code again, and stop it. Use the PC's link in that computer's browser, and leave its own Discord link empty, so alerts aren't sent twice. A linked laptop needs none of this.
+**Shared it with a `QTNT-` code before?** That way is gone: linking replaces it. Linking the laptop turns the old sharing off by itself (and `node scripts/pc.js fix` on the PC, if the PC shared too); `node scripts/share-ninjatrader.js off` does it by hand. A list of codes left in `data/feeds.json` is ignored.
 
 **Safe:** your copies only answer each other over your own Tailscale, each request must carry the key they share, only read-only requests go through (prices, bars, order book), and web pages are refused. People you let in still get delayed data only.
 
@@ -124,6 +124,6 @@ node scripts/ninjatrader.js off
 | `mock-bridge.js` | The demo stand-in, with the same answers and made-up prices |
 | `../lib/feeds.js` | Quant Terminal's side: NinjaTrader goes first for CME futures, then your Polygon key, then Yahoo's delayed data |
 | `../public/js/orderbook.js` | The Book tab |
-| `../lib/ntshare.js`, `../scripts/share-ninjatrader.js` | Sharing a computer's NinjaTrader with your other Quant Terminals (the laptop) |
+| `../lib/peer.js` (`peerNinjaTraders`), `/api/peer/nt` in `../server.js` | Your copies (PC, laptop, cloud copy) reading each other's NinjaTrader |
 
 Each chart keeps its own bar size in NinjaTrader (1m, 5m, 4h and so on, sessions from NinjaTrader's trading hours). Weekly and monthly charts are built from NinjaTrader's daily bars. The chart refreshes every second, and the Book tab twice a second.

@@ -330,6 +330,14 @@ async function addon() {
   if (v.more) note(v.more);
 }
 
+// The old QTNT- sharing (gone: linked computers read each other's NinjaTrader directly).
+async function oldSharing() {
+  const old = await import("./share-ninjatrader.js");
+  if (!old.oldSharingHere()) return;
+  bad("The old NinjaTrader sharing (QTNT- code) is still set up here; nothing uses it any more.");
+  if (FIX) did(old.tidyOldSharing());
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   console.log(`\nQuant Terminal on this PC${FIX ? ": check and fix" : ": check"}\n${"-".repeat(44)}`);
   const head = await gitAndUpdates().catch((e) => (bad(`Git: ${e.message}`), null));
@@ -337,6 +345,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   startWithWindows(tasks?.starts);
   await running(head);
   await addon().catch((e) => note(`NinjaTrader's add-on couldn't be checked: ${e.message}`));
+  await oldSharing().catch(() => {});
   console.log(lines.join("\n"));
   console.log(problems ? `\n${problems} thing${problems > 1 ? "s" : ""} to fix.${FIX ? " DONE lines show what was fixed; run it again to check." : " Run: node scripts/pc.js fix"}\n` : `\nAll good.${lines.some((l) => l.startsWith("WAIT")) ? " WAIT lines sort themselves out." : ""}\n`);
   process.exit(problems && !FIX ? 1 : 0);

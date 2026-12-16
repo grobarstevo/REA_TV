@@ -1,7 +1,9 @@
 // Live futures on every link. The cloud copy (behind the public link) has no NinjaTrader of its own:
-// it reads your PC's through the PC while the PC is on, the laptop's when you're logged in there
-// instead, and falls back to the delayed data only when neither answers. A real PC copy runs here as
-// its own program, with a stand-in for NinjaTrader's add-on; this test is the cloud copy.
+// it reads your PC's through the PC while the PC is on, the linked laptop's through the laptop when
+// you're logged in there instead, and falls back to the delayed data only when neither answers. A
+// real PC copy runs here as its own program, with a stand-in for NinjaTrader's add-on; the laptop is
+// a stand-in for its Quant Terminal (test/laptop-link.test.js runs a real one); this test is the
+// cloud copy.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,7 +18,6 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 process.env.QT_OFFLINE = "1";
 process.env.QT_PEER_ALLOW_LOCAL = "1";
 process.env.QT_PEER_TTL_MS = "300";
-process.env.QT_NT_ALLOW_LOCAL_OTHERS = "1"; // the laptop is on 127.0.0.1 here, not Tailscale
 process.env.QT_NT_PICK_MS = "200";
 process.env.QT_NT_STATUS_MS = "0";
 const CLOUD = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-live-cloud-")));
@@ -37,7 +38,6 @@ const until = async (fn, ms = 15000) => {
   }
 };
 
-const ntshare = await import("../lib/ntshare.js");
 const feeds = await import("../lib/feeds.js");
 const people = await import("../lib/people.js");
 // this version's add-on, so the PC copy here never thinks NinjaTrader's needs updating
@@ -67,17 +67,33 @@ const listen = (server, port = 0) => new Promise((r) => server.listen(port, "127
 const pcAddon = addon("pc");
 const pcAddonPort = await listen(pcAddon.server);
 const laptop = addon("laptop");
-const LAPTOP_TOKEN = ntshare.newShareToken();
-const relay = ntshare.relayServer({ token: LAPTOP_TOKEN, bridge: `http://127.0.0.1:${await listen(laptop.server)}` });
-const relayPort = await listen(relay);
-const others = [{ name: "laptop", url: `http://127.0.0.1:${relayPort}`, token: LAPTOP_TOKEN }];
+const laptopAddonPort = await listen(laptop.server);
+// The linked laptop's Quant Terminal, as your other copies see it: it answers them (with the key your
+// copies share) and passes reads of its NinjaTrader on to its own add-on (/api/peer/nt).
+const laptopCopy = http.createServer(async (req, res) => {
+  const u = new URL(req.url, "http://x");
+  const send = (o, status = 200) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify(o)));
+  if (req.headers["x-qt-peer"] !== token) return send({ error: "Not your copy" }, 403);
+  if (u.pathname === "/api/peer/ping") return send({ ok: true });
+  if (!u.pathname.startsWith("/api/peer/nt/")) return send({ error: "Unknown path" }, 404);
+  try {
+    const r = await fetch(`http://127.0.0.1:${laptopAddonPort}${u.pathname.slice("/api/peer/nt".length)}${u.search}`);
+    res.writeHead(r.status, { "Content-Type": "application/json" });
+    res.end(await r.text());
+  } catch {
+    send({ error: "NinjaTrader isn't running there, or its Quant Terminal add-on is off" }, 502);
+  }
+});
+const LAPTOP = `http://127.0.0.1:${await listen(laptopCopy)}`;
 
 const [pcPort] = await portPair();
 fs.writeFileSync(path.join(CLOUD, "peer.json"), JSON.stringify({ role: "standby", peer: `http://127.0.0.1:${pcPort}`, token }));
-// the PC's list of other computers reaches the cloud copy anyway; written here too so it's there at once
-fs.writeFileSync(path.join(CLOUD, "feeds.json"), JSON.stringify({ ninjatrader: { local: false, others } }));
+// no NinjaTrader of its own; an "others" list left from the old QTNT- share codes is ignored
+fs.writeFileSync(path.join(CLOUD, "feeds.json"), JSON.stringify({ ninjatrader: { local: false, others: [{ name: "old", url: "https://old.tail1234.ts.net:8443", token: "o".repeat(43) }] } }));
+// where the linked laptop is (the cloud copy learns it from the laptop, the PC from the cloud copy)
+for (const d of [CLOUD, PC]) fs.writeFileSync(path.join(d, "peer-links.json"), JSON.stringify({ laptop: LAPTOP }));
 // the PC's own NinjaTrader, with its history joining and a pinned gold contract
-fs.writeFileSync(path.join(PC, "feeds.json"), JSON.stringify({ ninjatrader: { url: `http://127.0.0.1:${pcAddonPort}`, merge: "adjusted", contracts: { GC: "GC 04-27" }, others } }));
+fs.writeFileSync(path.join(PC, "feeds.json"), JSON.stringify({ ninjatrader: { url: `http://127.0.0.1:${pcAddonPort}`, merge: "adjusted", contracts: { GC: "GC 04-27" } } }));
 
 const { start } = await import("../server.js");
 let server, base, pc;
@@ -96,7 +112,7 @@ after(() => {
   pc?.kill();
   server.close();
   server.closeAllConnections?.();
-  for (const s of [pcAddon.server, laptop.server, relay]) {
+  for (const s of [pcAddon.server, laptop.server, laptopCopy]) {
     s.close();
     s.closeAllConnections?.();
   }
@@ -139,9 +155,20 @@ test("the PC lets only your cloud copy read its NinjaTrader, and only read it", 
   assert.notEqual(post.status, 200, "nothing but reading");
 });
 
+test("the old QTNT- share codes are gone: no routes, and an old list in feeds.json is never asked", async () => {
+  for (const [method, p] of [["GET", "/api/ninjatrader/others"], ["POST", "/api/ninjatrader/others"], ["POST", "/api/share-ninjatrader"]]) {
+    const r = await fetch(`${base}${p}`, { method, headers: { "x-qt": "1", "Content-Type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) });
+    assert.equal(r.status, 404, `${method} ${p}`);
+  }
+  await until(async () => (await bridge()).connected);
+  const asked = Object.keys(feeds.probes()).filter((k) => k.startsWith("NinjaTrader"));
+  assert.ok(asked.includes("NinjaTrader on your PC"), asked.join(", "));
+  assert.ok(!asked.some((k) => /old/.test(k)), asked.join(", "));
+});
+
 test("logged in on the laptop instead: the cloud copy follows it", async () => {
   pcAddon.fresh = false;
-  await until(async () => (await bridge()).via === "laptop");
+  await until(async () => (await bridge()).via === "your laptop");
   assert.equal((await feeds.ninjaTraderDepth("NQ")).from, "laptop");
   pcAddon.fresh = true;
   await until(async () => (await bridge()).via === "your PC");
@@ -152,7 +179,7 @@ test("NinjaTrader closed on the PC: straight to the laptop", async () => {
   pcAddon.server.closeAllConnections?.();
   const s = await until(async () => {
     const b = await bridge();
-    return b.connected && b.via === "laptop" && b;
+    return b.connected && b.via === "your laptop" && b;
   });
   assert.equal(s.standby, true);
   const r = await fromPc("/api/peer/nt/health");
@@ -163,7 +190,7 @@ test("NinjaTrader closed on the PC: straight to the laptop", async () => {
 test("the PC off: the laptop, without waiting on the PC", async () => {
   pc.kill();
   await until(async () => (await fetch(`http://127.0.0.1:${pcPort}/api/health`).then(() => false, () => true)));
-  await until(async () => (await bridge()).via === "laptop");
+  await until(async () => (await bridge()).via === "your laptop");
   const t = Date.now();
   const bars = await feeds.ninjaTraderCandles("NQ", "5m", 20);
   assert.ok(bars.length > 0);

@@ -22,15 +22,6 @@ The API reads data and runs research. It doesn't place real orders.
 
 Five wrong tries from one address lock that name there for 15 minutes; 25 from the internet together lock it on the public link only. One address gets at most 10 tries a minute, and the public link and home each get at most 30 a minute in all. A sign-in lasts a year, or until 90 days unused.
 
-## Live data from your other computers (owner only)
-
-| Request | Returns |
-|---|---|
-| `GET /api/ninjatrader/others` | `[{ name, url, answering, reason }]`: NinjaTrader on your other computers (the laptop) |
-| `POST /api/ninjatrader/others` `{ code }` | Adds one from the `QTNT-` code its `scripts/share-ninjatrader.js` shows |
-| `DELETE /api/ninjatrader/others?url=` | Removes one |
-| `POST`, `DELETE /api/share-ninjatrader` | Starts or stops sharing this computer's NinjaTrader (what `scripts/share-ninjatrader.js` calls) |
-
 ## Market data
 
 | Request | Returns |

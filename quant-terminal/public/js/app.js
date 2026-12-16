@@ -265,6 +265,7 @@ class App {
     this.initTabs();
     this.initViews();
     this.startLoadMeter();
+    this.startChartChecks();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.bindKeys();
@@ -1143,18 +1144,11 @@ class App {
   }
 
   // Charts redo their indicators one at a time, a frame apart, so 8 live charts never freeze the
-  // screen together. A tab you can't see waits, and catches up when you look at it again.
+  // screen together. A tab you can't see waits, and catches up when you look at it again. One
+  // chart that fails to redraw never stops the others (it used to stop them all, so indicators
+  // stayed half drawn until one was hidden and shown again).
   queueRefresh(pane) {
     (this.refreshQ ||= new Set()).add(pane);
-    if (this.refreshTimer || document.hidden) return;
-    const step = () => {
-      const next = this.refreshQ.values().next().value;
-      if (!next || document.hidden) return (this.refreshTimer = null);
-      this.refreshQ.delete(next);
-      next.refreshNow();
-      this.refreshTimer = setTimeout(step, 16);
-    };
-    this.refreshTimer = setTimeout(step, 0);
     if (!this.refreshWake) {
       this.refreshWake = true;
       document.addEventListener("visibilitychange", () => {
@@ -1165,6 +1159,51 @@ class App {
         }
       });
     }
+    if (this.refreshTimer || document.hidden) return;
+    const step = () => {
+      const next = this.refreshQ.values().next().value;
+      if (!next || document.hidden) return (this.refreshTimer = null);
+      this.refreshQ.delete(next);
+      try {
+        if (!next.dead) next.refreshNow();
+      } catch (e) {
+        console.warn("Chart refresh failed:", e);
+      }
+      this.refreshTimer = setTimeout(step, 16);
+    };
+    this.refreshTimer = setTimeout(step, 0);
+  }
+
+  // Charts look after their own candles and indicators: when this page is looked at again (the
+  // tab, the phone's screen, the laptop's lid) or the network comes back, each catches up at once
+  // (fetching any candles it missed), and every half a minute in view each checks that nothing is
+  // missing: an indicator not drawn, extra bars that failed to load. The ⟳ next to a chart's
+  // symbol reloads it by hand.
+  startChartChecks() {
+    const wake = () => {
+      if (document.hidden) return;
+      for (const p of this.panes || []) {
+        try {
+          p.catchUp?.();
+          p.selfCheck?.();
+        } catch (e) {
+          console.warn("Chart check failed:", e);
+        }
+      }
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    window.addEventListener("pageshow", wake);
+    setInterval(() => {
+      if (document.hidden) return;
+      for (const p of this.panes || []) {
+        try {
+          p.selfCheck?.();
+        } catch (e) {
+          console.warn("Chart check failed:", e);
+        }
+      }
+    }, 30000);
   }
 
   onPaneLoaded(pane) {
@@ -1586,7 +1625,7 @@ class App {
       : "";
     const updates = owner
       ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
-        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on your laptop once it's linked (below); with neither, they're about 10 minutes delayed. <button class="btn small" id="sOtherNt" type="button">NinjaTrader on your other computers…</button></p>
+        <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on your laptop once it's linked (below); with neither, they're about 10 minutes delayed.</p>
         <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Link your laptop and it works the same way: a private link of its own, for when the PC is off, and the PC and the laptop each live from either one's NinjaTrader. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
       : "";
     const s = this.settings;
@@ -1626,7 +1665,6 @@ class App {
     card.querySelector("#sMyPw")?.addEventListener("click", () => this.changeMyPassword());
     card.querySelector("#sRecovery")?.addEventListener("click", () => this.makeRecoveryCode());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
-    card.querySelector("#sOtherNt")?.addEventListener("click", () => this.openOtherNinjaTraders());
     card.querySelector("#sLaptopLink")?.addEventListener("click", () => this.openLaptopLink());
     card.querySelector("#sBeep").onclick = () => {
       this.beepedAt = 0;
@@ -1854,53 +1892,6 @@ class App {
     };
   }
 
-  // ---------- NinjaTrader on your other computers (yours alone) ----------
-  // A computer sharing its NinjaTrader (node scripts/share-ninjatrader.js there) shows a code; pasted
-  // here, this Quant Terminal uses that computer's live prices whenever its own NinjaTrader has none,
-  // and so does your cloud copy (the public link), after your PC's own.
-  async openOtherNinjaTraders(note = "") {
-    let list;
-    try {
-      list = await api.get("/api/ninjatrader/others");
-    } catch (e) {
-      return this.toast(e.message, "err");
-    }
-    const rows = list.length
-      ? list
-          .map(
-            (x) => `<div class="card"><div class="top"><span><b>${esc(x.name)}</b> <span class="muted">· ${x.answering ? "answering" : `not answering now${x.reason ? `: ${esc(x.reason)}` : ""}`}</span></span><button class="btn small danger" data-rm="${esc(x.url)}" data-name="${esc(x.name)}" type="button">Remove</button></div></div>`,
-          )
-          .join("")
-      : '<p class="hint-text">None yet.</p>';
-    const card = this.modal(
-      "NinjaTrader on your other computers",
-      `${note ? `<div class="people-note">${note}</div>` : ""}${rows}
-      <h4>Add one</h4>
-      <ol class="hint-text people-steps">
-        <li>On that computer (the laptop): NinjaTrader 8 with the Quant Terminal add-on, Tailscale signed in with your account, and Quant Terminal running.</li>
-        <li>There, in a terminal in the quant-terminal folder: <code>node scripts/share-ninjatrader.js</code>. It shows a code starting <code>QTNT-</code>.</li>
-        <li>Paste the code here.</li>
-      </ol>
-      <div class="form-grid"><label class="field" style="grid-column:1/-1">The code<input id="ntCode" autocomplete="off" spellcheck="false" placeholder="QTNT-…"></label></div>
-      <div class="row-flex"><button class="btn primary" data-add type="button">Add</button></div>
-      <p class="hint-text">One NinjaTrader login streams to one computer at a time: whichever computer you're logged in on, the charts follow it within about 10 seconds. This computer's own NinjaTrader comes first when it has prices. People you let in still get delayed data only.</p>`,
-      { wide: true },
-    );
-    card.querySelector("[data-add]").onclick = () =>
-      api
-        .post("/api/ninjatrader/others", { code: card.querySelector("#ntCode").value })
-        .then((r) => this.openOtherNinjaTraders(r.answering ? `Added <b>${esc(r.name)}</b>: it's answering.` : `Added <b>${esc(r.name)}</b>. It isn't answering right now (off, asleep, or Quant Terminal not running there); it's used as soon as it does.`))
-        .catch((e) => this.toast(e.message, "err"));
-    card.onclick = (e) => {
-      const b = e.target.closest("button[data-rm]");
-      if (!b || !confirm(`Stop using NinjaTrader on ${b.dataset.name}?`)) return;
-      api
-        .del(`/api/ninjatrader/others?url=${encodeURIComponent(b.dataset.rm)}`)
-        .then(() => this.openOtherNinjaTraders(`Removed ${esc(b.dataset.name)}.`))
-        .catch((x) => this.toast(x.message, "err"));
-    };
-  }
-
   // Your laptop as a second private link (scripts/laptop.js link): its own Quant Terminal, kept in
   // step with the PC through the cloud copy, that your devices open while the PC is off.
   async openLaptopLink() {
@@ -1915,12 +1906,12 @@ class App {
       "Your laptop as a private link",
       `<p class="hint-text" id="llNow">${r.laptop ? `Linked: <code>${esc(r.laptop)}</code> · checking…` : "Not linked yet."}</p>
       <ol class="hint-text people-steps">
-        <li>On the laptop: Quant Terminal running, and Tailscale signed in with your account (the same as for sharing its NinjaTrader).</li>
+        <li>On the laptop: Quant Terminal running, and Tailscale signed in with the same account as on the PC.</li>
         <li>There, in PowerShell (a normal window), run this. If Quant Terminal is in another folder there, change the path to it.</li>
       </ol>
       <div class="form-grid"><label class="field" style="grid-column:1/-1">The command<input id="llCmd" readonly spellcheck="false" value="${esc(cmd)}"></label></div>
       <div class="row-flex"><button class="btn primary" data-copy type="button">Copy</button></div>
-      <p class="hint-text">It ends with READY and the laptop's link. From then on, your devices open your PC's link while it's on, else the laptop's while it's on, else the public link. The PC and the laptop each read the other's NinjaTrader, so both are live while you're logged in on either one, with your same views, watchlists, alerts and sign-ins: changes on either one reach the other within a few minutes, through the cloud copy. No QTNT- code needed for a linked laptop. Alerts keep coming from the PC, or the cloud copy while the PC is off, never twice.</p>
+      <p class="hint-text">It ends with READY and the laptop's link. From then on, your devices open your PC's link while it's on, else the laptop's while it's on, else the public link. The PC and the laptop each read the other's NinjaTrader, so both are live while you're logged in on either one, with your same views, watchlists, alerts and sign-ins: changes on either one reach the other within a few minutes, through the cloud copy. Alerts keep coming from the PC, or the cloud copy while the PC is off, never twice.</p>
       <p class="hint-text">The command holds the key between your Quant Terminals: copy it only to your laptop, never into a chat or an email. To undo, on the laptop: <code>node $HOME\\REA_TV\\quant-terminal\\scripts\\laptop.js off</code></p>`,
       { wide: true },
     );

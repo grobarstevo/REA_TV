@@ -25,7 +25,6 @@ import os from "node:os";
 import path from "node:path";
 import { DATA_DIR, mayHaveChanged } from "./store.js";
 import * as store from "./store.js";
-import { othersForPeer, adoptOthers } from "./feeds.js";
 import * as people from "./people.js";
 import { remotePublic, remoteHosts } from "./remote.js";
 
@@ -129,8 +128,6 @@ export function workspace() {
     state,
     alerts: store.read("alerts", []),
     notify: store.read("notify", {}),
-    // the PC's list of NinjaTrader on your other computers, for the cloud copy to use while it's off
-    ...(role() === "primary" ? { ntOthers: othersForPeer() } : {}),
     // from the cloud copy: where the PC and the laptop are, so each knows where the other is
     ...(role() === "standby" ? { links: { pc: peerConfig().peer, laptop: links().laptop || null } } : {}),
     // who can sign in (scrypt hashes only), so the same names and passwords work on both copies
@@ -143,7 +140,6 @@ export function workspace() {
 export function adopt(doc) {
   if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
   if (role() === "laptop" && !joined()) return join(doc);
-  if (isStandby() && Array.isArray(doc.ntOthers)) adoptOthers(doc.ntOthers); // whatever the time stamps say
   if (doc.links && role() === "laptop") keepLink("pc", doc.links.pc);
   if (doc.links && role() === "primary") keepLink("laptop", doc.links.laptop);
   // merged record by record, whatever the workspace's time stamp

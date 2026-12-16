@@ -83,7 +83,7 @@ node scripts/cloud.js public
 
 - It checks the cloud copy already has my sign-in, copies over the charts, watchlists and alerts of the people I let in, opens the cloud copy to the internet (Tailscale Funnel), and closes the PC's own link. The first time, Tailscale prints a link to allow Funnel for that server: open it, say yes, and run the command again.
 - It prints the new address, like `https://qt-cloud.tail1234.ts.net`: that's the one to send friends. The old PC address keeps working on my own devices only.
-- **It always opens:** live while my NinjaTrader is shared with it (`node scripts/share-ninjatrader.js`), delayed otherwise, and each futures chart says **Market closed · opens …** over the daily break, at weekends and on holidays. The people I let in always get delayed futures, as before.
+- **It always opens:** live while my NinjaTrader is logged in on the PC or the linked laptop (it reads either one through it), delayed otherwise, and each futures chart says **Market closed · opens …** over the daily break, at weekends and on holidays. The people I let in always get delayed futures, as before.
 - Everyone signs in with the same name and password as before. The same safety rules apply as on the PC's link: everything signs in, and nothing over the link changes what runs on the server.
 - The alerts of the people I let in now run on the cloud copy, so each goes out once whether the PC is on or not. Mine still come from the PC while it's on.
 - `node scripts/cloud.js private` puts it back (their charts and alerts come back to the PC), then `node scripts/remote.js public` puts the link on the PC again.
