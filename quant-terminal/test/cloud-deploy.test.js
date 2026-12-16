@@ -78,4 +78,19 @@ test("the PC's automatic copy reports Tailscale's check in a line the Updates pa
   }
 });
 
+test("on the laptop (or the cloud copy) it refuses, and leaves the link as it was", () => {
+  for (const role of ["laptop", "standby"]) {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "qt-cloud-deploy-role-"));
+    const was = { role, peer: "https://qt-cloud.tail1.ts.net", token: "t".repeat(32) };
+    fs.writeFileSync(path.join(d, "peer.json"), JSON.stringify(was));
+    const r = spawnSync(process.execPath, [path.join(root, "scripts", "cloud.js"), "deploy"], { encoding: "utf8", env: { ...process.env, QT_DATA_DIR: d } });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, new RegExp(`NOT READY: this is your ${role === "laptop" ? "laptop" : "cloud copy"}, and only your PC copies versions`));
+    assert.match(r.stdout, /Settings > Updates, and press Update now/);
+    assert.doesNotMatch(r.stdout, /Packing|Copying/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(d, "peer.json"), "utf8")), was);
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));

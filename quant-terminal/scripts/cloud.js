@@ -68,6 +68,19 @@ function names(ts, server) {
 }
 
 async function deploy(server) {
+  // Only the PC brings the cloud copy its versions: deploying pairs the cloud copy with the computer
+  // it runs on, so on the laptop (or the cloud copy itself) it would take the PC's place.
+  let here = null;
+  try {
+    here = JSON.parse(fs.readFileSync(PEER_FILE, "utf8"))?.role;
+  } catch {
+    /* not linked: a first deploy */
+  }
+  if (here === "laptop" || here === "standby")
+    return no(
+      `NOT READY: this is your ${here === "laptop" ? "laptop" : "cloud copy"}, and only your PC copies versions to the cloud copy (from here it would pair the cloud copy with this computer instead of your PC).`,
+      "From here: open your public link, Settings > Updates, and press Update now: your PC (it has to be on) brings the cloud copy along.",
+    );
   const ts = tailscaleCmd();
   if (!ts) return no("NOT READY: Tailscale isn't installed on this PC (https://tailscale.com/download).");
   const n = names(ts, server);
