@@ -33,6 +33,17 @@ const no = (...lines) => {
   say(...lines);
 };
 
+// Why a copy to the server (scp) or a step there (ssh) failed, in words. Tailscale's SSH asks you
+// to confirm it's you in a browser now and then (its "check" mode, often every 12 hours); the PC's
+// own copy after an update (--auto) has nobody to do that, so it waits until its time runs out.
+export function sshFailure(r, what) {
+  const said = `${r?.stderr || ""}\n${r?.stdout || ""}`;
+  if (/additional check|to authenticate, visit|login\.tailscale\.com/i.test(said) || r?.error?.code === "ETIMEDOUT" || r?.signal)
+    return `Couldn't ${what}: Tailscale wants you to confirm it's you first, and only you can (it opens a page for that when you run the deploy yourself).`;
+  const last = said.trim().split("\n").filter(Boolean).at(-1);
+  return `Couldn't ${what}${last ? ` (${last.slice(0, 200)})` : ""}. Is the server on, with Tailscale started with --ssh (CLOUD.md step 3)?`;
+}
+
 function tailscaleCmd() {
   for (const c of ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]) {
     if ((c.includes("\\") || c.includes("/")) && !fs.existsSync(c)) continue;
@@ -93,7 +104,7 @@ async function deploy(server) {
     const sshOpts = ["-o", "StrictHostKeyChecking=accept-new", ...(AUTO ? ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20"] : [])];
     say(`2. Copying it to ${n.cloud}… (Tailscale may open a browser page to confirm it's you)`);
     r = run("scp", [...sshOpts, pack, path.join(tmp, "qt-peer.json"), path.join(tmp, "qt-remote.json"), path.join(tmp, "qt-build.json"), `${target}:/tmp/`], AUTO ? {} : { stdio: "inherit" });
-    if (r.status !== 0) return no("Couldn't copy to the server. Did step 3 in CLOUD.md use `--ssh`?");
+    if (r.status !== 0) return no(sshFailure(r, "copy to the server"));
 
     say("3. Starting it on the server…");
     const script = [
@@ -117,9 +128,11 @@ async function deploy(server) {
       "echo started",
     ].join("\n");
     r = run("ssh", [...sshOpts, target, "bash -s"], { input: script, encoding: "utf8" });
+    if (r.status !== 0 && (r.signal || r.error || /additional check|to authenticate, visit/i.test(r.stderr || ""))) return no(sshFailure(r, "start it on the server"));
     if (r.status !== 0) return no(`The server said: ${(r.stdout + r.stderr).trim()}`);
 
     // This PC's side of the link.
+    const wasLinked = linked()?.peer === `https://${n.cloud}`;
     fs.writeFileSync(PEER_FILE, `${JSON.stringify({ role: "primary", peer: `https://${n.cloud}`, token, ...(open ? { cloudPublic: true } : {}) }, null, 2)}\n`);
 
     say("4. Waiting for it to answer…");
@@ -130,8 +143,12 @@ async function deploy(server) {
           return say(
             "READY.",
             `Your always-on copy: https://${n.cloud} (futures about 10 minutes delayed)`,
-            "It picks up your charts, watchlists and alerts from this PC within a minute, and its alerts",
-            "take over whenever this PC is off. Restart Quant Terminal on this PC once so it links up too.",
+            ...(wasLinked
+              ? ["It runs this PC's version now. Nothing else to do."]
+              : [
+                  "It picks up your charts, watchlists and alerts from this PC within a minute, and its alerts",
+                  "take over whenever this PC is off. Restart Quant Terminal on this PC once so it links up too.",
+                ]),
           );
       } catch {
         /* starting */
@@ -291,8 +308,11 @@ async function status() {
   }
 }
 
-const [cmd, arg] = process.argv.slice(2);
-if (cmd === "deploy") await deploy(String(arg || "qt-cloud").toLowerCase());
-else if (cmd === "status") await status();
-else if (cmd === "public" || cmd === "private") await setPublic(String(arg || "qt-cloud").toLowerCase(), cmd === "public");
-else say("Use one of: deploy, status, public, private   (for example: node scripts/cloud.js deploy)");
+// run as a command (not when a test imports sshFailure)
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, arg] = process.argv.slice(2);
+  if (cmd === "deploy") await deploy(String(arg || "qt-cloud").toLowerCase());
+  else if (cmd === "status") await status();
+  else if (cmd === "public" || cmd === "private") await setPublic(String(arg || "qt-cloud").toLowerCase(), cmd === "public");
+  else say("Use one of: deploy, status, public, private   (for example: node scripts/cloud.js deploy)");
+}

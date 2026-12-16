@@ -205,7 +205,7 @@ test("deployCloud reports what the deploy said when it didn't work", async () =>
   fs.mkdirSync(path.join(root, "scripts"));
   fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("1. Packing"); console.log("NOT READY: " + process.argv.slice(2).join(" ")); process.exitCode = 1;\n');
   const r = await A.deployCloud("qt-cloud", root);
-  assert.deepEqual(r, { ok: false, text: "1. Packing NOT READY: deploy qt-cloud --auto" });
+  assert.deepEqual(r, { ok: false, text: "NOT READY: deploy qt-cloud --auto" }, "what went wrong, not the steps before it");
   fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("READY.");\n');
   assert.deepEqual(await A.deployCloud("qt-cloud", root), { ok: true, text: "" });
   tidy(root);

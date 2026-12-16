@@ -76,7 +76,8 @@ export function deployCloud(name, root = update.ROOT) {
     child.on("close", (code) => {
       clearTimeout(kill);
       const lines = out.trim().split("\n").filter(Boolean);
-      resolve({ ok: code === 0, text: code === 0 ? "" : lines.slice(-2).join(" ") || "It didn't finish in 6 minutes (Tailscale may want you to confirm it's you)." });
+      const said = lines.filter((l) => !/^\d+\. /.test(l)); // what went wrong, not the steps before it
+      resolve({ ok: code === 0, text: code === 0 ? "" : (said.length ? said : lines).slice(-2).join(" ") || "It didn't finish in 6 minutes (Tailscale may want you to confirm it's you)." });
     });
   });
 }

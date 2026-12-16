@@ -43,7 +43,7 @@
     $("auto").checked = a.on;
     $("autoNext").textContent = !a.on ? "Off: updates install only when you press Update now." : a.quietNow ? "Futures are closed now, so a new version installs within 10 minutes." : `Next chance: ${soon(a.next)} (your time).`;
     $("autoLast").textContent = a.last ? `Last: ${a.last.text} (${when(a.last.at)})` : "";
-    $("autoCloud").textContent = a.cloud && !a.cloud.ok ? `Cloud copy: didn't take version ${a.cloud.sha.slice(0, 7)} (${when(a.cloud.at)}): ${a.cloud.text}` : "";
+    $("autoCloud").textContent = a.cloud && !a.cloud.ok ? `Cloud copy: didn't take version ${a.cloud.sha.slice(0, 7)} (${when(a.cloud.at)}): ${a.cloud.text} To bring it over now, at the PC run: node scripts/cloud.js deploy` : "";
   }
   // NinjaTrader's add-on follows updates by itself (lib/ntaddon.js): what it did last.
   function showAddon(nt) {
