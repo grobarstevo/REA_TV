@@ -10,6 +10,7 @@ import {
 import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
+import { initDesk, openOrderSetup } from "./orders.js";
 import { initExtras } from "./extras.js";
 import { openTradeReplay } from "./replay.js";
 import { newsSettings } from "../lib/news.js";
@@ -261,6 +262,8 @@ class App {
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     this.extras = initExtras(this); // news lines, your trades and price alerts on every chart
+    this.desk = initDesk(this); // placing orders, once you've turned it on at the PC
+    setTimeout(() => this.desk.start(), 1500);
     this.bindKeys();
     this.listenAlerts();
     this.repeat(() => this.checkBridge(), 5000);
@@ -1730,7 +1733,7 @@ class App {
       ${owner ? `<label class="field">The warning on my phone too<select id="sNewsPhone"><option value="0" ${!news.phone ? "selected" : ""}>No</option><option value="1" ${news.phone ? "selected" : ""}>Yes</option></select></label>` : ""}
     </div>${owner ? `<h4>Live data alarm</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Message my phone if live futures data stops<select id="sFeedAlarm">${[["on", "Any time futures are open"], ["day", "Only 8 AM to 5 PM New York"], ["off", "Never"]].map(([v, t]) => `<option value="${v}" ${(s.feedAlarm || "on") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-    </div>` : ""}<h4>Alerts to my phone</h4><div class="form-grid">
+    </div><h4>Placing orders</h4><p class="hint-text">${this.desk?.on ? "On. The ticket is in the icons on the left." : "Off. Buy and sell from the charts through your own NinjaTrader, on the accounts you pick."} ${this.desk?.here ? '<button class="btn small" id="sOrders" type="button">Set up…</button>' : "It's set at the PC itself, in its own browser."}</p>` : ""}<h4>Alerts to my phone</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
     </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button> <button class="btn small" id="sBeep" type="button">Play the alert sound</button></p>
     ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
@@ -1743,6 +1746,7 @@ class App {
     card.querySelector("#sMyPw")?.addEventListener("click", () => this.changeMyPassword());
     card.querySelector("#sRecovery")?.addEventListener("click", () => this.makeRecoveryCode());
     card.querySelector("#sPeople")?.addEventListener("click", () => this.openPeople());
+    card.querySelector("#sOrders")?.addEventListener("click", () => openOrderSetup(this));
     card.querySelector("#sLaptopLink")?.addEventListener("click", () => this.openLaptopLink());
     card.querySelector("#sBeep").onclick = () => {
       this.beepedAt = 0;

@@ -1,6 +1,6 @@
 # Quant Terminal
 
-A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks and bar replay. Charts only: it places no orders. No account, no subscription, no ads, no limit on indicators per chart.
+A free trading terminal that runs on your own computer: charts, 89 indicators, 13 drawing tools, alerts, a screener, a heatmap, seasonals, earnings and dividend calendars, news, company financials, a strategy tester with quant checks and bar replay. It places orders only if you turn that on, through your own NinjaTrader. No account, no subscription, no ads, no limit on indicators per chart.
 
 It's one small Node.js app with no dependencies. Your watchlists, drawings and alerts are plain files in the `data` folder, on your machine.
 
@@ -42,6 +42,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | News on the charts | A line at each big US release (CPI, FOMC, NFP...), named, with a countdown at the top of the chart 5 minutes before. Settings > News on the charts: medium impact too, 5, 10 or 15 minutes, the warning on your phone as well, or off |
 | Your trades on the charts | With NinjaTrader's add-on: today's entries, exits and what each made, a copied trade once. **Today's trades** in the left icons lists them, and each has a **replay**: your own chart, played from 30 minutes before the entry to 5 minutes after the exit, to save as a video or a picture. All of it is erased at the end of the day, and only you see it, on your private links |
 | ICT tools | Two in the Indicators list: **ICT Killzones, Midnight Open + Opening Gaps** (Asia, London, NY AM and PM, NDOG and NWOG; every part can be switched off) and **SMT Divergence** (NQ against ES by itself, or the market you pick; it can send alerts too) |
+| Order ticket | Off until you turn it on at the PC. Market, limit and stop orders, your NinjaTrader ATM strategies, positions and working orders on the chart, cancel and flatten, on the simulation and real accounts you pick. [`ninjatrader/ORDERS.md`](ninjatrader/ORDERS.md) has the simulation checklist |
 | Live data alarm | A message on your phone if live futures data stops for 2 minutes while futures are open, and one when it's back. Settings > Live data alarm: any time, 8 AM to 5 PM New York, or off |
 | Bar replay | The replay button turns it on and off: press it, pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Press it again (or Esc while picking) and replay ends on every chart. |
 | Screener | Crypto (Binance USDT pairs), US stocks, US ETFs and India's 100 largest NSE stocks, with a technical filter such as RSI below 30 |
@@ -180,7 +181,7 @@ Only one copy runs per folder: starting it again (start.bat while it's already r
 ## Limits
 
 - It runs on your computer. Close the laptop and alerts stop.
-- No orders: it reads your fills from NinjaTrader, and places none.
+- No broker connection of its own. Orders go through your own NinjaTrader, and are off until you turn them on.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - No social feed, no mobile app, no cloud sync.
 

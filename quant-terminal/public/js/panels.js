@@ -15,6 +15,7 @@ import { contractOf, toTick, futuresPnl } from "../lib/contracts.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { renderOrderBook } from "./orderbook.js";
 import { renderTrades } from "./trades.js";
+import { renderTicket } from "./orders.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { moveSymbol, shownLists } from "./watchlist.js";
@@ -217,7 +218,7 @@ export function initPanels(app) {
   // Everything opens in the panel on the left, from the icons down the left edge, so the charts
   // keep the whole screen. The tools that used to sit under the charts open it wider.
   const WIDE = { tester: "Strategy tester", screener: "Screener", heatmap: "Heatmap", seasonals: "Seasonals", financials: "Financials", editor: "Indicator editor" };
-  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", trades: "Today's trades", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
+  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", trades: "Today's trades", orders: "Place orders", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
   // Pickers: choosing a view or a drawing tool puts the panel back the way it was before.
   const PICKERS = ["views", "draw"];
   const isWide = (t) => t in WIDE;
@@ -307,11 +308,13 @@ export function initPanels(app) {
     openSide(t);
   }
   const renderSide = () => {
+    if (sideTab !== "orders" && app.desk) app.desk.ui = null;
     ({
       views: () => app.renderViewsPanel(side),
       watchlist: renderWatchlist,
       alerts: renderAlerts,
       trades: () => renderTrades(side, app),
+      orders: () => renderTicket(side, app),
       draw: () => app.renderDrawPanel(side),
       calendar: renderCalendar,
       news: () => renderNews(side, app),
@@ -1881,6 +1884,9 @@ export function initPanels(app) {
   P.onTrades = () => {
     // not while one of its lists is open under your finger
     if (sideTab === "trades" && sideOpen() && !(side.contains(document.activeElement) && document.activeElement.tagName === "SELECT")) renderSide();
+  };
+  P.onOrders = () => {
+    if (sideTab === "orders" && sideOpen()) renderSide();
   };
   P.onTheme = () => {
     renderBottom();

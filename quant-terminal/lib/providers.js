@@ -84,6 +84,13 @@ function cmeParts(sym) {
   const c = parseContract(sym.ticker);
   return c && FUTURES[c.root] ? { root: c.root, contract: c } : null;
 }
+// A chart's symbol (CME:NQ1!, CME:NQH2027) as NinjaTrader's add-on asks for it, for placing orders:
+// { root } or { instrument }, or null when it isn't a CME future.
+export function orderTarget(symbol) {
+  const [exchange, ticker = ""] = String(symbol || "").split(":");
+  const cme = cmeParts({ exchange, ticker });
+  return cme ? { market: cme.root, ...feeds.orderTarget(cme.root, cme.contract?.ninja) } : null;
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // ---------- plumbing ----------

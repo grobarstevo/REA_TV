@@ -38,6 +38,10 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Order ticket, 23 Dec 2026
+
+Market, limit and stop orders through your own NinjaTrader, on simulation and real accounts, off until you turn it on ([steps and checklist](quant-terminal/ninjatrader/ORDERS.md)). 600 tests, 599 pass, 1 is skipped here (Windows only). Only ever run against stand-ins: a pretend NinjaTrader and the demo bridge. **No order has been placed in a real NinjaTrader, simulated or real**, and nothing here should be trusted with real money until the simulation checklist has been done on your PC. Trade copiers and ATM strategies couldn't be tried at all.
+
 ## Added after the audit, 23 Dec 2026
 
 Five additions and a daily trade replay, each with tests and tried in a real browser at desktop, tablet and phone size, on the demo bridge's made-up prices and trades. **587 tests: 586 pass, 1 is skipped here** (it needs Windows).

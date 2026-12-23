@@ -107,6 +107,70 @@ test("NinjaTrader closed: copied in, and looked at again once it's running", asy
   assert.equal(await look(), "done");
 });
 
+// Two updates in one futures break: the second arrives while NinjaTrader is still being given the
+// first one, or has it running, or never had it.
+const NEWER = 'public const string Version = "1.2.0"; // newer\n';
+const second = async (fn) => {
+  fs.writeFileSync(source, NEWER);
+  try {
+    await fn();
+  } finally {
+    fs.writeFileSync(source, NEW);
+  }
+};
+const fails = async () => {
+  clock += 3 * 60000;
+  assert.equal(await look(), "nudged");
+  clock += 3 * 60000;
+  assert.equal(await look(), "putBack");
+};
+
+test("a second update before the first has run: if it doesn't load, back to the one that last ran, not the untried one", async () => {
+  fresh();
+  assert.equal(await look(), "copied");
+  await second(async () => {
+    assert.equal(await look(), "copied");
+    assert.equal(fs.readFileSync(installed, "utf8"), NEWER);
+    await fails();
+    assert.equal(fs.readFileSync(installed, "utf8"), OLD);
+    assert.match(said.at(-1), /\(1\.2\.0\).*\(1\.0\.0\) was put back/);
+  });
+});
+
+test("a second update once the first runs, even before that was noticed: back to the first if it doesn't load", async () => {
+  fresh();
+  assert.equal(await look(), "copied");
+  running = "1.1.0"; // running, but not looked at yet
+  await second(async () => {
+    assert.equal(await look(), "copied");
+    await fails();
+    assert.equal(fs.readFileSync(installed, "utf8"), NEW);
+  });
+});
+
+test("a version skipped: straight from the oldest to the newest, in and out", async () => {
+  fresh();
+  await second(async () => {
+    assert.equal(await look(), "copied");
+    running = "1.2.0";
+    assert.equal(await look(), "done");
+    assert.match(said.at(-1), /updated itself to 1\.2\.0/);
+    fresh();
+    assert.equal(await look(), "copied");
+    await fails();
+    assert.equal(fs.readFileSync(installed, "utf8"), OLD);
+  });
+});
+
+test("Quant Terminal put back to the version before: NinjaTrader's add-on follows it back", async () => {
+  fresh(NEWER);
+  running = "1.2.0";
+  assert.equal(await look(), "copied");
+  assert.equal(fs.readFileSync(installed, "utf8"), NEW);
+  running = "1.1.0";
+  assert.equal(await look(), "done");
+});
+
 test("the practice bridge is left alone", async () => {
   fresh();
   const r = await N.syncAddon({ source, folders: N.ninjaTraderFolders(home), bridge: async () => ({ demo: true, version: "demo" }), quiet: () => true, now: () => clock });
