@@ -37,8 +37,12 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | Volume profile | Visible-range, session and fixed range (anchored) profiles with point of control and value area |
 | Your own indicators | Write one in the Indicator editor (the `<>` icon on the right edge), or ask your AI agent to add a file to `custom/` |
 | 13 drawing tools | Trend line, ray, extended line, horizontal line and ray, vertical line, parallel channel, rectangle, fib retracement, measure, long and short position, text. Drag a drawing to move it or drag its points to resize it; hold Shift for 45° steps and Ctrl (Cmd on Mac) to snap to a candle's open, high, low or close |
-| Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. They behave like TradingView's: no expiry, Only once, Once per bar, Once per bar close and Once per minute, price alerts that catch spikes between checks, and {{ticker}}/{{close}} message placeholders. Checked every 15 seconds on your machine, every 3 seconds for CME futures on your NinjaTrader feed. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
+| Alerts | Up to 5 price or indicator conditions (all or any), or price crossing a drawn trend line, ray or horizontal line. One alert can watch a single symbol or every symbol on a watchlist. They behave like TradingView's: no expiry, Only once, Once per bar, Once per bar close and Once per minute, price alerts that catch spikes between checks, and {{ticker}}/{{close}} message placeholders. Checked every 15 seconds on your machine, every 3 seconds for CME futures on your NinjaTrader feed. On a phone or tablet, press and hold a price on the chart to set one. Desktop pop-up, sound, and an optional Discord, Slack or Telegram webhook |
 | Strategy tester | Rule builder or JSON, fees and slippage, stop loss, take profit, trailing stop, long and short, equity curve, trade list, CSV export |
+| News on the charts | A line at each big US release (CPI, FOMC, NFP...), named, with a countdown at the top of the chart 5 minutes before. Settings > News on the charts: medium impact too, 5, 10 or 15 minutes, the warning on your phone as well, or off |
+| Your trades on the charts | With NinjaTrader's add-on: today's entries, exits and what each made, a copied trade once. **Today's trades** in the left icons lists them, and each has a **replay**: your own chart, played from 30 minutes before the entry to 5 minutes after the exit, to save as a video or a picture. All of it is erased at the end of the day, and only you see it, on your private links |
+| ICT tools | Two in the Indicators list: **ICT Killzones, Midnight Open + Opening Gaps** (Asia, London, NY AM and PM, NDOG and NWOG; every part can be switched off) and **SMT Divergence** (NQ against ES by itself, or the market you pick; it can send alerts too) |
+| Live data alarm | A message on your phone if live futures data stops for 2 minutes while futures are open, and one when it's back. Settings > Live data alarm: any time, 8 AM to 5 PM New York, or off |
 | Bar replay | The replay button turns it on and off: press it, pick a start bar, then step or play forward at 0.5x to 10x, on one chart or every chart in the layout. Press it again (or Esc while picking) and replay ends on every chart. |
 | Screener | Crypto (Binance USDT pairs), US stocks, US ETFs and India's 100 largest NSE stocks, with a technical filter such as RSI below 30 |
 | Heatmap | The 200 largest US companies by sector, or the 100 most traded crypto pairs |
@@ -176,7 +180,7 @@ Only one copy runs per folder: starting it again (start.bat while it's already r
 ## Limits
 
 - It runs on your computer. Close the laptop and alerts stop.
-- No broker connection and no orders: charts only, on purpose.
+- No orders: it reads your fills from NinjaTrader, and places none.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - No social feed, no mobile app, no cloud sync.
 

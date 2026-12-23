@@ -10,6 +10,9 @@ import {
 import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
+import { initExtras } from "./extras.js";
+import { openTradeReplay } from "./replay.js";
+import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 import { privateUrl, answers, candidates, lanPermission, whyPublic } from "./links.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
@@ -257,6 +260,7 @@ class App {
     this.startChartChecks();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    this.extras = initExtras(this); // news lines, your trades and price alerts on every chart
     this.bindKeys();
     this.listenAlerts();
     this.repeat(() => this.checkBridge(), 5000);
@@ -1424,6 +1428,8 @@ class App {
   // ---------- modals ----------
   modal(title, bodyHtml, { foot = "", wide = false } = {}) {
     const card = $("#modalCard");
+    this.modalGone?.(); // what the box that's open now has running (a replay)
+    this.modalGone = null;
     card.style.width = wide ? "min(780px, 96vw)" : "";
     card.innerHTML = `<div class="modal-head"><span>${esc(title)}</span><button data-close title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div class="modal-body">${bodyHtml}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ""}`;
     $("#modal").classList.remove("hidden");
@@ -1434,6 +1440,8 @@ class App {
     return card;
   }
   closeModal() {
+    this.modalGone?.();
+    this.modalGone = null;
     $("#modal").classList.add("hidden");
     $("#modalCard").innerHTML = "";
   }
@@ -1691,6 +1699,7 @@ class App {
         <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Link your laptop and it works the same way: a private link of its own, for when the PC is off, and the PC and the laptop each live from either one's NinjaTrader. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
       : "";
     const s = this.settings;
+    const news = newsSettings(s);
     const look = { ...LOOK_DEFAULTS, ...s.look };
     const L = this.candleLook();
     const card = this.modal(
@@ -1714,7 +1723,14 @@ class App {
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
       <label class="field">Last price line<select id="lLine"><option value="1" ${look.priceLine ? "selected" : ""}>Show</option><option value="0" ${!look.priceLine ? "selected" : ""}>Hide</option></select></label>
-    </div><h4>Alerts to my phone</h4><div class="form-grid">
+    </div><h4>News on the charts</h4><div class="form-grid">
+      <label class="field">Lines at big US releases<select id="sNews"><option value="1" ${news.lines ? "selected" : ""}>Show</option><option value="0" ${!news.lines ? "selected" : ""}>Hide</option></select></label>
+      <label class="field">Which ones<select id="sNewsImpact"><option value="High" ${news.impact === "High" ? "selected" : ""}>High impact (CPI, FOMC, NFP…)</option><option value="Medium" ${news.impact === "Medium" ? "selected" : ""}>Medium and high</option></select></label>
+      <label class="field">Warn me before<select id="sNewsWarn">${[[0, "No warning"], [5, "5 minutes"], [10, "10 minutes"], [15, "15 minutes"]].map(([v, t]) => `<option value="${v}" ${news.warn === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${owner ? `<label class="field">The warning on my phone too<select id="sNewsPhone"><option value="0" ${!news.phone ? "selected" : ""}>No</option><option value="1" ${news.phone ? "selected" : ""}>Yes</option></select></label>` : ""}
+    </div>${owner ? `<h4>Live data alarm</h4><div class="form-grid">
+      <label class="field" style="grid-column:1/-1">Message my phone if live futures data stops<select id="sFeedAlarm">${[["on", "Any time futures are open"], ["day", "Only 8 AM to 5 PM New York"], ["off", "Never"]].map(([v, t]) => `<option value="${v}" ${(s.feedAlarm || "on") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    </div>` : ""}<h4>Alerts to my phone</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
     </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button> <button class="btn small" id="sBeep" type="button">Play the alert sound</button></p>
     ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
@@ -1766,7 +1782,12 @@ class App {
         syncCrosshair: $("#sSync").value === "1",
         countdown: $("#sCountdown").value === "1",
         clock: $("#sClock").value === "1",
+        newsLines: $("#sNews").value === "1",
+        newsImpact: $("#sNewsImpact").value,
+        newsWarn: Number($("#sNewsWarn").value),
+        ...(owner ? { newsPhone: $("#sNewsPhone").value === "1", feedAlarm: $("#sFeedAlarm").value } : {}),
       });
+      this.extras?.applyNews();
       const hook = $("#sNotify").value.trim();
       if (hook !== (notify.webhook || ""))
         api
@@ -2463,6 +2484,10 @@ class App {
     this.unlockSound();
     this.openAlertStream();
   }
+  openTradeReplay(id) {
+    return openTradeReplay(this, id);
+  }
+
   // The browser reconnects by itself after a dropped connection, but not after an error answer (502
   // from Tailscale while Quant Terminal restarts): alerts stopped popping up until the next reload.
   openAlertStream(wait = 5000) {
@@ -2482,6 +2507,16 @@ class App {
         this.notify("Quant Terminal alert", e.text);
       }
       this.panels?.onAlertFired?.(e);
+      this.extras?.loadAlerts(); // an "Only once" one has done its job: its line goes
+    });
+    // live data stopped or came back (it goes to your phone too), and your trades of the day changed
+    es.addEventListener("notice", (m) => {
+      const { text } = JSON.parse(m.data);
+      this.toast(text, "alert", 15000);
+      this.beep();
+    });
+    es.addEventListener("trades", () => {
+      if (this.copy !== "cloud") this.extras?.loadTrades();
     });
   }
 

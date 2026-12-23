@@ -445,6 +445,21 @@ export function dailyBars() {
   return chartCtx?.daily || null;
 }
 
+// Another symbol's bars, for an indicator that names one (pairSymbol in its definition, like
+// request.security on another ticker): { symbol, bars }. null until the chart has loaded them, and
+// in alerts run by the server.
+export function pairBars() {
+  return chartCtx?.pair || null;
+}
+
+// A moment on New York's clock: { day (counts up by one each New York date), mins (since midnight),
+// weekday (0 is Sunday) }.
+export function newYork(t) {
+  const w = t + nyOffsetSeconds(t);
+  const day = Math.floor(w / 86400);
+  return { day, mins: Math.floor((w - day * 86400) / 60), weekday: (day + 4) % 7 };
+}
+
 // Period key used by VWAP resets and pivot points. Times are UTC seconds. Pass a session to use it
 // instead of the one set by withSession().
 export function periodKey(t, period, session) {
@@ -3349,6 +3364,8 @@ export function registerIndicator(def) {
 // Helpers exposed to custom indicator scripts as `ta`.
 export const ta = {
   dailyBars,
+  pairBars,
+  newYork,
   sma,
   ema,
   rma,

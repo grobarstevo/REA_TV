@@ -38,6 +38,23 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Added after the audit, 23 Dec 2026
+
+Five additions and a daily trade replay, each with tests and tried in a real browser at desktop, tablet and phone size, on the demo bridge's made-up prices and trades. **587 tests: 586 pass, 1 is skipped here** (it needs Windows).
+
+1. **Live data alarm**: a phone message when live futures data stops for 2 minutes while futures are open, and one when it's back. The PC sends it; the cloud copy does when the PC itself is off (after 4 minutes). Never both, and none when NinjaTrader hadn't been live in the last 6 hours.
+2. **News on the charts**: a line at each big US release and a countdown for the last 5 minutes.
+3. **Press and hold a price** on a phone or tablet to set an alert.
+4. **ICT Killzones, Midnight Open + Opening Gaps** and **SMT Divergence**, in the Indicators list; nothing is added to your charts by itself.
+5. **Your trades on the charts**, read from NinjaTrader (view only), a copied trade shown once.
+6. **A replay of each trade**, to save as a video or a picture, erased at the end of the day.
+
+**Who can see your trades:** only you, on the PC's and the laptop's private links. The public link, the cloud copy, people you let in and the sync folder never get them; there are tests for each.
+
+**Measured:** three charts with all your indicators keep the page as busy as before (29 to 37% before, 31 to 33% after, on the slow test machine).
+
+**Not checked, and why the score stays at 9.5 until it is:** add-on 1.2.0 inside real NinjaTrader (it compiles and answers correctly here against stand-ins for NinjaTrader's own code), your real fills and copier, the news list from its real source (blocked on the test machine, so made-up events were used), a real iPhone or Android (sizes and touch were imitated), and videos on your own browsers.
+
 ## Full audit, 23 Dec 2026
 
 Everything read again: the server, sign-in, the PC, cloud and laptop copies, alerts, updates, the NinjaTrader add-on, and the page itself. Then the whole app opened in a real browser at desktop, tablet and phone size: every tab, panel and dialog, with live charts from the demo bridge. Each fault below was first shown on the old version, then again as fixed. **552 tests, all passing** here (Linux); GitHub runs them on Windows too.

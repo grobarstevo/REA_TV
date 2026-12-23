@@ -37,6 +37,8 @@ On the **phone** (and the laptop):
 
 To stop sharing it: `node scripts/remote.js off`. To see what's shared: `node scripts/remote.js status`.
 
+**Press and hold a price** on the chart to set an alert there: a line follows the finger, − and + move it a tick at a time, and **Set alert** makes it. It fires once, when price gets there. Holding on an alert's own line offers to remove it.
+
 Every alert reaches the phone through Discord: Settings > **Alerts to my phone** (steps in [CLOUD.md](CLOUD.md#alerts-on-my-phone-through-discord)).
 
 ### Letting friends in: the public link (they install nothing)

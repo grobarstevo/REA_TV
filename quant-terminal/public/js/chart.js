@@ -16,6 +16,7 @@ import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { PowerOfThree } from "./po3.js";
 import { IndicatorShapes, IndicatorFills } from "./shapes.js";
+import { ChartExtras, bindHold } from "./extras.js";
 import { chartLook, textOn } from "../lib/look.js";
 import { RoundTicks, tickLabels } from "../lib/ticks.js";
 
@@ -336,6 +337,8 @@ export class ChartPane {
       under.dispatchEvent(new MouseEvent("mousedown", e));
     });
     this.drawings = new DrawingLayer(this);
+    this.extras = new ChartExtras(this); // news lines, your trades, your price alerts
+    bindHold(this); // press and hold a price on a phone to set an alert
     this.makeMainSeries();
   }
 
@@ -355,6 +358,7 @@ export class ChartPane {
     this.vpPrims = [];
     if (this.main) {
       this.main.detachPrimitive(this.drawings);
+      this.main.detachPrimitive(this.extras);
       this.main.detachPrimitive(this.roundTicks);
       this.chart.removeSeries(this.main);
     }
@@ -427,6 +431,7 @@ export class ChartPane {
         wickDownColor: L.wickDown,
       });
     this.main.attachPrimitive(this.drawings);
+    this.main.attachPrimitive(this.extras);
     this.main.attachPrimitive((this.roundTicks ??= new RoundTicks()));
     this.markers = LW.createSeriesMarkers(this.main, []);
     this.mainType = t;
@@ -487,6 +492,11 @@ export class ChartPane {
     if (l >= n - 1) return B[n - 1].time + (l - (n - 1)) * this.step;
     const i = Math.floor(l);
     return B[i].time + (l - i) * (B[i + 1].time - B[i].time);
+  }
+
+  // When the bar that opened at `t` ends (UTC seconds).
+  barEndOf(t) {
+    return barEnd(t, parseTf(this.cfg.tf).seconds, anchorOf(this.cfg.symbol));
   }
 
   timeToX(utc) {
@@ -893,7 +903,8 @@ export class ChartPane {
   // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
   computeIndicator(ind, bars) {
     const daily = this.dailyBarsFor(ind, bars);
-    const res = withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol, daily });
+    const pair = this.pairBarsFor(ind, bars);
+    const res = withSession(sessionOf(this.cfg.symbol), () => this.computeIndicatorIn(ind, bars), { symbol: this.cfg.symbol, daily, pair });
     if (daily && res && typeof res === "object") res.withDaily = true; // selfCheck: worked out with its daily bars
     return res;
   }
@@ -914,6 +925,38 @@ export class ChartPane {
     if (!h.bars?.length) return null;
     const last = bars.at(-1).time;
     return this.replay ? h.bars.filter((x) => x.time <= last) : h.bars;
+  }
+
+  // Another symbol's bars at this chart's timeframe, for an indicator that asks for one (pairSymbol
+  // in its definition, read with ta.pairBars()): SMT compares NQ with ES. Loaded once in the
+  // background, then its newest bars with each new bar here (and every 20 seconds in between).
+  pairBarsFor(ind, bars) {
+    const sym = !bars.length || ind.tf ? null : BY_ID[ind.id]?.pairSymbol?.(this.cfg.symbol, { ...ind.params });
+    if (!sym) return null;
+    const key = `${sym}|${this.cfg.tf}`;
+    const had = (this.pairs ||= new Map()).get(key);
+    const last = bars.at(-1).time;
+    if (!this.pairLoading && (!had || (!this.replay && (had.bars.at(-1)?.time < last ? Date.now() - had.at > 3000 : Date.now() - had.at > (this.app.every?.(20000) ?? 20000))))) this.loadPair(sym, key, had);
+    if (!had?.bars.length) return null;
+    return { symbol: sym, bars: this.replay ? had.bars.filter((b) => b.time <= last) : had.bars };
+  }
+  async loadPair(sym, key, had) {
+    this.pairLoading = true;
+    const sec = parseTf(this.cfg.tf).seconds;
+    const full = this.app.settings.bars || 3000;
+    const gap = had?.bars.length ? Math.ceil((Date.now() / 1000 - had.bars.at(-1).time) / sec) + 5 : full;
+    let bars = null;
+    try {
+      const r = await api.candles(sym, this.cfg.tf, Math.min(full, gap), !!had?.bars.length);
+      bars = had?.bars.length && r.candles.length ? had.bars.filter((b) => b.time < r.candles[0].time).concat(r.candles) : r.candles;
+    } catch {
+      bars = had?.bars || [];
+    }
+    this.pairLoading = false;
+    if (this.dead) return;
+    for (const k of this.pairs.keys()) if (!k.endsWith(`|${this.cfg.tf}`)) this.pairs.delete(k);
+    this.pairs.set(key, { bars, at: Date.now() });
+    if (!had?.bars.length && bars.length && key.endsWith(`|${this.cfg.tf}`)) this.render(false); // the first time; after that, with the next refresh
   }
 
   computeIndicatorIn(ind, bars) {
@@ -1369,6 +1412,8 @@ export class ChartPane {
       if (!p.point) return;
       this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);
       this.drawings.update();
+      const trade = !this.drawings.selected && this.extras.tradeAt(p.point.x, p.point.y);
+      if (trade) this.app.openTradeReplay?.(trade); // a tap on one of your trades: its replay
       return;
     }
     const def = TOOL_BY_ID[tool];

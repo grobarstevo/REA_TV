@@ -1453,3 +1453,34 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .vp-act.on { color: var(--accent); }
 
 
+
+/* ---------- news, today's trades and their replays, press and hold (Dec 2026) ---------- */
+.news-pill { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 8; padding: 3px 12px; border-radius: 12px; background: #f7a600; color: #1b1300; font-size: 12px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: var(--shadow); }
+.hold-chip { position: absolute; left: 50%; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hold-chip b { min-width: 78px; text-align: center; font-size: 14px; }
+.hold-chip span { padding: 0 8px; }
+.hold-chip button { min-width: 38px; height: 38px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.hold-chip button.primary { background: var(--accent); color: #fff; }
+.hold-chip button.danger { background: var(--down); color: #fff; }
+/* a long press on the chart is ours: no text selection or browser menu under it */
+.pane .chart { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.trade-sum { display: flex; align-items: baseline; gap: 10px; }
+.trade-sum > b { font-size: 20px; }
+.trade-sum span { font-size: 12px; line-height: 1.4; }
+.trade-card .row-flex { margin-top: 6px; }
+.trade-set { display: grid; gap: 8px; }
+.trade-set .check-row { margin: 0; }
+.sim-tag { padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
+.rp-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-bottom: 8px; }
+.rp-stage { height: clamp(200px, calc(78vh - 235px), 560px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.rp-stage .pane, .replay-offscreen { position: relative; width: 100%; height: 100%; }
+.replay-offscreen { position: fixed; left: -4000px; top: 0; width: 1280px; height: 664px; pointer-events: none; }
+.rp-stage .legend, .replay-offscreen .legend { display: none; }
+.rp-seek { width: 100%; margin: 10px 0 6px; accent-color: var(--accent); }
+.rp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rp-clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .rp-stage { height: 46vh; }
+  .rp-note { display: none; }
+  .news-pill { top: 34px; }
+}

@@ -1,14 +1,14 @@
-# REA TV — State
+# REA TV: State
 
-- **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC is on it). `main` is a stale Dec 6 copy with unrelated history: don't use it.
-- **System**: Quant Terminal charting platform with live NinjaTrader 8 CME futures feed & Level 2 order book. Score 9.5/10 for charting (Dec 23 audit, AUDIT.md).
-- **Links**: public = the cloud copy (https://qt-cloud.taile083aa.ts.net, delayed for guests always). Private = the PC's Tailscale link, and the laptop's once linked. Sign-ins and workspace sync PC ↔ cloud ↔ laptop.
-- **Completed (Dec 10–16, Claude)**: updates on every link, data saver, PRI/PUB, laptop as a second private link (`scripts/laptop.js`), PC and laptop read each other's NinjaTrader, charts self-heal, QTNT- codes removed, `cloud.js` explains a Tailscale SSH "check". The user set the SSH rule to accept.
-- **Completed (Dec 23, Claude): full audit**, 552 tests. Details in AUDIT.md "Full audit, 23 Dec 2026". Main pieces:
-  - Alerts: `lib/alert-merge.js` (fired state travels between PC and cloud), saved before sending, 200 a person, errors on the card.
-  - Links: `public/js/links.js` + `preferPrivate({asked})` wait for Chrome's local network question; tapping PUB says why; the button sits in the tab row under 900 px; `sw.js` v7 ignores 502 answers.
-  - Page: failed saves retry and flush on close, `x-qt-stamp` header (no self-reload), chart first load retries, `comparePoints` keeps compare on the chart's own candles, watchlist prices only while open.
-  - Also: import file-name code hole closed, log and sessions bounded, calendar keeps its last list, `pc.js` sleep check.
-- **Next Step**: the user presses Settings > Updates > Update now, checks one version shows everywhere, and says whether the phone now goes to PRI (tap PUB for the reason). Then `pc.js`, `cloud.js status`, `ninjatrader.js check` and `laptop.js status` outputs (never the link code).
-- **NinjaTrader add-on**: unchanged (1.1.0), nothing to recompile. Laptop setup: ninjatrader/README.md "NinjaTrader on the laptop too".
-- **Ideas offered, not started**: see the end of the Dec 23 chat (weekly health note to Discord, phone price-alert by long press, removing unused tester/order book panels).
+- **Branch**: `ccr-4383961c-jlemgm` (GitHub's default; the PC installs it by itself at the 5 PM New York break). `main` is a stale Dec 6 copy: don't use it.
+- **System**: Quant Terminal, live CME futures from NinjaTrader 8. Score 9.5/10 for charting (AUDIT.md).
+- **Links**: public = the cloud copy (delayed for guests always). Private = the PC's Tailscale link, and the laptop's once linked. Sign-ins and workspace sync PC, cloud, laptop. The GitHub repository is public: no account names, keys or private details in it.
+- **Completed (Dec 10 to 23, Claude)**: links, updates, laptop, self-healing charts, full audit (AUDIT.md).
+- **Completed (Dec 23, Claude), on `claude/project-thread-422h1n`, pull request open, not merged:**
+  - `lib/watch.js` live data alarm and news on the phone; `public/lib/news.js` + `public/js/extras.js` news lines, trades and alert lines on charts, press and hold for an alert.
+  - `lib/trades.js`, `public/lib/trades.js`, `public/js/trades.js`, `public/js/replay.js`: Today's trades and their replays (owner only, private links only, erased daily).
+  - `custom/ict-killzones.js`, `custom/smt-divergence.js` (`pairSymbol` / `ta.pairBars()`).
+  - Add-on 1.2.0 (`/fills`, read-only). It installs itself at the futures break; by hand: `node scripts/ninjatrader.js setup`, then F5 in NinjaScript Editor. 587 tests.
+- **Next Step**: the user says yes to merging; then Settings > Updates > Update now on the PC. They check that Today's trades fills in after a trade (add-on 1.2.0 has never run in real NinjaTrader).
+- **After that**: order ticket for simulation and live accounts, on its own branch, shown to the user before it reaches the branch the PC installs. Claude never places orders itself.
+- **Also waiting on the user**: does the phone go to PRI (tap PUB for the reason); `pc.js`, `cloud.js status`, `laptop.js status` outputs (never the link code).

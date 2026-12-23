@@ -105,7 +105,7 @@ const selfHeaders = () =>
 // one from the PC that the PC is on: its alerts are the PC's again from now, not a minute later.
 export function noteCaller(req) {
   if (!isStandby()) return false;
-  if (req.headers["x-qt-copy"] === "pc") alive = { at: Date.now(), ok: true };
+  if (req.headers["x-qt-copy"] === "pc") alive = { ...alive, at: Date.now(), ok: true };
   if (req.headers["x-qt-copy"] !== "laptop") return false;
   laptopSeen = Date.now();
   keepLink("laptop", req.headers["x-qt-self"]);
@@ -209,18 +209,42 @@ export async function ask(pathname, { method = "GET", body, timeout = 10000 } = 
 }
 
 // Is the other side answering? Asked by the standby's alert loop, so the answer is kept a while.
-let alive = { at: 0, ok: false };
+let alive = { at: 0, ok: false, feed: null };
 export async function peerAlive() {
   if (!peerConfig()) return false;
   if (Date.now() - alive.at < ALIVE_MS) return alive.ok;
-  let ok = false;
+  let ok = false,
+    feed = alive.feed;
   try {
-    ok = (await peerFetch("/api/peer/ping", { timeout: 4000 })).ok === true;
+    const j = await peerFetch("/api/peer/ping", { timeout: 4000 });
+    ok = j.ok === true;
+    feed = j.feed || null;
   } catch {
     ok = false;
   }
-  alive = { at: Date.now(), ok };
+  alive = { at: Date.now(), ok, feed };
   return ok;
+}
+// The live data watch (lib/watch.js). On the cloud copy: whether the PC answers, and what its last
+// answer said about its live prices ({ live, told }).
+export async function pcFeed() {
+  const up = await peerAlive();
+  return { up, feed: alive.feed };
+}
+// On the PC: whether the cloud copy has already told you that live data stopped, asked just before
+// the PC would. And telling the cloud copy at once that the PC has, so it doesn't say it again if
+// the PC goes off a moment later. Null when it isn't answering.
+export async function otherFeed(told = undefined) {
+  if (role() !== "primary") return null;
+  try {
+    return (await peerFetch("/api/peer/feed", told === undefined ? { timeout: 4000 } : { method: "POST", body: { told }, timeout: 4000 })).feed || null;
+  } catch {
+    return null;
+  }
+}
+// The cloud copy hearing that from the PC.
+export function noteFeed(told) {
+  alive = { at: Date.now(), ok: true, feed: { live: told ? false : (alive.feed?.live ?? null), told: !!told } };
 }
 
 // Whether another of your copies answers (its /api/peer/ping), checked in the background at most
