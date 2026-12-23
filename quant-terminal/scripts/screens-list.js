@@ -1,0 +1,284 @@
+// What scripts/screens.js looks at: each scene is a size, and what to press and check there.
+const PHONE = { width: 390, height: 844, touch: true };
+const SMALL = { width: 360, height: 640, touch: true };
+const PHONE_SIDE = { width: 844, height: 390, touch: true };
+const TABLET = { width: 820, height: 1180, touch: true };
+const PC = { width: 1600, height: 900, touch: false };
+const TAB = (t) => `#phoneTabs [data-tab="${t}"]`;
+const PW = "screens-pass-1";
+
+const ok = (v, what) => {
+  if (!v) throw new Error(what);
+};
+// nothing wider than the screen, and every tab a finger can hit
+async function fits(page) {
+  const r = await page.js(`(() => {
+    const wide = [...document.querySelectorAll("#phoneTop, #phoneBar, #phoneTabs, .side, .ps-card, .modal-card, .side .btn, #phoneBar button, .pt-pill, .wl-prow, .al-row, .ph-row")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== "hidden" && (r.right > innerWidth + 1 || r.left < -1); }).map((e) => e.id || e.className);
+    const small = [...document.querySelectorAll("#phoneBar button, #phoneTabs button")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.width < 40 || r.height < 38); }).map((e) => e.dataset.pb || e.dataset.tab);
+    return { wide, small, scroll: document.scrollingElement.scrollWidth - innerWidth };
+  })()`);
+  ok(!r.wide.length, `off the side of the screen: ${r.wide.join(", ")}`);
+  ok(!r.small.length, `too small to press: ${r.small.join(", ")}`);
+  ok(r.scroll <= 0, `the page scrolls sideways by ${r.scroll}`);
+}
+const visiblePanes = (page) => page.js(`[...document.querySelectorAll(".pane")].filter((e) => getComputedStyle(e).visibility === "visible").length`);
+// labels on the charts: none of the full ones on another
+const noOverlap = async (page) => {
+  const r = await page.js(`(() => { const out = []; for (const p of window.app.panes) { if (getComputedStyle(p.el).visibility === "hidden") continue; const b = p.labels.placed.filter((x) => x.mode === "full"); for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) { const m = b[i].box, n = b[j].box; if (m.x < n.x + n.w && n.x < m.x + m.w && m.y < n.y + n.h && n.y < m.y + m.h) out.push(p.cfg.tf + ": " + b[i].c.text + " / " + b[j].c.text); } } return out; })()`);
+  ok(!r.length, `labels on top of each other: ${r.slice(0, 5).join("; ")}`);
+};
+// signed in, with orders turned on for the demo bridge's made-up accounts
+async function withOrders({ url, page, wait }) {
+  await page.go(url);
+  await wait(1500);
+  const status = await page.js(`(async () => {
+    const send = async (m, u, b) => (await fetch(u, { method: m, headers: { "x-qt": "1", "Content-Type": "application/json" }, body: JSON.stringify(b) })).status;
+    const me = await (await fetch("/api/me")).json();
+    if (!me.signInNeeded) await send("PUT", "/api/people/owner", { name: "Me", password: "${PW}" });
+    await send("POST", "/api/login", { name: "Me", password: "${PW}" });
+    return send("PUT", "/api/orders/setup", { accounts: [{ name: "Sim101", max: 3 }], password: "${PW}" });
+  })()`);
+  ok(status === 200, `turning orders on for the made-up account answered ${status}`);
+}
+
+export const SCENES = [
+  {
+    name: "pc",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      await noOverlap(page);
+      ok(!(await page.has("#phoneTabs")), "the phone's tabs on a computer");
+      ok(await page.has("#rightbar"), "the computer's icons are gone");
+      await shot();
+      await page.press(".pane.active .legend-toggle");
+      await wait(400);
+      await shot("pc-indicators-open");
+    },
+  },
+  {
+    name: "phone",
+    size: PHONE,
+    run: async ({ page, wait, shot }) => {
+      await fits(page);
+      await noOverlap(page);
+      ok((await visiblePanes(page)) === 1, "one chart at a time");
+      ok(!(await page.has(".topbar")), "the computer's toolbar on a phone");
+      await shot();
+      await page.press(".pane.active .legend-toggle");
+      await wait(300);
+      await shot("phone-indicators-open");
+      await page.press(".pane.active .legend .ind .name");
+      await wait(400);
+      await fits(page);
+      await shot("phone-indicator-sheet");
+      await page.press("#phoneSheet [data-x]");
+      await page.press(".pane.active .legend-toggle");
+    },
+  },
+  {
+    name: "phone-tabs",
+    size: PHONE,
+    run: async ({ page, wait, shot }) => {
+      await page.press(TAB("watchlist"));
+      await wait(3500);
+      await fits(page);
+      await shot("phone-watchlist");
+      await page.press(".wl-tools [data-edit]");
+      await page.press('.wl-prow [data-act="flag"]');
+      await fits(page);
+      await shot("phone-watchlist-edit");
+      await page.press(".wl-tools [data-edit]");
+      await page.press('.wl-prow[data-sym="CME:GC1!"]');
+      await page.until(`document.querySelector("#phoneTop [data-name]").textContent === "GC1!"`, 8000, "a tap on gold opens its chart");
+      ok(await page.has("#phoneBar"), "back on the chart");
+      await page.press(TAB("alerts"));
+      await wait(900);
+      await fits(page);
+      await shot("phone-alerts");
+      await page.press(".al-row");
+      await wait(300);
+      await fits(page);
+      await shot("phone-alert-sheet");
+      await page.press("#phoneSheet [data-x]");
+      await page.press(".al-foot [data-new]");
+      await wait(300);
+      await fits(page);
+      await shot("phone-create-alert");
+      await page.press(".modal-head [data-close]");
+      await page.press(TAB("book"));
+      await wait(1200);
+      await fits(page);
+      await shot("phone-book");
+      await page.press('#sideSeg [data-page="trades"]');
+      await wait(1200);
+      await fits(page);
+      await shot("phone-trades");
+      await page.press(TAB("menu"));
+      await fits(page);
+      await shot("phone-menu");
+      await page.press(".ph-menu .ph-row:nth-of-type(1)"); // the NQ view: three charts
+      await page.until(`document.querySelectorAll(".pane canvas").length > 10 && !document.querySelector(".pane-msg:not(.hidden)")`, 20000, "the NQ view");
+      await wait(1800);
+      ok((await visiblePanes(page)) === 1, "one chart at a time in a view of three");
+      await fits(page);
+      await page.press("#phoneTop [data-k='0']");
+      await wait(1500);
+      await noOverlap(page);
+      await shot("phone-view-of-three");
+    },
+  },
+  {
+    name: "phone-back",
+    size: PHONE,
+    run: async ({ page, wait }) => {
+      const back = async () => (await page.js("history.back()"), await wait(350));
+      await page.press(TAB("menu"));
+      await page.press(".ph-menu .ph-row:last-of-type ~ h4, .ph-menu .ph-row"); // any row under it
+      await wait(300);
+      await page.press(TAB("menu"));
+      await page.js(`window.app.panels.openSide("calendar")`);
+      await back();
+      ok((await page.js(`document.querySelector("#sideTitle").textContent`)) === "Menu", "Back goes from a menu page to the menu");
+      await back();
+      ok(await page.has("#phoneBar"), "Back goes from the menu to the chart");
+      await page.press('[data-pb="more"]');
+      await back();
+      ok(await page.js(`document.querySelector("#phoneSheet").hidden`), "Back closes a sheet");
+      await page.press('[data-pb="indicators"]');
+      await page.press(".modal-head [data-close]");
+      await wait(300);
+      ok(await page.js(`!history.state?.qtPage`), "nothing left behind for Back to close");
+    },
+  },
+  {
+    name: "phone-chart-tools",
+    size: PHONE,
+    run: async ({ page, wait, shot }) => {
+      // the timeframe: a tap for all of them, a swipe for the next
+      await page.press('[data-pb="tf"]');
+      await fits(page);
+      await shot("phone-timeframes");
+      await page.press('.tf-pop [data-tf="15m"]');
+      await page.until(`window.app.active.cfg.tf === "15m"`, 5000, "15m picked");
+      const at = await page.at('[data-pb="tf"]');
+      await page.drag(at.x, at.y, 0, -28);
+      await page.until(`window.app.active.cfg.tf === "30m"`, 5000, "a swipe up on the timeframe is the next one");
+      const sy = await page.at('[data-pb="symbol"]');
+      await page.js(`window.app.setSymbol("CME:NQ1!")`);
+      await page.drag(sy.x, sy.y, 0, -28);
+      await page.until(`window.app.active.cfg.symbol === "CME:ES1!"`, 5000, "a swipe up on the symbol is the next in the watchlist");
+      await wait(1500);
+      // a drawing: pick it, tap the chart, undo it
+      await page.press('[data-pb="draw"]');
+      await wait(300);
+      await fits(page);
+      await shot("phone-drawing-tools");
+      await page.press('.dp [data-tool="trend"]');
+      await wait(300);
+      ok(await page.has("#phoneHint"), "what to do with the tool isn't said");
+      await page.pressAt(90, 300);
+      await wait(400);
+      await page.pressAt(200, 420);
+      await wait(400);
+      await shot("phone-drawing");
+      ok((await page.js("window.app.active.drawings.items.length")) === 1, "two taps draw a trend line");
+      await page.press('[data-pb="undo"]');
+      ok((await page.js("window.app.active.drawings.items.length")) === 0, "Undo takes it away");
+      // hold a price for an alert
+      await page.drag(120, 420, 0, 0, { hold: 700 });
+      await page.press('.hold-chip [data-h="set"]');
+      await page.until(`window.app.extras.alerts.some((a) => a.symbol === "CME:ES1!")`, 5000, "holding a price sets an alert");
+      await wait(300);
+      await shot("phone-alert-line");
+      await page.press('[data-pb="more"]');
+      await wait(300);
+      await fits(page);
+      await shot("phone-more");
+    },
+  },
+  {
+    name: "phone-sideways",
+    size: PHONE_SIDE,
+    run: async ({ page, wait, shot }) => {
+      await fits(page);
+      const w = await page.js(`document.querySelector(".pane.active").getBoundingClientRect().width`);
+      ok(w === 844, `the chart is ${w} wide, not the whole screen`);
+      ok(!(await page.has("#phoneTabs")), "the tabs take the chart's height");
+      await noOverlap(page);
+      await shot();
+      await page.press('[data-pb="more"]');
+      await fits(page);
+      await page.press("#phoneSheet [data-x]");
+      await page.js(`window.app.panels.openSide("watchlist")`);
+      await wait(2500);
+      await fits(page);
+      await shot("phone-sideways-watchlist");
+      await page.press(TAB("chart"));
+      // turned upright: the same app, laid out again
+      await page.size(PHONE);
+      await wait(700);
+      await fits(page);
+      ok(await page.has("#phoneTabs"), "the tabs are back upright");
+    },
+  },
+  {
+    name: "phone-small",
+    size: SMALL,
+    run: async ({ page, wait, shot }) => {
+      await fits(page);
+      await page.js(`window.app.switchView("NQ")`);
+      await wait(2500);
+      await fits(page);
+      await shot();
+    },
+  },
+  {
+    name: "tablet",
+    size: TABLET,
+    run: async ({ page, shot }) => {
+      ok(!(await page.has("#phoneTabs")), "the phone's tabs on a tablet");
+      ok(await page.has("#bridgeBtn"), "PRI/PUB isn't in view");
+      await noOverlap(page);
+      await shot();
+    },
+  },
+  {
+    name: "phone-orders",
+    size: PHONE,
+    before: withOrders,
+    run: async ({ page, wait, shot }) => {
+      await page.until(`document.body.classList.contains("orders-on")`, 10000, "orders turned on");
+      await page.press(TAB("book"));
+      await page.press('#sideSeg [data-page="orders"]');
+      await wait(1500);
+      await fits(page);
+      await shot();
+      await page.press('.tk-go [data-side="B"]');
+      await wait(1800);
+      await page.press(TAB("chart"));
+      await wait(1500);
+      await noOverlap(page);
+      await shot("phone-position-line");
+      await page.press(TAB("book"));
+      ok((await page.js(`document.querySelector("#sideTitle").textContent`)) === "Place orders", "Book opens where you left it");
+      await page.press("[data-flatall]");
+      await wait(800);
+    },
+  },
+  {
+    name: "pc-orders",
+    size: PC,
+    before: withOrders,
+    run: async ({ page, wait, shot }) => {
+      await page.until(`document.body.classList.contains("orders-on")`, 10000, "orders turned on");
+      await page.press('#rightbar [data-side="orders"]');
+      await wait(1200);
+      await page.press('.tk-go [data-side="B"]');
+      await wait(2000);
+      await noOverlap(page);
+      await shot();
+      await page.press("[data-flatall]");
+      await wait(500);
+    },
+  },
+];

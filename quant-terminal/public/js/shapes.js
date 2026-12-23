@@ -8,6 +8,10 @@
 //   A label with a background is drawn like Pine's: a box with a small pointer at (time, price), below
 //   it (label.style_label_up), above it (style_label_down) or to its right (style_label_left).
 // Times past the latest bar (Pine's bar_index + 10) are drawn that many bars into the future.
+// The labels go to the chart's label layer (js/labels.js), which keeps them off each other and off the
+// candles; without one (another pane than the price's) they're drawn where they are.
+import { isSignal } from "../lib/labels.js";
+
 const SIZES = { tiny: 9, small: 10, normal: 12, large: 14, huge: 18 };
 
 export class IndicatorShapes {
@@ -105,11 +109,17 @@ export class IndicatorShapes {
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    const layer = this.pane.labels;
+    const last = layer && this.pane.shown?.at(-1)?.time;
     for (const t of this.s.labels || []) {
       const x = this.x(t.time),
         y = this.y(t.price);
       if (x == null || y == null) continue;
       const fs = SIZES[t.size] || 10;
+      if (layer) {
+        if (x > -200 && x < (size?.width ?? 1e9) + 200) layer.add(ctx, labelFor(t, x, y, fs, last));
+        continue;
+      }
       ctx.font = `600 ${fs}px -apple-system, "Segoe UI", Roboto, sans-serif`;
       if (t.background && ["above", "below", "right"].includes(t.position)) {
         this.drawTag(ctx, t, x, y, fs);
@@ -172,6 +182,17 @@ export class IndicatorShapes {
     ctx.fillText(t.text, t.position === "right" ? x + p + 6 : x, ty + 0.5);
     ctx.textBaseline = "alphabetic";
   }
+}
+
+// What the label layer needs to know about one of an indicator's labels.
+export function labelFor(t, x, y, size, lastBar) {
+  const c = { text: t.text, color: t.color || "#d1d4dc", background: t.background, size, x, y, order: t.time };
+  const side = t.position === "below" ? 1 : t.position === "center" ? 0 : -1;
+  if (t.background && side && t.position !== "right" && isSignal(t.text)) return { ...c, kind: "signal", side };
+  // prices and names at the right: entry, stop, targets, the names at the ends of levels
+  if (t.position === "right") return { ...c, kind: "level", x: x + 5, rank: t.background ? 3 : 6 };
+  if (t.position === "center" && !t.background && t.time > lastBar) return { ...c, kind: "level", rank: 6 };
+  return { ...c, kind: "note", side };
 }
 
 // Fills between two lines an indicator returns (Pine's fill()): [{ a, b, color, colors }], where a

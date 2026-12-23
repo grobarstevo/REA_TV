@@ -10,6 +10,7 @@ const DOWN = "#f8a5a5";
 const BORDER_UP = "#5d606b";
 const BORDER_DOWN = "#000000";
 const WICK = "#5d606b";
+const css = (n, d) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || d;
 
 export class PowerOfThree {
   constructor(pane, params = {}) {
@@ -49,7 +50,7 @@ export class PowerOfThree {
     const w = Math.max(9, Math.min(60, spacing * mult));
     const gap = Math.max(6, spacing * 2);
     const y = (v) => s.priceToCoordinate(v);
-    const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted").trim() || "#787b86";
+    const muted = css("--muted", "#787b86");
     const font = this.p.labels === "Normal" ? 12 : 10;
     ctx.save();
     candles.forEach((c, i) => {
@@ -98,12 +99,13 @@ export class PowerOfThree {
         ctx.textAlign = "left";
         const fmt = (v) => pane.formatPrice(v);
         const tx = x + w + 4;
-        if (tx + 40 < size.width) {
+        const rows = [["H", c.high, yh], ["O", c.open, yo], ...(Math.abs(yc - yo) > font + 2 ? [["C", c.close, yc]] : []), ["L", c.low, yl]];
+        if (pane.labels) {
+          for (const [k, v, yy] of rows) pane.labels.add(ctx, { kind: "level", rank: 5, x: tx, y: yy, size: font, weight: 400, text: `${k} ${fmt(v)}`, color: css("--text", "#ffffff") });
+          ctx.font = `${font}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+        } else if (tx + 40 < size.width) {
           ctx.fillStyle = "#ffffff";
-          ctx.fillText(`H ${fmt(c.high)}`, tx, yh + font / 2);
-          ctx.fillText(`O ${fmt(c.open)}`, tx, yo + font / 2);
-          if (Math.abs(yc - yo) > font + 2) ctx.fillText(`C ${fmt(c.close)}`, tx, yc + font / 2);
-          ctx.fillText(`L ${fmt(c.low)}`, tx, yl + font / 2);
+          for (const [k, v, yy] of rows) ctx.fillText(`${k} ${fmt(v)}`, tx, yy + font / 2);
         }
       }
     });
