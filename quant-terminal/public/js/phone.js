@@ -8,6 +8,7 @@ import { CHART_TYPES } from "./chart.js";
 import { TOOL_BY_ID } from "./drawings.js";
 import { BY_ID } from "../lib/indicators.js";
 import { shownLists } from "./watchlist.js";
+import { openDeleted } from "./deleted.js";
 import { symbolLook, changeOf, indicatorNames, settingsOf } from "../lib/names.js";
 
 // A phone: a narrow screen, or a phone's low one turned sideways (a finger, not a small window).
@@ -334,6 +335,7 @@ export function initPhone(app) {
         },
       })),
       { icon: "plus", label: "Add, copy, rename or remove views", run: go("views") },
+      { icon: "reload", label: "Get back a deleted view or drawing", run: () => openDeleted(app) },
       ...(owner ? [{ head: "Trading" }, { icon: "trades", label: "Today's trades", sub: "With a replay of each", run: go("trades") }, { icon: "orders", label: "Place orders", cls: "orders-only", run: go("orders") }] : []),
       { head: "Markets" },
       ...[["calendar", "Calendar"], ["news", "News"], ["heatmap", "Heatmap"], ["screener", "Screener"], ["seasonals", "Seasonals"], ["financials", "Financials"]].map(([p, label]) => ({ icon: p, label, run: go(p) })),

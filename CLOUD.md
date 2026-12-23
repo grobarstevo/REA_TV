@@ -88,6 +88,23 @@ node scripts/cloud.js public
 - The alerts of the people I let in now run on the cloud copy, so each goes out once whether the PC is on or not. Mine still come from the PC while it's on.
 - `node scripts/cloud.js private` puts it back (their charts and alerts come back to the PC), then `node scripts/remote.js public` puts the link on the PC again.
 
+### 7. A new address for the public link
+
+For when I'd rather not use the old address any more. The address isn't what keeps strangers out: every address with HTTPS is listed in a public register of certificates, the new one too, and anyone who has it only gets the sign-in page. My password does that job.
+
+At the PC, about 10 minutes, with futures closed. The public link is off from step 1 until step 2 ends; the PC's own link keeps working.
+
+1. Tailscale admin console (https://login.tailscale.com/admin/machines) > `qt-cloud` > **…** > **Edit machine name**. Untick **Auto-generate from OS hostname**, type a new name that says nothing about me or trading (small letters, numbers and dashes), save.
+2. In the `quant-terminal` folder on the PC: `node scripts/cloud.js deploy`. It still finds the server, opens the link at its new address and tells the PC. Confirm it's me if Tailscale asks. It ends with **READY** and the new address. If it says the address isn't answering yet, the certificate can take a few minutes: `node scripts/cloud.js status`.
+3. Close Quant Terminal on the PC and start it again.
+4. Open the new address on the phone with Wi-Fi and Tailscale off, and sign in. That's the check that it's public.
+5. **The laptop**, if it's linked: on the PC, Settings > Private links > Your laptop as a private link > **Copy**. On the laptop: `node scripts/laptop.js off`, then the copied command.
+6. **The phone's icon**: one made from the PC's link needs nothing, but open it once while the PC is on so it learns the new address. One made from the old public link: remove it, open the new address, menu > Add to Home screen.
+7. **Friends**: send them the new address. Their names, passwords and charts are the same; they sign in again and make a new icon.
+8. **Discord**: the alerts need nothing (they go out from here to Discord). A message there with the old link in it needs the new one.
+
+To undo: the same steps, with `qt-cloud` as the name in step 1. The other half of the address (the network's own name, `tail….ts.net`) stays; changing that too (DNS page > **Rename tailnet**) breaks the PC's, the laptop's and the cloud copy's links all at once, so I leave it.
+
 ## Alerts on my phone through Discord
 
 1. In the Discord app, make a server for myself (the **+** on the left, then **Create My Own**), or use one I have.
@@ -97,6 +114,8 @@ node scripts/cloud.js public
 5. In Discord on my phone, make sure notifications are on for that channel.
 
 The link works like a password for that channel: I paste it only into Quant Terminal's Settings, never into a chat. Alerts arrive as messages from "Quant Terminal", from the PC while it's on and from the cloud copy while it's off.
+
+When Discord is busy or doesn't answer, an alert is tried again for up to 10 minutes. One that may have arrived already says "sent again", and a late one says how late.
 
 ## Good to know
 

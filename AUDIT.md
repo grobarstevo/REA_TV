@@ -38,6 +38,18 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Seven audit findings, 23 Dec 2026
+
+1. **Orders with no answer** block new ones on their account through a restart; a lost or unreadable order log blocks every account until it's checked (`lib/orders.js`).
+2. **Phone alerts** are tried again for up to 10 minutes while Discord is busy or silent (`lib/outbox.js`). Links that aren't Discord, Telegram or Slack still get each alert exactly once: they may place orders.
+3. **Holiday hours**, per market, to the minute (`public/lib/sessions.js`). On CME's own pages: Christmas and New Year 2026, Martin Luther King Day and Good Friday 2027. From a copy of CME's calendar only: Presidents' Day, Memorial Day, Juneteenth, 5 July, Labor Day, Thanksgiving and the early close after it, all 2027.
+4. **Deleted views and drawings** can be got back for 60 days (`lib/deleted.js`, `public/js/deleted.js`). Each copy keeps its own list, in its data folder. Nothing deleted before this version is there.
+5. **The phone keeps the app's files** and asks only for the page itself; a new version has new addresses, so it loads by itself (`lib/assets.js`).
+6. **The public link's address**: steps for a new one in [CLOUD.md](CLOUD.md#7-a-new-address-for-the-public-link). Not changed.
+7. **Today's trades** in readable sizes on a phone.
+
+Not tried: a real NinjaTrader, real Discord, a real phone, the new address.
+
 ## Looks, 23 Dec 2026
 
 Three things the charts lacked beside TradingView:

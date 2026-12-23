@@ -31,6 +31,7 @@ import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
 import { withLatestRuns } from "./alert-merge.js";
+import * as outbox from "./outbox.js";
 
 // Everyone's alerts, in memory; a guest's carry `user` (their id), yours don't.
 function loadAll() {
@@ -250,27 +251,26 @@ export function describe(a, symbol = a.symbol) {
   return `${symbol} ${a.tf}: ${parts.join(a.match === "any" ? " or " : " and ")}`;
 }
 
-async function sendWebhook(url, text, payload) {
-  let body;
+// Send a message to a link: the chat apps get it again while they're busy or don't answer
+// (lib/outbox.js); any other address gets it once, since it may act on every message (place an order).
+function sendWebhook(url, text, payload, opts) {
   const host = new URL(url).host;
-  if (host.includes("discord")) body = { content: text, username: "Quant Terminal" };
-  else if (host.includes("slack.com")) body = { text };
-  else if (host.includes("telegram.org")) body = { text };
-  else body = { text, content: text, ...payload };
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10000),
+  const make = (t) => {
+    if (host.includes("discord")) return { content: t, username: "Quant Terminal" };
+    if (host.includes("slack.com") || host.includes("telegram.org")) return { text: t };
+    return { text: t, content: t, ...payload };
+  };
+  if (guestHookOk(url)) return outbox.send(url, text, make, opts);
+  return outbox.tryOnce(url, make(text)).then((r) => {
+    if (!r.ok) throw Object.assign(new Error(r.why), { maybe: !!r.doubt });
   });
-  if (!res.ok) throw new Error(`Webhook returned HTTP ${res.status}`);
 }
 
 // A note to your own Discord (Settings > Alerts to my phone), such as "updated itself". Nothing
-// when that isn't set up.
-export async function tellOwner(text) {
+// when that isn't set up. Resolves once it's in; `within`: how long to keep trying.
+export async function tellOwner(text, opts) {
   const url = notifySettings(people.OWNER).webhook;
-  if (url) await sendWebhook(url, text, { note: text });
+  if (url) await sendWebhook(url, text, { note: text }, opts);
 }
 
 // TradingView-style placeholders in an alert's message.
@@ -309,24 +309,74 @@ async function fire(a, bar, price, symbol = a.symbol) {
   a.lastFiredAt = event.at;
   if (a.trigger === "once" && !a.watchlist) a.active = false;
   save(); // before the message goes: a restart while it's on its way doesn't send it again
-  const owner = a.user ? { id: a.user, guest: true } : people.OWNER;
-  // a friend's links are checked again here, not only when saved: one that came in some other way
-  // (an old file, a copy) still never reaches an address on your home network
-  const targets = [...new Set([a.webhook, notifySettings(owner).webhook].filter(Boolean))].filter((u) => !a.user || guestHookOk(u));
-  const results = [];
-  for (const url of targets) {
-    try {
-      await sendWebhook(url, text, { alert: a, event });
-      results.push("sent");
-    } catch (e) {
-      results.push(`failed: ${e.message}`);
-    }
-  }
-  if (results.length) event.webhook = results.every((r) => r === "sent") ? "sent" : results.find((r) => r !== "sent");
+  // written down before it goes too, so a restart in between tries it again (resumeSending)
+  const targets = targetsOf(a);
+  if (targets.length) Object.assign(event, { webhook: TRYING, left: targets.map((t) => t.to) });
   log.unshift(event);
   log = log.slice(0, 500);
   store.write("alert-log", log);
+  if (targets.length) await deliver(a, event, targets);
+  store.write("alert-log", log);
   for (const fn of listeners) fn(event);
+}
+
+// Where an alert goes: its own link, and the one every alert goes to.
+function targetsOf(a) {
+  const owner = a.user ? { id: a.user, guest: true } : people.OWNER;
+  const all = notifySettings(owner).webhook;
+  // a friend's links are checked again here, not only when saved: one that came in some other way
+  // (an old file, a copy) still never reaches an address on your home network
+  return [{ to: "own", url: a.webhook }, { to: "all", url: all === a.webhook ? "" : all }].filter((t) => t.url && (!a.user || guestHookOk(t.url)));
+}
+
+// Send an alert's message to each link. This waits a moment for the answers, not for the tries after
+// that: the other alerts are checked meanwhile. `event.webhook` says how it stands, in the Alerts
+// panel too: "sent", "trying again", or what went wrong.
+export const TRYING = "trying again";
+const MOMENT_MS = 3000;
+async function deliver(a, event, targets, { again = false } = {}) {
+  const how = targets.map((t) => ({ ...t, state: TRYING }));
+  const sum = () => {
+    if (!how.length) return;
+    const left = how.filter((t) => t.state === TRYING);
+    event.webhook = how.every((t) => t.state === "sent") ? "sent" : left.length ? TRYING : how.find((t) => t.state !== "sent").state;
+    event.left = left.length ? left.map((t) => t.to) : undefined; // for after a restart (resumeSending)
+  };
+  let returned = false;
+  const all = how.map(async (t) => {
+    const held = guestHookOk(t.url) && outbox.heldUp(t.url);
+    const done = sendWebhook(t.url, event.text, { alert: a, event }, { at: Date.parse(event.at), again }).then(
+      () => (t.state = "sent"),
+      (e) => (t.state = `failed: ${e.message}${e.maybe ? ", so it may not have arrived" : ""}`),
+    );
+    done.then(() => {
+      if (!returned) return;
+      sum();
+      store.write("alert-log", log);
+      // a "Discord only" alert that never got there pops up in the app after all
+      if (event.webhook.startsWith("failed")) for (const fn of listeners) fn(event);
+    });
+    let timer;
+    await Promise.race([done, new Promise((r) => (timer = setTimeout(r, held ? 0 : guestHookOk(t.url) ? MOMENT_MS : 60000)))]);
+    clearTimeout(timer);
+  });
+  await Promise.all(all);
+  sum();
+  returned = true;
+}
+
+// Messages still being tried when Quant Terminal stopped: tried again now, if they're recent. Only to
+// the chat apps: any other address may have had it already, and gets each one once.
+export function resumeSending(list = log) {
+  for (const e of [...list].reverse()) {
+    if (e.webhook !== TRYING) continue; // (oldest first)
+    const a = alerts.find((x) => x.id === e.alertId);
+    const targets = a && Date.now() - Date.parse(e.at) < outbox.timing.within ? targetsOf(a).filter((t) => (e.left || []).includes(t.to) && guestHookOk(t.url)) : [];
+    if (!targets.length) {
+      e.webhook = "failed: Quant Terminal restarted before it got through";
+      e.left = undefined;
+    } else deliver(a, e, targets, { again: true }).then(() => store.write("alert-log", log));
+  }
 }
 
 // Price alerts: the price against a number or a drawn line.
@@ -512,6 +562,7 @@ export let running_ = true; // whether the last tick ran alerts, for /api/health
 // every fastMs.
 export function start(intervalMs = 15000, fastMs = 3000) {
   if (timer) return;
+  resumeSending();
   const every = Math.max(1, Math.round(intervalMs / fastMs));
   let n = 0;
   const tick = async () => {

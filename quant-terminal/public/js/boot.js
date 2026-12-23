@@ -9,3 +9,9 @@ if (location.protocol === "file:" || !window.LightweightCharts) {
     : "The chart library didn't load, so charts can't draw. An ad blocker or browser shield is the usual cause. Turn it off for this page and reload.";
   document.body.appendChild(chartBlocked);
 }
+// The fonts, once they're here: a slow answer from outside doesn't hold the page up.
+var fonts = document.getElementById && document.getElementById("fonts");
+if (fonts) {
+  if (fonts.sheet) fonts.media = "all";
+  else fonts.addEventListener("load", function () { fonts.media = "all"; });
+}

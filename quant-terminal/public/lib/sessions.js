@@ -208,7 +208,7 @@ export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) 
     if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
     if (day === 0 && mins < 18 * 60) return false; // Sunday before 6:00 PM ET
     if (day >= 1 && day <= 4 && mins >= 17 * 60 && mins < 18 * 60) return false; // Mon-Thu 5:00-6:00 PM ET break
-    if (isCmeHolidayHalt(Number(parts.year), Number(parts.month), Number(parts.day), mins)) return false;
+    if (isCmeHolidayHalt(Number(parts.year), Number(parts.month), Number(parts.day), mins, cmeGroup(symbol))) return false;
     return true;
   }
 
@@ -252,21 +252,60 @@ export function marketStatus(symbol, at = Date.now()) {
   return { open, label: open ? "Market open" : "Market closed" };
 }
 
-// CME Holiday halts and closures (New Year, MLK, Presidents' Day, Good Friday, Memorial Day, Juneteenth, July 4, Labor Day, Thanksgiving, Christmas)
-export function isCmeHolidayHalt(year, month, date, mins) {
-  if (month === 1 && date === 1 && mins < 18 * 60) return true;
-  if (month === 1 && isNthWeekday(year, 1, 1, 3, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 2 && isNthWeekday(year, 2, 1, 3, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (isGoodFriday(year, month, date) && mins >= 12 * 60 + 15) return true;
-  if (month === 5 && isLastWeekday(year, 5, 1, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 6 && date === 19 && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 7 && (date === 3 || date === 4) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 9 && isNthWeekday(year, 9, 1, 1, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 11 && isNthWeekday(year, 11, 4, 4, date) && mins >= 13 * 60 && mins < 18 * 60) return true;
-  if (month === 11 && isNthWeekday(year, 11, 4, 4, date - 1) && mins >= 13 * 60 + 15) return true;
-  if (month === 12 && date === 24 && mins >= 13 * 60 + 15) return true;
-  if (month === 12 && date === 25) return true;
+// ---------- CME holidays ----------
+// Which hours a CME market keeps on a holiday: stock indexes stop first, metals and energy later,
+// currencies run on.
+const METALS_ENERGY = /^(M?GC|SI|SIL|M?HG|PL|PA|QO|QI|M?CL|QM|M?NG|QG|RB|HO|BZ)$/;
+const CURRENCIES = /^(6[A-Z]|M6[A-Z]|E7|J7|MCD|MJY|MSF)$/;
+const RATES = /^(Z[BNFTQ]|UB|TN|SR[13]|2YY|5YY|10Y|30Y)$/;
+export function cmeGroup(symbol) {
+  const t = String(symbol || "").toUpperCase().split(":").pop();
+  const root = /^([A-Z0-9]+?)(?:[12]!|[FGHJKMNQUVXZ]20\d{2})$/.exec(t)?.[1] || t;
+  return METALS_ENERGY.test(root) ? "metals" : CURRENCIES.test(root) ? "fx" : RATES.test(root) ? "rates" : "index";
+}
+
+// Whether CME is shut for a holiday at a New York date and time (minutes after midnight).
+//
+// Read on CME's own calendar (cmegroup.com/trading-hours) on 23 Dec 2026: Christmas 2026, New
+// Year's 2027 (nothing on the evening of 31 December), Martin Luther King Day 2027 with its later stop
+// for metals and energy, Good Friday 2027 shut from Thursday 5 PM, Christmas 2027 kept on Friday the
+// 24th, and 31 December 2027 open. The other days follow a published copy of CME's 2027 calendar
+// that agrees with CME on all of those. CME settles each holiday's hours about two weeks before it.
+export function isCmeHolidayHalt(year, month, date, mins, group = "index") {
+  const day = new Date(Date.UTC(year, month - 1, date));
+  const next = new Date(day.getTime() + 86400e3);
+  const SIX = 18 * 60;
+  // Shut for the whole trading day, which starts at 6 PM the evening before.
+  if (cmeClosedDay(day) && mins < SIX) return true;
+  if (cmeClosedDay(next) && mins >= 17 * 60) return true;
+  if (mins >= SIX) return false; // the evening belongs to the next trading day
+  const weekday = day.getUTCDay();
+  const at = (index, metals, fx = metals, rates = index) => mins >= { index, metals, fx, rates }[group];
+  // Days that stop early and open again at 6 PM
+  if (cmeEarlyStop(day)) return weekday === 5 ? mins >= 13 * 60 : at(13 * 60, 14 * 60 + 30, 17 * 60);
+  // The days beside a holiday that end early
+  if (month === 12 && date === 24 && weekday >= 1 && weekday <= 4) return at(13 * 60 + 15, 13 * 60 + 45);
+  if (month === 11 && isNthWeekday(year, 11, 4, 4, date - 1)) return at(13 * 60 + 15, 14 * 60 + 45); // (metals: some say 1:45; the later one keeps alerts going)
+  if (month === 7 && date === 3 && weekday >= 1 && weekday <= 4) return at(13 * 60 + 15, 17 * 60);
   return false;
+}
+// The day a holiday on this date is kept: Saturday's on the Friday before, Sunday's on the Monday after.
+const keptOn = (day, month, date) => {
+  const w = new Date(Date.UTC(day.getUTCFullYear(), month - 1, date)).getUTCDay();
+  return day.getUTCMonth() === month - 1 && day.getUTCDate() === date + (w === 6 ? -1 : w === 0 ? 1 : 0);
+};
+// No trading at all: New Year's Day (on a Saturday it isn't made up), Good Friday, Christmas.
+function cmeClosedDay(day) {
+  const [y, m, d] = [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate()];
+  return keptOn(day, 1, 1) || isGoodFriday(y, m, d) || keptOn(day, 12, 25);
+}
+// Martin Luther King, Presidents', Memorial, Juneteenth, Independence, Labor and Thanksgiving Day.
+function cmeEarlyStop(day) {
+  const [y, m, d] = [day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate()];
+  return (
+    (m === 1 && isNthWeekday(y, 1, 1, 3, d)) || (m === 2 && isNthWeekday(y, 2, 1, 3, d)) || (m === 5 && isLastWeekday(y, 5, 1, d)) ||
+    keptOn(day, 6, 19) || keptOn(day, 7, 4) || (m === 9 && isNthWeekday(y, 9, 1, 1, d)) || (m === 11 && isNthWeekday(y, 11, 4, 4, d))
+  );
 }
 
 function isNthWeekday(year, month, weekday, n, date) {

@@ -10,6 +10,8 @@ Buy and sell from Quant Terminal through your own NinjaTrader, on simulation and
 
 Each device asks for your password once, for 12 hours. A restart of Quant Terminal asks again.
 
+**An order with no answer** (NinjaTrader stopped answering, or either program closed while it was on its way) blocks new orders on its account, also after a restart, until Quant Terminal finds it in NinjaTrader or you look there yourself and press **I've checked**. If the order log itself can't be read, every account waits for that.
+
 ## Simulation checklist
 
 Do all of it on `Sim101` before ticking a real account. It takes about 10 minutes, while futures are open. Compare each step with NinjaTrader's Control Center.

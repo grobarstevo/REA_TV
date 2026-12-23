@@ -12,6 +12,11 @@
 // One press is one order. Each has an id made on the page; an id is sent once, never again. If
 // NinjaTrader's answer doesn't come back, the order's state is "unknown", nothing is tried again, and
 // no new order goes on that account until you've looked in NinjaTrader and said so.
+//
+// That holds through a restart too. Each press is written down (data/orders-log.json) before it goes
+// and again once its answer is in, and the log is read back when Quant Terminal starts: an order with
+// no answer, or one still on its way when it stopped, blocks its account as before. If the log is
+// missing or can't be read, nobody knows what was open, so every account waits for you.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -21,6 +26,7 @@ import * as store from "./store.js";
 import { ninjaTraderFolders } from "./ntaddon.js";
 
 const NAME = "QuantTerminalOrders.txt";
+const LOG = path.join(store.DATA_DIR, "orders-log.json");
 const UNLOCK_MS = 12 * 3600e3;
 const STAMP_MS = 5000; // an order from a page that last heard from here longer ago than this isn't taken
 const ANSWER_MS = Number(process.env.QT_ORDERS_TIMEOUT_MS) || 6000;
@@ -128,12 +134,59 @@ function freshStamp(stamp, token, now = Date.now()) {
 // url(): this computer's own NinjaTrader (never another copy's), or null
 // target(symbol): a chart's symbol as the add-on's { root } or { instrument } with its market, or null
 export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
-  const pressed = new Map(); // id -> { id, account, at, what, state: "sending" | "sent" | "refused" | "unknown", error }
+  // id -> { id, account, at, what, state: "sending" | "sent" | "refused" | "unknown" | "checked", error }
+  // account "*": every account (the log of earlier orders was missing or unreadable)
+  const pressed = new Map();
+  let loaded = false; // the log has been read back since this started
+  let gap = false; // or it couldn't be: what was pressed before isn't known
+  const known = (x) => x && typeof x === "object" && typeof x.id === "string" && typeof x.account === "string" && typeof x.state === "string";
+  const LOST = "earlier-orders";
+  function load() {
+    if (loaded) return;
+    let list = null,
+      why = "";
+    try {
+      list = store.readJson(LOG);
+    } catch (e) {
+      why = e.code || "broken";
+    }
+    if (Array.isArray(list) && list.every(known)) {
+      loaded = true;
+      pressed.delete(LOST);
+      gap = false;
+      for (const x of list) {
+        // on its way when Quant Terminal stopped: nobody heard the answer
+        pressed.set(x.id, { ...x, at: Date.parse(x.at) || 0, state: x.state === "sending" ? "unknown" : x.state });
+      }
+      return;
+    }
+    // no log and orders off: they've never been on here (turning them on starts the log)
+    if (why === "ENOENT" && !readSwitch()) return void (loaded = true);
+    // Held by another program (Windows does that): read again next time it's asked. Until then, and
+    // for good when the log is missing or broken, there may be an order nobody knows about.
+    loaded = !["EBUSY", "EPERM", "EACCES"].includes(why);
+    gap = true;
+    if (!pressed.has(LOST)) pressed.set(LOST, { id: LOST, account: "*", at: now(), what: "Quant Terminal's record of earlier orders is missing or can't be read", state: "unknown", error: null });
+  }
+  const save = () => {
+    // finished ones make room, never one still waiting for an answer
+    for (const [id, x] of pressed) {
+      if (pressed.size <= 300) break;
+      if (x.state !== "unknown" && x.state !== "sending") pressed.delete(id);
+    }
+    if (gap && fs.existsSync(LOG) && !fs.existsSync(`${LOG}.unreadable`)) fs.copyFileSync(LOG, `${LOG}.unreadable`); // kept, for looking into
+    store.write("orders-log", [...pressed.values()].map((x) => ({ ...x, at: new Date(x.at).toISOString() })), { sure: true });
+  };
+  // A record of every press and what came of it, on this computer only. What's known here counts even
+  // when it can't be written: the log then still says "sending", which blocks after a restart.
   const keep = (rec) => {
+    if (rec.id.startsWith(`${LOST}-`)) pressed.delete(LOST);
     pressed.set(rec.id, rec);
-    while (pressed.size > 300) pressed.delete(pressed.keys().next().value);
-    // a record of every press and what came of it, on this computer only
-    store.write("orders-log", [...(store.read("orders-log", []) || []).filter((x) => x.id !== rec.id), { ...rec, at: new Date(rec.at).toISOString() }].slice(-300));
+    try {
+      save();
+    } catch (e) {
+      console.error(`Orders: couldn't write the order log: ${e.message}`);
+    }
     return rec;
   };
   const need = () => {
@@ -148,7 +201,7 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
     if (!a) throw bad("Orders aren't turned on for that account.", 403);
     return a;
   };
-  const unsure = (account) => [...pressed.values()].filter((p) => p.state === "unknown" && (!account || p.account === account));
+  const unsure = (account) => (load(), [...pressed.values()].filter((p) => p.state === "unknown" && (!account || p.account === account || p.account === "*")));
   const at = (symbol) => {
     const { market, ...to } = target(symbol) || {};
     return market ? to : null;
@@ -164,6 +217,7 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
     // Positions, working orders and a fresh stamp, straight from NinjaTrader, for an unlocked device.
     async state(token, symbol) {
       const { s, base } = need();
+      load();
       let r;
       try {
         r = await ask(base, "GET", "/orders", at(symbol) || {}, s.key, 4000);
@@ -185,6 +239,7 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
       const { s, base } = need();
       const id = String(b.id || "");
       if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) throw bad("That order has no id.");
+      load();
       if (pressed.has(id)) return pressed.get(id); // the same press again: what became of it, never a second order
       if (s.paused) throw bad("New orders are paused.", 409);
       const account = accountOf(s, b.account);
@@ -205,7 +260,15 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
       if (b.type !== "market" && !(price > 0)) throw bad("Give a price.");
       const what = `${b.side === "B" ? "Buy" : "Sell"} ${qty} ${instrument} ${b.type}${b.type === "market" ? "" : ` ${price}`}`;
       const rec = { id, account: account.name, at: now(), what, state: "sending", error: null };
-      keep(rec); // before it goes
+      // written down before it goes; an order that can't be isn't sent
+      pressed.set(id, rec);
+      try {
+        save();
+      } catch (e) {
+        pressed.set(id, { ...rec, state: "refused", error: "Quant Terminal couldn't write this order down on the PC, so nothing was sent. Is the disk full?" });
+        console.error(`Orders: couldn't write the order log: ${e.message}`);
+        return pressed.get(id);
+      }
       try {
         const r = await ask(base, "POST", "/order", { ...to, id, at: String(now()), account: account.name, side: b.side, type: b.type, qty: String(qty), seen: String(seen), ...(b.type === "market" ? {} : { price: String(price) }), ...(b.atm ? { atm: String(b.atm).slice(0, 80) } : {}) }, s.key);
         if (r.status === 200) return keep({ ...rec, state: "sent", order: r.body.order });
@@ -216,12 +279,20 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
         return keep({ ...rec, state: "unknown", error: null });
       }
     },
-    // What became of a press whose answer didn't reach the page. Not known here: it never arrived.
-    pressed: (id) => pressed.get(String(id || "")) || { id, state: "never" },
+    // What became of a press whose answer didn't reach the page. Not known here: it never arrived
+    // (each is written down before it goes), unless the log itself was lost.
+    pressed(id) {
+      load();
+      return pressed.get(String(id || "")) || { id, state: gap ? "unknown" : "never" };
+    },
     // You looked in NinjaTrader: orders on that account can go on.
     checked(id) {
+      load();
       const p = pressed.get(String(id || ""));
-      if (p?.state === "unknown") keep({ ...p, state: "checked" });
+      if (p?.state === "unknown") {
+        loaded = true; // a log that stayed unreadable: you've looked, and a new one starts here
+        keep(p.id === LOST ? { ...p, id: `${LOST}-${now()}`, state: "checked" } : { ...p, state: "checked" });
+      }
       return { unsure: unsure() };
     },
     async cancel(b = {}) {
@@ -251,6 +322,9 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
         if (!a.name || a.name.length > 80 || /[\r\n|]/.test(a.name)) throw bad("That account's name can't be used.");
         if (!Number.isInteger(a.max) || a.max < 1 || a.max > 100) throw bad("Give each account a limit from 1 to 100 contracts.");
       }
+      // the first time: an empty log, so that one missing later means something
+      load();
+      if (!fs.existsSync(LOG)) save();
       // a new key each time, so nothing that knew the old one still works
       writeSwitch({ key: crypto.randomBytes(32).toString("hex"), paused: false, accounts: list });
       lockAll();

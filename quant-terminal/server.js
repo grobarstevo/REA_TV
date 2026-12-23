@@ -5,6 +5,7 @@
 //   PORT=4000 node server.js  pick a port
 
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -15,7 +16,9 @@ import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
+import { assets } from "./lib/assets.js";
 import * as sync from "./lib/sync.js";
+import * as deleted from "./lib/deleted.js";
 import { remoteHosts, remotePublic } from "./lib/remote.js";
 import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
@@ -182,7 +185,8 @@ const CSP = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancest
 // streamed as it is.
 const STATIC_MAX = 5e6;
 const staticMemo = new Map(); // file -> { tag, raw, gz }
-function serveStatic(res, baseDir, rel) {
+const appFiles = assets(PUBLIC); // the page's files, kept on the phone between visits (lib/assets.js)
+function serveStatic(res, baseDir, rel, keep = null) {
   const file = path.normalize(path.join(baseDir, rel));
   if (!file.startsWith(baseDir + path.sep)) return send(res, 403, "Forbidden");
   fs.stat(file, (err, st) => {
@@ -196,9 +200,7 @@ function serveStatic(res, baseDir, rel) {
       "Content-Type": type,
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
       ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
-      "Cache-Control": rel.startsWith("vendor/")
-        ? "public, max-age=86400"
-        : "no-cache",
+      "Cache-Control": keep?.(st) ? "public, max-age=31536000, immutable" : "no-cache",
       ETag: tag,
     };
     if (String(res.req?.headers?.["if-none-match"] || "").split(/\s*,\s*/).includes(tag)) {
@@ -462,11 +464,30 @@ function viaHttps(req) {
   return req.headers["x-forwarded-proto"] === "https" || !!req.headers["tailscale-funnel-request"] || remoteHosts().includes(host);
 }
 
+// The page itself, asked for at every opening: which version of its files to use is in it.
+function servePage(res) {
+  let html;
+  try {
+    html = appFiles.page(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8"));
+  } catch {
+    return serveStatic(res, PUBLIC, "index.html"); // a file being replaced this very moment: the page as it is
+  }
+  const tag = `W/"${crypto.createHash("sha256").update(html).digest("base64url").slice(0, 22)}"`;
+  const headers = { "Content-Type": MIME[".html"], "Content-Security-Policy": CSP, "Cache-Control": "no-cache", ETag: tag };
+  if (String(res.req?.headers?.["if-none-match"] || "").split(/\s*,\s*/).includes(tag)) {
+    res.writeHead(304, { ...SAFE, ...headers });
+    return res.end();
+  }
+  send(res, 200, html, headers);
+}
+
 async function route(req, res, url, p, q, user) {
   const isOwner = !!user && !user.guest;
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
-      return serveStatic(res, PUBLIC, "index.html");
+      return servePage(res);
+    const kept = appFiles.find(p);
+    if (kept) return serveStatic(res, PUBLIC, kept.rel, kept.keep);
     if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
     return serveStatic(res, PUBLIC, p.slice(1));
   }
@@ -740,8 +761,11 @@ async function route(req, res, url, p, q, user) {
       const file = people.fileOf("state");
       if (req.method === "GET") return send(res, 200, store.read(file, {}));
       if (req.method === "PUT") {
-        const next = { ...store.read(file, {}), ...(await readBody(req, 5e6)) }; // yours may be bigger
+        const patch = await readBody(req, 5e6); // yours may be bigger
+        const was = store.read(file, {});
+        const next = { ...was, ...patch };
         delete next.pickedUp;
+        deleted.note(was, next);
         store.write(file, next);
         return send(res, 200, { ok: true });
       }
@@ -762,12 +786,20 @@ async function route(req, res, url, p, q, user) {
       }
       if (req.method === "PUT") {
         const patch = await readBody(req, 20e6);
-        const next = { ...store.read("state", {}), ...patch };
+        const was = store.read("state", {});
+        const next = { ...was, ...patch };
         delete next.pickedUp;
+        deleted.note(was, next);
         store.write("state", next);
         workspaceChanged();
         return send(res, 200, { ok: true });
       }
+    }
+    // views and drawings deleted lately, each person's own (lib/deleted.js)
+    if (p === "/api/deleted" && req.method === "GET") return send(res, 200, deleted.all());
+    if (p.startsWith("/api/deleted/") && req.method === "DELETE") {
+      deleted.forget(p.slice("/api/deleted/".length));
+      return send(res, 200, { ok: true });
     }
     if (p === "/api/sync") {
       if (req.method === "GET") return send(res, 200, sync.status());
@@ -1128,7 +1160,13 @@ if (isMain) {
   // a sign-in changed here (someone added, a new password): the cloud copy takes it within seconds
   people.onChange(() => peer.pushSoon());
   // notes from this copy to your phone; from the laptop, they say so
-  const tellOwner = (text) => people.runAs(people.OWNER, () => alerts.tellOwner(peer.role() === "laptop" ? `Laptop: ${text}` : text));
+  const tellOwner = (text, opts) => people.runAs(people.OWNER, () => alerts.tellOwner(peer.role() === "laptop" ? `Laptop: ${text}` : text, opts));
+  // the same for whoever has other work waiting: up to 10 seconds, while it keeps being tried behind
+  const tellSoon = (text, opts) => {
+    const done = tellOwner(text, opts);
+    done.catch((e) => console.error(`A note to your phone didn't get through: ${e.message}`));
+    return Promise.race([done, new Promise((r) => setTimeout(r, 10000).unref())]);
+  };
   const seeded = alerts.seedMyAlerts();
   if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();
@@ -1140,13 +1178,14 @@ if (isMain) {
     restart: () => update.restart(port),
     runningBuild: commitNow,
     restartOnly: () => update.restart(port, "files"),
-    notify: tellOwner,
+    notify: tellSoon,
     peerRole: peer.role,
     peerUrl: () => peer.peerConfig()?.peer,
     cloudBuild: peer.peerBuild,
   });
   updater.start();
   // live data stopping while futures are open, and big news coming up (lib/watch.js)
+  let lastNotice = "";
   const notice = (text) => broadcast("notice", { text }, "owner");
   feedWatcher = watch.feedWatch({
     role: peer.role,
@@ -1154,14 +1193,15 @@ if (isMain) {
     pc: peer.pcFeed,
     other: peer.otherFeed,
     tell: async (text, kind) => {
-      notice(text);
-      await tellOwner(text);
-      if (kind === "stopped") peer.otherFeed(true);
+      if (text !== lastNotice) notice((lastNotice = text)); // once on the page, however often it's tried
+      if (kind !== "stopped") return tellSoon(text);
+      await tellOwner(text, { within: 15000 }); // not in by then: the watch looks again, and tries again
+      peer.otherFeed(true);
     },
   });
   watch.startWatches([
     feedWatcher,
-    watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: tellOwner }),
+    watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: (text) => tellSoon(text, { within: 90000 }) }),
   ]);
   // your trades of the day and their replays; not on the cloud copy
   trades = tradeKeeper({
@@ -1186,10 +1226,10 @@ if (isMain) {
   ntaddon.keepUpToDate({
     bridge: feeds.localNinjaTrader,
     quiet: () => autoupdate.quietNow(),
-    notify: tellOwner,
+    notify: tellSoon,
   });
   const crashNote = crash.takeNote();
-  if (crashNote) tellOwner(crashNote).catch(() => {});
+  if (crashNote) tellSoon(crashNote).catch(() => {});
   if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);
   console.log(
     `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,

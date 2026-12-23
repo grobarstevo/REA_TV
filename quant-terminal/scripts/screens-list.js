@@ -41,6 +41,31 @@ async function withOrders({ url, page, wait }) {
   ok(status === 200, `turning orders on for the made-up account answered ${status}`);
 }
 
+// Delete a view and two drawings, then get both back from the list that `open` opens
+async function getBack(page, wait, open, look) {
+  await page.js(`(async () => { const a = window.app; const sym = a.active.cfg.symbol; const b = a.active.shown; const t = (k) => ({ time: b[b.length - k].time, price: b[b.length - k].close });
+    a.saveDrawings(sym, [{ id: "s1", type: "trend", points: [t(40), t(5)] }, { id: "s2", type: "hline", points: [t(20)] }]);
+    a.state.views["Gold swing"] = structuredClone(a.state.views[Object.keys(a.state.views)[0]]); await a.saveNow();
+    a.active.clearDrawings(); await a.saveNow(); a.closeTab("Gold swing"); await a.saveNow(); })()`);
+  await open();
+  await page.until(`document.querySelectorAll(".del-row").length === 2`, 8000, "both on the list");
+  await wait(300);
+  await look();
+  const row = (re) => page.js(`(() => { document.querySelectorAll("[data-this]").forEach((e) => e.removeAttribute("data-this")); const r = [...document.querySelectorAll(".del-row")].find((e) => ${re}.test(e.textContent)); r.querySelector("button").setAttribute("data-this", ""); r.scrollIntoView({ block: "center" }); })()`);
+  await row("/Trend/");
+  await page.press("[data-this]");
+  await page.until(`window.app.active.drawings.items.length === 2`, 8000, "the drawings back on the chart");
+  await wait(600);
+  await open();
+  await page.until(`document.querySelectorAll(".del-row").length === 1`, 8000, "only the view left on the list");
+  await row("/Gold swing/");
+  await page.press("[data-this]");
+  await page.until(`window.app.state.activeView === "Gold swing"`, 8000, "the view back, and open");
+  await wait(1500);
+  const left = await page.js(`fetch("/api/deleted").then((r) => r.json())`);
+  ok(!left.length, "still on the list after getting it back");
+}
+
 export const SCENES = [
   {
     name: "pc",
@@ -110,8 +135,10 @@ export const SCENES = [
       await fits(page);
       await shot("phone-book");
       await page.press('#sideSeg [data-page="trades"]');
-      await wait(1200);
+      await page.until(`document.querySelector(".trade-card")`, 15000, "the made-up trades");
       await fits(page);
+      const tiny = await page.js(`(() => { const out = []; const w = document.createTreeWalker(document.querySelector(".trades-panel"), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const e = w.currentNode.parentElement; if (w.currentNode.data.trim() && e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < (e.closest(".sim-tag") ? 12 : 14)) out.push(w.currentNode.data.trim().slice(0, 30)); } return out; })()`);
+      ok(!tiny.length, `too small to read in Today's trades: ${tiny.join(" | ")}`);
       await shot("phone-trades");
       await page.press(TAB("menu"));
       await fits(page);
@@ -194,6 +221,49 @@ export const SCENES = [
       await wait(300);
       await fits(page);
       await shot("phone-more");
+    },
+  },
+  {
+    // a view and drawings deleted by mistake, got back from the menu
+    name: "phone-get-back",
+    size: PHONE,
+    run: async ({ page, wait, shot }) => {
+      await getBack(page, wait, async () => {
+        await page.press(TAB("menu"));
+        await page.js(`[...document.querySelectorAll(".ph-menu .ph-row")].find((e) => /Get back/.test(e.textContent)).setAttribute("data-back-row", "")`);
+        await page.js(`document.querySelector("[data-back-row]").scrollIntoView({ block: "center" })`);
+        await page.press("[data-back-row]");
+      }, async () => {
+        await fits(page);
+        await shot();
+      });
+    },
+  },
+  {
+    name: "pc-get-back",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      await getBack(page, wait, async () => {
+        await page.press('#rightbar [data-side="views"]');
+        if (!(await page.js(`document.querySelector(".del-box").open`))) await page.press(".del-box summary");
+      }, shot);
+    },
+  },
+  {
+    // opened a second time: the app's files come from the phone itself, and only the page is asked for
+    name: "phone-reopen",
+    size: PHONE,
+    run: async ({ page, wait, url }) => {
+      const asked = `performance.getEntriesByType("resource").filter((e) => /\\/(js|lib|css|vendor)\\//.test(new URL(e.name).pathname)).map((e) => ({ name: new URL(e.name).pathname, sent: e.transferSize }))`;
+      ok((await page.js(asked)).filter((e) => e.name.startsWith("/v/")).length > 25, "the files at their versioned addresses");
+      await page.go("about:blank");
+      await page.go(url);
+      await page.until("document.querySelectorAll('.pane canvas').length > 0", 25000, "the charts, the second time");
+      await wait(800);
+      const again = (await page.js(asked)).filter((e) => e.sent > 0);
+      ok(!again.length, `asked for again: ${again.map((e) => e.name).join(", ")}`);
+      const twice = await page.js(`performance.getEntriesByType("resource").map((e) => new URL(e.name).pathname).filter((p) => /^\\/(js|lib|css|vendor)\\//.test(p))`);
+      ok(!twice.length, `loaded from a plain address as well: ${twice.join(", ")}`);
     },
   },
   {

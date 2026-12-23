@@ -47,16 +47,19 @@ export function read(name, fallback) {
   }
 }
 
-export function write(name, value) {
+// sure: on the disk itself before this returns, not only handed to the system, so a power cut a
+// moment later can't lose it (the order log, lib/orders.js)
+export function write(name, value, { sure = false } = {}) {
   const file = path.join(DATA_DIR, `${name}.json`);
   fs.mkdirSync(path.dirname(file), { recursive: true }); // a person's own folder, data/people/<id>/
-  writeFile(file, JSON.stringify(value, null, 2));
+  writeFile(file, JSON.stringify(value, null, 2), undefined, { sure });
 }
 
 // Whole or not at all: written beside the file first, then put in its place. Used for the sync
 // folder too, where OneDrive often has the file open for a moment.
-export function writeFile(file, text, tmp = `${file}.${process.pid}.tmp`) {
+export function writeFile(file, text, tmp = `${file}.${process.pid}.tmp`, { sure = false } = {}) {
   fs.writeFileSync(tmp, text);
+  if (sure) flush(tmp);
   try {
     fs.renameSync(tmp, file);
   } catch (e) {
@@ -64,6 +67,15 @@ export function writeFile(file, text, tmp = `${file}.${process.pid}.tmp`) {
     // Fall back to writing in place rather than losing the save.
     if (!["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
     fs.writeFileSync(file, text);
+    if (sure) flush(file);
     fs.rmSync(tmp, { force: true });
+  }
+}
+function flush(file) {
+  const fd = fs.openSync(file, "r+");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
 }
