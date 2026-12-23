@@ -1032,6 +1032,11 @@ a.card.news:hover { border-color: var(--accent); }
 .seas-table td, .seas-table th { padding: 4px 5px; font-size: 11px; text-align: center; }
 .seas-table td.l, .seas-table th:first-child { text-align: left; }
 .seas-sum td { font-weight: 600; border-top: 1px solid var(--border); }
+@media (max-width: 700px) {
+  .seas { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .seas-left { border-right: 0; border-bottom: 1px solid var(--border); }
+  .seas-chart { flex: none; height: 300px; }
+}
 /* financials */
 .fin-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 12px; }
 .fin-stats div { display: flex; flex-direction: column; }
@@ -1411,6 +1416,8 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
   /* on a phone the × is on the open tab only; hold any tab for the rest */
   .top-tab:not(.active) .tab-close { display: none; }
 }
+/* PRI/PUB and the bridge, always in view (app.js moves the button here on a phone or small tablet) */
+.tabstrip .bridge-pill { align-self: center; height: 24px; padding: 0 8px; margin-left: 0; font-size: 10px; }
 /* Installed as an app with the title bar given to the page (Chrome/Edge "window controls
    overlay"): the row is the title bar. Its empty parts move the window; tabs and buttons don't. */
 @media (display-mode: window-controls-overlay) {

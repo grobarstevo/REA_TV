@@ -202,12 +202,18 @@ test("a sign-in unused for 90 days stops working by itself", async () => {
   const token = people.startSession("owner");
   const req = { headers: { cookie: `qt_session=${token}` } };
   assert.ok(people.fromRequest(req));
+  const file = path.join(DATA, "sessions.json");
+  const others = fs.readFileSync(file, "utf8"); // the tests after this one stay signed in
   const real = Date.now;
   Date.now = () => real() + 91 * 24 * 3600 * 1000;
   try {
     assert.equal(people.fromRequest(req), null);
+    people.startSession("owner"); // the next sign-in, by anyone, clears the old ones out of the file
+    assert.equal(Object.keys(JSON.parse(fs.readFileSync(file, "utf8"))).length, 1);
   } finally {
     Date.now = real;
+    fs.writeFileSync(file, others);
+    people._reset();
   }
 });
 

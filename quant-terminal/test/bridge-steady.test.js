@@ -19,6 +19,7 @@ const NT = "127.0.0.1:8789";
 const MON = Date.UTC(2026, 10, 2) / 1000;
 let mode = "ok"; // ok | slow (answers after the timeout) | loading (504 from the add-on) | closed
 const yahooAsked = [];
+let yahooLater = 0; // seconds: the delayed candles moved on by this much
 // Waits until the caller gives up, like an add-on whose threads are all busy. (The timeout's own
 // timer doesn't keep Node running; a real server does, and the timer here stands in for it.)
 const hang = (signal) =>
@@ -46,7 +47,7 @@ globalThis.fetch = async (url, opts = {}) => {
   }
   if (u.host === "query1.finance.yahoo.com") {
     yahooAsked.push(u.pathname);
-    const ts = Array.from({ length: 60 }, (_, i) => MON + 14 * 3600 + i * 300);
+    const ts = Array.from({ length: 60 }, (_, i) => MON + 14 * 3600 + yahooLater + i * 300);
     return Response.json({
       chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: ts, indicators: { quote: [{ open: ts.map(() => 25000), high: ts.map(() => 25010), low: ts.map(() => 24990), close: ts.map(() => 25005), volume: ts.map(() => 7) }] } }] },
     });
@@ -146,7 +147,11 @@ test("alerts wait out a busy NinjaTrader and a change of source", { skip: !isMar
     await step("closed");
     assert.equal(fired.length, 1, "the first check on the delayed prices only takes note of them");
     await step("closed");
-    assert.equal(fired.length, 2, "then they count as usual");
+    assert.equal(fired.length, 1, "a delayed candle older than the one it fired on doesn't fire it again");
+    yahooLater = 400 * 300;
+    await pause(4000); // past the cache for delayed charts
+    await step("closed");
+    assert.equal(fired.length, 2, "the next new candle counts as usual");
   } finally {
     off();
     A.remove(a.id);

@@ -54,7 +54,7 @@ function pane({ bars = run(NOW - 99 * M, NOW), provider = "NinjaTrader", served 
     globalThis.fetch = async (url) => {
       const q = new URL(url, "http://x").searchParams;
       const r = served(q);
-      return { ok: !r.error, status: r.error ? 503 : 200, text: async () => JSON.stringify(r.error ? { error: r.error } : r) };
+      return { ok: !r.error, status: r.error ? r.status || 503 : 200, text: async () => JSON.stringify(r.error ? { error: r.error } : r) };
     };
   return p;
 }
@@ -169,4 +169,45 @@ test("a refresh still on its way when the chart moves on is dropped", async () =
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(p.bars.at(-1).time, NOW, "its candles weren't put in");
   assert.equal(p.liveTimer, null, "and it didn't start refreshing again");
+});
+
+test("a first load that fails says so in plain text and tries again by itself; a wrong symbol doesn't", async () => {
+  let answer = { error: "Yahoo couldn't be reached", status: 502 };
+  const p = pane({ served: () => answer });
+  Object.assign(p, { showMsg: (m) => (p.msg = m), stopLive() {}, startLive() {}, extraTfs: () => [], loadCompare: async () => {}, el: { querySelector: () => null }, drawings: { setItems() {} }, main: null });
+  await p.load();
+  assert.match(p.msg, /^Couldn't load CME:NQ1! on 1m\.\nYahoo couldn't be reached\nTrying again/, "nothing escaped here: showMsg does that once");
+  assert.ok(p.liveTimer, "another try is set");
+  clearTimeout(p.liveTimer);
+  p.liveTimer = null;
+  answer = { error: "Unknown symbol", status: 404 };
+  await p.load();
+  assert.doesNotMatch(p.msg, /Trying again/);
+  assert.equal(p.liveTimer, null);
+});
+
+test("a compared market sits on this chart's own candles, and its newest price is fetched as it moves", async () => {
+  const p = pane();
+  // Bitcoin's candles: more of them, at other times, and further back
+  const other = run(NOW - 200 * M, NOW).map((b) => ({ ...b, time: b.time - 20, close: 2 }));
+  p.cfg.compare = ["BINANCE:BTCUSDT"];
+  p.compareData = { "BINANCE:BTCUSDT": other };
+  const pts = p.comparePoints("BINANCE:BTCUSDT");
+  assert.deepEqual(pts.map((x) => x.time), p.times, "no times of its own on the axis");
+  // a market that only started trading part way through has points from then on
+  p.compareData["BINANCE:BTCUSDT"] = other.slice(-10);
+  assert.equal(p.comparePoints("BINANCE:BTCUSDT").length, 10);
+  // the refresh: the last candles replaced, the ones before kept
+  p.compareData["BINANCE:BTCUSDT"] = other;
+  const drawn = [];
+  p.compareSeries = new Map([["BINANCE:BTCUSDT", { setData: (d) => drawn.push(d) }]]);
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ symbol: "BINANCE:BTCUSDT", provider: "Binance", candles: other.slice(-3).map((b) => ({ ...b, close: 3 })) }) });
+  p.compareAt = Date.now();
+  await p.refreshCompare();
+  assert.equal(drawn.length, 0, "not more often than every 10 seconds");
+  p.compareAt = 0;
+  await p.refreshCompare();
+  assert.equal(p.compareData["BINANCE:BTCUSDT"].length, other.length);
+  assert.equal(drawn.at(-1).at(-1).value, 3);
+  assert.equal(drawn.at(-1).at(-5).value, 2);
 });

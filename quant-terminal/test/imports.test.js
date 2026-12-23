@@ -204,6 +204,18 @@ test("a signal becomes a valid indicator: each bar takes the position set by its
   assert.deepEqual(def.calc(five).position, [0, 0, 1, -1, 0, 0]);
 });
 
+test("nothing in a signal file's name can become code", async () => {
+  const s = M.parseSignals(`time,position\n${minute[0].time},1\n${minute[5].time},0`);
+  for (const end of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+    delete globalThis.qtNameRan;
+    const file = path.join(os.tmpdir(), `qt-signal-name-${process.pid}-${end.codePointAt(0)}-${end.length}.mjs`);
+    fs.writeFileSync(file, M.signalIndicatorSource("TEST", s, `x.csv${end}globalThis.qtNameRan = true; //`));
+    await import(pathToFileURL(file).href);
+    tidy(file);
+    assert.equal(globalThis.qtNameRan, undefined, `after U+${end.codePointAt(0).toString(16)}`);
+  }
+});
+
 test("an imported signal backtests exactly as written, and the quant checks run on it", async () => {
   // Long from minute 100's close, short from 300's, flat from 450's.
   const csv =

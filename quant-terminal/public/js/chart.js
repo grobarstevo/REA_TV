@@ -515,10 +515,13 @@ export class ChartPane {
   // fetched together first, so no indicator shows up later than the rest. `together` (from
   // app.setLayout) holds the drawing until every chart of the view has its data, so a view opens
   // as one: all its charts and their indicators at the same moment.
-  async load({ keepView = false, together = null } = {}) {
+  async load({ keepView = false, together = null, quiet = false } = {}) {
     const token = (this.loadToken = {});
     this.stopLive();
-    this.showMsg(`Loading ${ticker(this.cfg.symbol)}…`);
+    if (!quiet) {
+      if (!keepView) this.loadFails = 0;
+      this.showMsg(`Loading ${ticker(this.cfg.symbol)}…`);
+    }
     const limit = this.app.settings.bars || 3000;
     let r = null,
       extra = [],
@@ -553,7 +556,14 @@ export class ChartPane {
       }
       this.bars = [];
       this.render(true);
-      this.showMsg(`Couldn't load ${esc(this.cfg.symbol)} on ${esc(this.cfg.tf)}.\n${esc(err.message)}`);
+      // No answer, or the source is down: try again by itself, each time a little later. A symbol or
+      // timeframe that's wrong (a 4xx answer) stays as it is.
+      const again = !(err.status >= 400 && err.status < 500 && err.status !== 429);
+      this.showMsg(`Couldn't load ${this.cfg.symbol} on ${this.cfg.tf}.\n${err.message}${again ? "\nTrying again by itself…" : ""}`);
+      if (again) {
+        this.loadFails = (this.loadFails || 0) + 1;
+        this.liveTimer = setTimeout(() => this.load({ quiet: true }), Math.min(60000, 2500 * 2 ** Math.min(this.loadFails - 1, 5)));
+      }
       return;
     }
     this.loadFails = 0;
@@ -602,6 +612,7 @@ export class ChartPane {
   selfCheck() {
     if (this.dead || this.replay || !this.bars.length || this.filling || !this.shown?.length) return;
     const now = Date.now();
+    if (this.ws && now - this.wsAt > 60000) this.startLive(); // no price for a minute: see catchUp
     for (const [tf, h] of Object.entries(this.mtf || {})) if (h.error && now - h.at > 30000) this.loadMtf(tf);
     const own = parseTf(this.cfg.tf).seconds;
     let redo = this.times?.length !== this.shown.length;
@@ -680,6 +691,7 @@ export class ChartPane {
 
   async loadCompare() {
     this.compareData = {};
+    this.compareAt = Date.now();
     await Promise.all(
       this.cfg.compare.map(async (sym) => {
         try {
@@ -691,6 +703,52 @@ export class ChartPane {
         }
       }),
     );
+  }
+
+  // The compared symbols' latest prices, every 10 seconds or so while the chart is live: only their
+  // newest candles are fetched, and the line is moved, not drawn again.
+  async refreshCompare() {
+    if (!this.cfg.compare.length || this.replay || this.comparing) return;
+    const every = this.app.every?.(10000) ?? 10000;
+    if (Date.now() - (this.compareAt || 0) < every) return;
+    this.comparing = true;
+    const token = this.loadToken,
+      sec = parseTf(this.cfg.tf).seconds;
+    try {
+      await Promise.all(
+        this.cfg.compare.map(async (sym) => {
+          const had = this.compareData?.[sym] || [];
+          const since = had.length ? Math.ceil((Date.now() / 1000 - had.at(-1).time) / sec) : Infinity;
+          const limit = Math.min(this.app.settings.bars || 3000, Math.max(5, since + 3));
+          const fresh = (await api.candles(sym, this.cfg.tf, limit, had.length > 0).catch(() => null))?.candles;
+          if (!fresh?.length || token !== this.loadToken || this.dead) return;
+          this.compareData[sym] = had.filter((b) => b.time < fresh[0].time).concat(fresh);
+        }),
+      );
+      if (token === this.loadToken && !this.dead && !this.replay) this.drawCompare();
+    } finally {
+      this.compareAt = Date.now();
+      this.comparing = false;
+    }
+  }
+
+  // A compared symbol's closes on this chart's own candles: at each one, its latest price by then.
+  // Its own times aren't used: a market with other hours (Bitcoin over futures) put its extra
+  // candles on the time axis, and everything placed by candle number (drawings, the legend's values,
+  // where the chart opens) sat too far left.
+  comparePoints(sym) {
+    const data = this.compareData?.[sym] || [],
+      out = [];
+    let j = -1;
+    this.shown.forEach((b, i) => {
+      while (j + 1 < data.length && data[j + 1].time <= b.time) j++;
+      if (j >= 0) out.push({ time: this.times[i], value: data[j].close });
+    });
+    return out;
+  }
+
+  drawCompare() {
+    for (const [sym, s] of this.compareSeries) s.setData(this.comparePoints(sym));
   }
 
   showMsg(text) {
@@ -820,18 +878,13 @@ export class ChartPane {
     this.compareSeries.clear();
     const palette = ["#ff9800", "#e91e63", "#00bcd4", "#8bc34a", "#9c27b0"];
     this.cfg.compare.forEach((sym, k) => {
-      const data = (this.compareData?.[sym] || []).filter(
-        (b) => !this.replay || b.time <= this.shown.at(-1)?.time,
-      );
       const s = this.chart.addSeries(LW.LineSeries, {
         color: palette[k % palette.length],
         lineWidth: 2,
         priceLineVisible: false,
         title: ticker(sym),
       });
-      s.setData(
-        data.map((b) => ({ time: this.toChart(b.time), value: b.close })),
-      );
+      s.setData(this.comparePoints(sym));
       this.compareSeries.set(sym, s);
     });
   }
@@ -1531,10 +1584,12 @@ export class ChartPane {
     let opened = false;
     const ws = new WebSocket(`${hosts[hostIdx]}${sym}@kline_${interval}`);
     this.ws = ws;
+    this.wsAt = Date.now();
     ws.onopen = () => {
       opened = true;
     };
     ws.onmessage = (m) => {
+      this.wsAt = Date.now();
       const k = JSON.parse(m.data).k;
       if (k)
         this.merge([
@@ -1604,6 +1659,9 @@ export class ChartPane {
   // The chart is in view again (the tab, the phone screen, the laptop lid): catch up now.
   catchUp() {
     if (this.dead || this.replay || !this.bars.length) return;
+    // a crypto feed that went quiet while the device slept: its connection can be dead without
+    // saying so, so it's opened again (the candles missed meanwhile are fetched with the first price)
+    if (this.ws && Date.now() - this.wsAt > 20000) this.startLive();
     this.pollNow?.();
   }
 
@@ -1656,6 +1714,7 @@ export class ChartPane {
       changed = true;
       if (j < this.bars.length - 1) older = true;
     }
+    if (this.cfg.compare.length) this.refreshCompare();
     if (!changed) return;
     const last = this.bars.at(-1);
     this.app.onPrice(this.cfg.symbol, last.close);

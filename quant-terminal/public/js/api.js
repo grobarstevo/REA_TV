@@ -1,13 +1,20 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
-async function req(method, url, body) {
+// leaving: the page is being closed, and a request marked keepalive still goes through (browsers
+// allow up to 64 KB that way).
+async function req(method, url, body, { leaving = false } = {}) {
+  const sent = body !== undefined ? JSON.stringify(body) : undefined;
   const res = await fetch(url, {
     method,
+    keepalive: leaving && !!sent && sent.length < 60000,
     headers:
       body !== undefined
         ? { "Content-Type": "application/json", "x-qt": "1" }
         : { "x-qt": "1" },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: sent,
   });
+  // this request moved the workspace's time stamp on the server: "<before> <now>"
+  const stamp = /^(\d+) (\d+)$/.exec(res.headers?.get("x-qt-stamp") || "");
+  if (stamp) api.onStamp?.(Number(stamp[1]), Number(stamp[2]));
   const text = await res.text();
   let data;
   try {
@@ -20,14 +27,14 @@ async function req(method, url, body) {
     location.replace("/login.html");
     throw new Error("Sign in first.");
   }
-  if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || (res.status >= 502 && res.status <= 504 ? "Quant Terminal isn't answering right now" : data) || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
 export const api = {
   get: (u) => req("GET", u),
   post: (u, b) => req("POST", u, b ?? {}),
-  put: (u, b) => req("PUT", u, b ?? {}),
+  put: (u, b, opts) => req("PUT", u, b ?? {}, opts),
   patch: (u, b) => req("PATCH", u, b ?? {}),
   del: (u) => req("DELETE", u),
   // live: the chart's own refresh of its newest bars

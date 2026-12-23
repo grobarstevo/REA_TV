@@ -11,21 +11,10 @@ import { parseTf, normTf, tfWheelIndex, toCsv, MAX_BARS } from "../lib/series.js
 import { LOOK_DEFAULTS, MY_LOOK, CANDLE_PRESETS, presetOf, chartLook } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
+import { privateUrl, answers, candidates, lanPermission, whyPublic } from "./links.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
-// Your PC's or laptop's private link (a Tailscale name), not the one this page is on
-const privateUrl = (u) => /^(https:\/\/[a-z0-9.-]+\.ts\.net|http:\/\/127\.0\.0\.1:\d+)$/.test(u || "") && u !== location.origin;
-// Whether your Quant Terminal answers there from this device, as that copy: "pc" or "laptop" (it
-// says so to any page: server.js /api/here). A laptop unlinked since says "pc", and doesn't count.
-async function answers(u, copy) {
-  try {
-    const j = await (await fetch(`${u}/api/here`, { cache: "no-store", signal: AbortSignal.timeout(4000) })).json();
-    return j?.ok === true && j.app === "quant-terminal" && j.copy === copy;
-  } catch {
-    return false;
-  }
-}
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 // The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
@@ -272,6 +261,14 @@ class App {
     this.listenAlerts();
     this.repeat(() => this.checkBridge(), 5000);
     this.repeat(() => this.checkStamp(), 5000, 5000);
+    // an alert or your phone link saved from this page moves the workspace's time stamp on the
+    // server: this page knows about that one, so it doesn't reload as if another device had done it
+    api.onStamp = (was, now) => {
+      if (was <= (Number(this.state.savedAt) || 0) + 1500) this.state.savedAt = Math.max(Number(this.state.savedAt) || 0, now);
+    };
+    const flush = () => this.saveTimer && this.putState({ leaving: true });
+    document.addEventListener("visibilitychange", () => document.hidden && flush());
+    addEventListener("pagehide", flush);
     setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
     // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -280,7 +277,19 @@ class App {
       this.toast(`Picked up where you left off on ${p.computer} (${new Date(p.savedAt).toLocaleString()}).`, "", 7000);
       delete this.state.pickedUp;
     }
-    $("#bridgeBtn").onclick = () => this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
+    // On the public link, signed in as you, a tap also looks for your private link right now, and
+    // says why if it can't switch
+    // On a phone or a small tablet the toolbar scrolls sideways, which put PRI/PUB and the bridge out of sight at its far
+    // end: there the button sits in the tab row, always in view.
+    const pill = $("#bridgeBtn");
+    const phone = window.matchMedia("(max-width: 900px)");
+    const placePill = () => (phone.matches ? $("#tabstrip") : $(".topbar")).append(pill);
+    phone.addEventListener("change", placePill);
+    placePill();
+    $("#bridgeBtn").onclick = () => {
+      this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
+      if (this.copy === "cloud" && this.me?.owner) this.preferPrivate({ asked: true }).catch(() => {});
+    };
   }
 
   // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
@@ -332,21 +341,48 @@ class App {
   // one's NinjaTrader, so a page on one stays there. When the one a page is on can't be reached,
   // its can't-reach page opens the other, else the public link (offline.js). Checked as the app
   // opens and every 2 minutes; people you let in stay where they are.
-  async preferPrivate() {
-    if (!this.me?.owner || this.leaving) return;
-    const j = (await api.get("/api/peer/public")) || {};
-    const tries = [
-      [j.primaryUp === false ? null : j.primary, "pc", "Your PC"],
-      [j.laptop, "laptop", "Your laptop"],
-    ].filter(([u]) => privateUrl(u));
-    for (const [u, copy, who] of tries) {
-      if (!(await answers(u, copy))) continue; // off, or this device can't reach it (no Tailscale here)
-      if (this.saveTimer || this.leaving) return; // a change made here is still being saved: next time
+  // asked: you tapped the button, so it says what it found when it stays here.
+  async preferPrivate({ asked = false } = {}) {
+    if (!this.me?.owner || this.leaving || this.looking) return;
+    this.looking = true;
+    try {
+      const j = (await api.get("/api/peer/public")) || {};
+      let perm = await lanPermission();
+      // the browser asks you first (links.js): once by itself, then only when you tap
+      if (perm === "denied" || (perm === "prompt" && this.lanAsked && !asked)) {
+        if (asked) this.sayWhyPublic(j, perm);
+        return;
+      }
+      const asking = perm === "prompt";
+      let hint;
+      if (asking) {
+        this.lanAsked = true;
+        hint = setTimeout(() => this.toast("Your browser is asking about your local network. Allow it, so this page can open your PC's private link by itself.", "", 12000), 1200);
+      }
+      const found = await this.findPrivate(j, asking ? 60000 : 4000).finally(() => clearTimeout(hint));
+      if (!found && asked) {
+        if (asking) perm = await lanPermission();
+        this.sayWhyPublic(j, perm);
+      }
+    } finally {
+      this.looking = false;
+    }
+  }
+  sayWhyPublic(j, perm) {
+    const { text, open } = whyPublic(j, perm);
+    this.toast(text, "", 12000, open ? { label: open.label, run: () => location.assign(open.url) } : null);
+  }
+  // The first private link that answers from this device: off to it. True when one did.
+  async findPrivate(j, ms) {
+    for (const [u, copy, who] of candidates(j)) {
+      if (!(await answers(u, copy, ms))) continue; // off, or this device can't reach it (no Tailscale here)
+      if (this.saveTimer || this.leaving) return true; // a change made here is still being saved: next time
       this.leaving = true;
       this.toast(`${who} is on: switching to its private link (full speed, no Google data).`);
       setTimeout(() => location.replace(u), 1500);
-      return;
+      return true;
     }
+    return false;
   }
 
   async checkBridge() {
@@ -414,19 +450,27 @@ class App {
   }
 
   // ---------- persistence ----------
+  // saveTimer is set from a change until the server has it, and while it is, nothing reloads the
+  // page. A save that fails (the server restarting for an update, the Wi-Fi gone) is tried again
+  // until it's in; one still waiting goes out at once when the page is hidden or closed.
   persist() {
     this.captureView();
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(
-      () =>
-        api
-          .put("/api/state", this.state)
-          .catch((e) => this.toast(`Couldn't save: ${e.message}`, "err"))
-          .finally(() => {
-            this.saveTimer = null;
-          }),
-      400,
-    );
+    this.saveTimer = setTimeout(() => this.putState(), 400);
+  }
+  async putState({ leaving = false } = {}) {
+    clearTimeout(this.saveTimer);
+    const mine = this.saveTimer; // a change made meanwhile starts a timer of its own
+    try {
+      await api.put("/api/state", this.state, { leaving });
+      if (this.saveTimer === mine) this.saveTimer = null;
+      if (this.saveTries) this.toast("Saved.");
+      this.saveTries = 0;
+    } catch (e) {
+      this.saveTries = (this.saveTries || 0) + 1;
+      if (this.saveTries === 1) this.toast(`Couldn't save yet: ${e.message}. Trying again by itself; keep this page open.`, "err", 6000);
+      if (this.saveTimer === mine) this.saveTimer = setTimeout(() => this.putState(), Math.min(30000, 2000 * this.saveTries));
+    }
   }
   // The charts on screen go into the active view, and the save is time-stamped for syncing.
   captureView() {
@@ -446,10 +490,14 @@ class App {
     this.state.savedAt = Date.now();
   }
   async saveNow() {
-    clearTimeout(this.saveTimer);
-    this.saveTimer = null;
     this.captureView();
-    await api.put("/api/state", this.state);
+    clearTimeout(this.saveTimer);
+    const mine = this.saveTimer;
+    await api.put("/api/state", this.state).catch((e) => {
+      if (this.saveTimer === mine) this.saveTimer = setTimeout(() => this.putState(), 2000); // still to be saved
+      throw e;
+    });
+    if (this.saveTimer === mine) this.saveTimer = null;
   }
 
   // ---------- views: saved sets of charts, as tabs above the charts ----------
@@ -1399,6 +1447,7 @@ class App {
       list = card.querySelector("#symList");
     let sel = 0,
       results = [],
+      found = "", // the text these results are for
       timer;
     const pick = (sym) => {
       this.closeModal();
@@ -1431,6 +1480,7 @@ class App {
       }
       if (q.value.trim() === v) {
         sel = 0;
+        found = v;
         draw();
       }
     };
@@ -1449,7 +1499,19 @@ class App {
         draw();
         e.preventDefault();
       }
-      if (e.key === "Enter") pick(results[sel]?.symbol || q.value.trim());
+      if (e.key === "Enter") enter();
+    };
+    // Typed and entered before the list caught up: what's listed is for fewer letters ("AA" on the
+    // way to "AAPL"), so look up all of it first.
+    const enter = async () => {
+      const v = q.value.trim();
+      if (!v) return;
+      if (found !== v) {
+        clearTimeout(timer);
+        await run();
+        if (!q.isConnected || q.value.trim() !== v) return;
+      }
+      pick(results[sel]?.symbol || v);
     };
     list.onclick = (e) => {
       const it = e.target.closest(".item");
@@ -1841,7 +1903,7 @@ class App {
         ${how}
         <li>They sign in with the name and password you gave them. Then they choose their own password and save their recovery code: a forgotten password is theirs to sort out from then on, on the sign-in page. On a phone, Chrome's "Add to Home screen" (Safari: Share > Add to Home Screen) makes it an app.</li>
       </ol>
-      <p class="hint-text">Anyone with the link sees only the sign-in page. Wrong guesses lock that name for 15 minutes for the one guessing, not for your friend. Over the link, even you can't change what runs on the PC (your own indicators' code, the sync folder, NinjaTrader sharing): do that here or on the Wi-Fi.</p>
+      <p class="hint-text">Anyone with the link sees only the sign-in page. Wrong guesses lock that name for 15 minutes for the one guessing, not for your friend. Over the link, even you can't change what runs on the PC (your own indicators' code, the sync folder): do that here or on the Wi-Fi.</p>
       <p class="hint-text">They see futures about 10 minutes delayed and no order book, even while your bridge is on: your NinjaTrader data is licensed to you. Remove someone and they're signed out at once; their saved charts stay in <code>data/people</code> until you delete that folder.</p>`,
       { wide: true },
     );
@@ -2399,18 +2461,40 @@ class App {
 
   listenAlerts() {
     this.unlockSound();
+    this.openAlertStream();
+  }
+  // The browser reconnects by itself after a dropped connection, but not after an error answer (502
+  // from Tailscale while Quant Terminal restarts): alerts stopped popping up until the next reload.
+  openAlertStream(wait = 5000) {
     const es = new EventSource("/api/events");
+    es.onopen = () => (wait = 5000);
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) return;
+      es.close();
+      setTimeout(() => this.openAlertStream(Math.min(60000, wait * 2)), wait);
+    };
     es.addEventListener("alert", (m) => {
       const e = JSON.parse(m.data);
       // a Discord-only alert stays quiet here once it's sent; if sending failed it pops up anyway
       if (!(e.quiet && e.webhook === "sent")) {
-        this.toast(`Alert: ${e.text}`, "alert", 12000);
+        this.toast(e.text, "alert", 12000);
         this.beep();
-        if ("Notification" in window && Notification.permission === "granted")
-          new Notification("Quant Terminal alert", { body: e.text });
+        this.notify("Quant Terminal alert", e.text);
       }
       this.panels?.onAlertFired?.(e);
     });
+  }
+
+  // A notification from the system, if you allowed them. On Android a page can't make one itself
+  // (it throws): the service worker does.
+  async notify(title, body) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    try {
+      new Notification(title, { body });
+    } catch {
+      const sw = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+      sw?.showNotification(title, { body, icon: "/icons/icon-192.png" }).catch(() => {});
+    }
   }
 
   // An alert's sound: three short soft beeps, enough to catch your attention across the room

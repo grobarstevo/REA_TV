@@ -51,8 +51,18 @@ async function answers(child) {
   return false;
 }
 
+// A long-running server's log starts afresh once it's past 5 MB; the one before is kept beside it.
+function openLog(file) {
+  try {
+    if (fs.statSync(file).size > 5e6) fs.renameSync(file, `${file}.old`);
+  } catch {
+    /* no log yet, or Windows has it open: carry on in it */
+  }
+  return fs.openSync(file, "a");
+}
+
 function startServer() {
-  const fd = fs.openSync(path.join(dataDir, "server.log"), "a");
+  const fd = openLog(path.join(dataDir, "server.log"));
   const child = spawn(process.execPath, [path.join(root, "server.js")], {
     cwd: root,
     detached: true,

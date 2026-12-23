@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { DATA_DIR } from "./store.js";
 import * as store from "./store.js";
+import { withLatestRuns } from "./alert-merge.js";
 
 const CONFIG = path.join(DATA_DIR, "sync.json");
 export const FILE = "quant-terminal-workspace.json";
@@ -105,9 +106,7 @@ export function save({ auto = false } = {}) {
     notify: store.read("notify", {}),
   };
   fs.mkdirSync(c.folder, { recursive: true });
-  const tmp = path.join(c.folder, `${FILE}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(doc));
-  fs.renameSync(tmp, path.join(c.folder, FILE));
+  store.writeFile(path.join(c.folder, FILE), JSON.stringify(doc), path.join(c.folder, `${FILE}.tmp`));
   setConfig({ ...c, lastSaved: Date.now() });
   return { folder: c.folder, savedAt: doc.savedAt };
 }
@@ -136,7 +135,7 @@ export function pickUp() {
   const local = store.read("state", {});
   if (!(Number(remote.savedAt) > Number(local.savedAt || 0))) return null;
   store.write("state", remote.state);
-  if (Array.isArray(remote.alerts)) store.write("alerts", remote.alerts);
+  if (Array.isArray(remote.alerts)) store.write("alerts", withLatestRuns(remote.alerts, store.read("alerts", [])));
   if (remote.notify && typeof remote.notify === "object") store.write("notify", remote.notify);
   return { computer: remote.computer || "another computer", savedAt: remote.savedAt };
 }

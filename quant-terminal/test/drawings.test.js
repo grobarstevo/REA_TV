@@ -38,3 +38,17 @@ test("A drawing's points can be grabbed by their handles", () => {
   assert.equal(layer.handleAt(d, 30, 50), -1);
   assert.equal(layer.hitTest(30, 50), d);
 });
+
+test("a box is grabbed on the box, not beside it, so the chart next to it can be dragged", () => {
+  const layer = new DrawingLayer({ timeToX: (t) => t });
+  layer.attached({ series: { priceToCoordinate: (p) => p }, requestUpdate() {} });
+  const box = { type: "rect", points: [{ time: 100, price: 100 }, { time: 110, price: 140 }] };
+  layer.setItems([box]);
+  assert.equal(layer.hitTest(105, 120), box);
+  assert.equal(layer.hitTest(105, 170), null, "30 pixels under it");
+  assert.equal(layer.hitTest(130, 120), null, "20 pixels right of it");
+  // a position's target and labels reach past its two points
+  const long = { type: "long", points: [{ time: 100, price: 100 }, { time: 110, price: 140 }] };
+  layer.setItems([long]);
+  assert.equal(layer.hitTest(105, 170), long);
+});

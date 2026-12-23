@@ -38,6 +38,46 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Full audit, 23 Dec 2026
+
+Everything read again: the server, sign-in, the PC, cloud and laptop copies, alerts, updates, the NinjaTrader add-on, and the page itself. Then the whole app opened in a real browser at desktop, tablet and phone size: every tab, panel and dialog, with live charts from the demo bridge. Each fault below was first shown on the old version, then again as fixed. **552 tests, all passing** here (Linux); GitHub runs them on Windows too.
+
+**Score before these fixes: 8.5 out of 10. Now: 9.5 for charting.** The missing half point is what only your own PC, laptop and phone can show (the list at the end).
+
+**Alerts and saving**
+
+1. **An "only once" alert could go to Discord twice** when the PC and the cloud copy swapped over. Whether an alert has fired now travels with it, and is kept before the message goes out.
+2. **Alerts stopped popping up** after Quant Terminal restarted, until the page was reloaded. On Android, a pop-up with notifications on failed every time.
+3. **A change could be lost**: if saving failed once (a restart, a bad connection) it was never tried again, and closing the page right after a change dropped it.
+4. **Making an alert reloaded your own page**, as if another device had changed something.
+5. **A new alert's price was rounded**: NQ at 20,713.75 became 20,713.8.
+6. An alert that can't be checked now says why on its card, and a button that doesn't go through says so. At most 200 alerts per person.
+
+**Links (PRI and PUB)**
+
+7. **The phone staying on PUB.** Chrome asks before a page on the internet may reach your own network, and the page gave up after 4 seconds, before anyone could answer. Now it waits for you, asks once, and **tapping PUB says exactly why you're on it**, with a button to open the PC's link. (Not proven on your phone: this is the likely cause.)
+8. **PRI/PUB was off the side of the screen on phones and small tablets.** It now sits in the tab row, always in view.
+9. **PC on but Quant Terminal off**: the phone showed "Can't reach your PC" and stayed there. It now goes on to the cloud copy.
+
+**Charts**
+
+10. **A chart whose first load failed stayed blank.** It now tries again by itself, and the message no longer shows codes in place of apostrophes.
+11. **Compare**: a market with other hours (Bitcoin over NQ) put the candles, drawings and values out of step, by 249 candles in the check, and the compared line never moved after loading. Both fixed.
+12. Crypto prices that went quiet while a device slept now reconnect. Typing a symbol fast and pressing Enter opens that symbol (AAPL opened AA). Dragging the chart just beside a box no longer moves the box.
+
+**Safety and running costs**
+
+13. **An imported indicator with a trick file name could run its own code on the PC.** Closed.
+14. The PC and the cloud copy no longer send the whole workspace back and forth after each change, and watchlist prices are only fetched while the list is on screen: less of Google's free data.
+15. The server's log and the list of sign-ins no longer grow for ever; the sync folder copes with OneDrive holding a file; notes-only commits no longer count as a new version; the economic calendar keeps its last list while its source is busy.
+16. `node scripts/pc.js` now says whether Windows is set to sleep, and when it last started and slept.
+
+**Measured:** 3 charts with 9 indicators each are drawn about 1.2 seconds after opening, a phone's one chart in 0.9 (on the test machine, with the demo bridge). Switching tabs takes under half a second. After 40 tab switches and 12 layout changes, memory was no higher. Eight live charts with 9 indicators each keep the page 14% busy.
+
+**Read and fine, nothing to do:** the NinjaTrader add-on (no change, so nothing to compile again), who can see what, and the updates' test gate and way back.
+
+**Only your machines can show:** Settings > Updates giving one version everywhere; the phone going to PRI; the laptop with its own NinjaTrader; and an update at a 5 PM break with the cloud copy following.
+
 ## Full audit, 4 Dec 2026
 
 Everything read again with fresh eyes: the sign-in and who can see what, every request a page or another computer can make, what reaches the disk, updates, the cloud copy, the laptop link, and what happens when something goes wrong. Each fix below has its own test.

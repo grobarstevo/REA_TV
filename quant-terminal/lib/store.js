@@ -50,8 +50,12 @@ export function read(name, fallback) {
 export function write(name, value) {
   const file = path.join(DATA_DIR, `${name}.json`);
   fs.mkdirSync(path.dirname(file), { recursive: true }); // a person's own folder, data/people/<id>/
-  const tmp = `${file}.${process.pid}.tmp`;
-  const text = JSON.stringify(value, null, 2);
+  writeFile(file, JSON.stringify(value, null, 2));
+}
+
+// Whole or not at all: written beside the file first, then put in its place. Used for the sync
+// folder too, where OneDrive often has the file open for a moment.
+export function writeFile(file, text, tmp = `${file}.${process.pid}.tmp`) {
   fs.writeFileSync(tmp, text);
   try {
     fs.renameSync(tmp, file);

@@ -465,6 +465,7 @@ export function newRecoveryCode(userId, { password }) {
 export function startSession(user) {
   const token = crypto.randomBytes(32).toString("base64url");
   const sessions = readSessions();
+  for (const [k, s] of Object.entries(sessions)) if (expired(s)) delete sessions[k]; // so the file doesn't grow for good
   sessions[digest(token)] = { user, created: Date.now(), seen: Date.now() };
   writeSessions(sessions);
   return token;
@@ -482,8 +483,7 @@ export function fromRequest(req) {
   const token = cookieOf(req);
   if (!token) return null;
   const s = readSessions()[digest(token)];
-  // a year at most, and 90 days unused: a lost or old device stops being signed in by itself
-  if (!s || Date.now() - s.created > YEAR * 1000 || Date.now() - (s.seen || s.created) > IDLE_MS) return null;
+  if (!s || expired(s)) return null;
   const user = userOf(s.user);
   if (user) touch(digest(token));
   return user;
@@ -507,6 +507,8 @@ export function cookieHeader(token, { secure = false } = {}) {
 }
 
 // ---------- sessions ----------
+// a year at most, and 90 days unused: a lost or old device stops being signed in by itself
+const expired = (s) => Date.now() - s.created > YEAR * 1000 || Date.now() - (s.seen || s.created) > IDLE_MS;
 const digest = (token) => crypto.createHash("sha256").update(token).digest("hex");
 let sessionsMemo = null;
 function readSessions() {

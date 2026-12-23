@@ -105,9 +105,49 @@ test("the workspace goes again only when it changed, and the other copy's comes 
   assert.equal(bomb.status, 400);
 });
 
+const post = async (port, p, body = {}) => (await fetch(`http://127.0.0.1:${port}${p}`, { method: "POST", headers: H, body: JSON.stringify(body) })).json();
+const alertOn = async (port, id) => (await get(port, "/api/alerts")).find((a) => a.id === id);
+// true or never true on the test's daily Bitcoin bars
+const onceAlert = (right) => ({ symbol: "BINANCE:BTCUSDT", tf: "1D", left: "close", op: ">", right, trigger: "once" });
+
+let sentByPc = null;
+let sentWhileOff = null;
+test("an 'Only once' alert that went out from the PC is stopped on the cloud copy too", async () => {
+  // the PC has the cloud copy's newer workspace from the test above by now (a little ahead of the clock)
+  await until(async () => (await get(pcPort, "/api/state")).activeView === "Packed");
+  await wait(600);
+  const a = await post(pcPort, "/api/alerts", onceAlert(1));
+  sentByPc = a.id;
+  await post(pcPort, "/api/alerts/check");
+  assert.equal((await alertOn(pcPort, a.id)).fired, 1);
+  const there = await until(async () => {
+    const x = await alertOn(cloudPort, a.id);
+    return x?.active === false && x;
+  });
+  assert.equal(there.fired, 1);
+  const stamps = await Promise.all([pcPort, cloudPort].map((port) => get(port, "/api/state/stamp")));
+  assert.equal(stamps[0].savedAt, stamps[1].savedAt);
+});
+
+test("what the PC has just sent isn't fetched back whole", async () => {
+  const doc = await get(pcPort, "/api/peer/workspace", { "x-qt-peer": token });
+  const r = await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`, { method: "PUT", headers: { ...H, "x-qt-peer": token }, body: JSON.stringify(doc) });
+  const { tag } = await r.json();
+  const again = await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`, { headers: { "x-qt-peer": token, "If-None-Match": tag } });
+  assert.equal(again.status, 304);
+  const other = await fetch(`http://127.0.0.1:${cloudPort}/api/peer/workspace`, { method: "PUT", headers: { ...H, "x-qt-peer": token }, body: JSON.stringify({ ...doc, savedAt: 1, state: { savedAt: 1 } }) });
+  assert.equal((await other.json()).tag, null, "it has something the sender doesn't: no tag, so the next check brings it");
+});
+
 test("with the PC off, the cloud copy's alerts take over", async () => {
+  const a = await post(pcPort, "/api/alerts", onceAlert(2));
+  await until(() => alertOn(cloudPort, a.id));
   pc.kill();
   await until(async () => (await get(cloudPort, "/api/health")).peer?.alertsRunning === true);
+  // it sends the ones still waiting, not the one the PC sent before it went off
+  await until(async () => (await alertOn(cloudPort, a.id)).active === false, 30000);
+  for (const id of [sentByPc, a.id]) assert.equal((await alertOn(cloudPort, id)).fired, 1, "each went out once");
+  sentWhileOff = a.id;
 });
 
 test("a change made while the PC was off reaches it when it's back", async () => {
@@ -119,6 +159,11 @@ test("a change made while the PC was off reaches it when it's back", async () =>
   });
   assert.ok(s.views["Gold from the phone"]);
   await until(async () => (await get(cloudPort, "/api/health")).peer?.alertsRunning === false);
+  // an alert the cloud copy sent meanwhile isn't sent again by the PC
+  const back = await alertOn(pcPort, sentWhileOff);
+  assert.equal(back.active, false);
+  await post(pcPort, "/api/alerts/check");
+  assert.equal((await alertOn(pcPort, sentWhileOff)).fired, 1);
 });
 
 test("the phone learns where the cloud copy is from the PC, and from the cloud copy when the PC is back", async () => {

@@ -351,7 +351,10 @@ export function parseSignals(text) {
 // The indicator file a signal becomes. Each bar takes the last position set before the next bar
 // starts, so on a longer timeframe it's the position at the bar's close.
 export function signalIndicatorSource(name, s, fileName) {
-  return `// Position signal imported from ${String(fileName || name).replace(/[\r\n]/g, " ")} on ${new Date().toISOString().slice(0, 10)}.
+  // the file's name goes in a comment: nothing in it may end that line (JavaScript ends one at
+  // U+2028 and U+2029 too), or the rest of the name would be code
+  const from = String(fileName || name).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").slice(0, 120);
+  return `// Position signal imported from ${from} on ${new Date().toISOString().slice(0, 10)}.
 // +1 long, 0 flat, -1 short, each holding until the next change. Import the CSV again to replace it.
 const T = ${JSON.stringify(s.changes.map((c) => c[0]))};
 const P = ${JSON.stringify(s.changes.map((c) => c[1]))};

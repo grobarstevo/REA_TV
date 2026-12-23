@@ -67,6 +67,16 @@ Passwords later, without me doing anything:
 - **I forgot mine**: **Forgot your password?** with my recovery code, the same way. Without the code: at the PC, open a terminal in the `quant-terminal` folder and run `node scripts/password.js` myself (not through Claude Code). It asks for the new one, hidden as I type.
 - **A lost phone**: change my password (Settings > You). Every other device has to sign in again. A device nobody uses for 90 days is signed out by itself.
 
+### PRI or PUB on the phone
+
+The button at the top right starts with **PRI** (my PC's or laptop's own link) or **PUB** (the public link, on the cloud copy). Signed in as me with Tailscale on, the public link goes to my PC's by itself when the PC is on. If it stays on PUB, **tap it**: it says why, with a button to open the PC's link. The usual reasons:
+
+- Tailscale is off on the phone.
+- Chrome asked to look on my local network and I said no. In Chrome, open the site's settings (the icon beside the address) and set **Local network access** to Allow.
+- The PC is off or asleep. `node scripts/pc.js` at the PC says whether Windows is set to sleep.
+
+The surest way is to install the app from the **PC's own link**: that icon opens PRI first and only goes to PUB when the PC and the laptop are off.
+
 ### On the home Wi-Fi, without Tailscale
 
 At home the phone can also open `http://192.168.86.186:3777` (the PC's address on the Wi-Fi). It asks me to sign in once, with my own name and password, even before I add anyone: anyone on the Wi-Fi can reach that address, not only me. Through Tailscale and on the PC itself nothing changes.

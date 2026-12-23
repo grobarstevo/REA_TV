@@ -1809,21 +1809,35 @@ export async function cryptoScreener() {
   });
 }
 
+// The week's economic events. The source answers "too many requests" when it's asked twice in a few
+// minutes (a restart, two copies on one connection): then the last list it gave is shown again, for
+// up to two days, and it's asked again in 10 minutes.
+const CALENDAR_KEEP_MS = 2 * 86400e3;
+let lastCalendar = null; // { at, rows }
 export async function economicCalendar() {
   if (OFFLINE) return [];
-  return cached("calendar", 30 * 60e3, async () => {
-    const rows = await getJson(
-      "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
-    );
-    mark("calendar", true);
-    return rows.map((r) => ({
-      title: r.title,
-      country: r.country,
-      date: r.date,
-      impact: r.impact,
-      forecast: r.forecast,
-      previous: r.previous,
-    }));
+  if (lastCalendar && Date.now() < lastCalendar.askAt) return lastCalendar.rows;
+  return cached("calendar", 5e3, async () => {
+    try {
+      const rows = (await getJson("https://nfs.faireconomy.media/ff_calendar_thisweek.json")).map((r) => ({
+        title: r.title,
+        country: r.country,
+        date: r.date,
+        impact: r.impact,
+        forecast: r.forecast,
+        previous: r.previous,
+      }));
+      mark("calendar", true);
+      lastCalendar = { at: Date.now(), askAt: Date.now() + 30 * 60e3, rows };
+      return rows;
+    } catch (e) {
+      if (!lastCalendar || Date.now() - lastCalendar.at > CALENDAR_KEEP_MS) {
+        if (/429/.test(e.message)) e.message = "its source is busy; try again in a few minutes";
+        throw e;
+      }
+      lastCalendar.askAt = Date.now() + 10 * 60e3;
+      return lastCalendar.rows;
+    }
   });
 }
 

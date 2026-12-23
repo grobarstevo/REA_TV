@@ -6,7 +6,8 @@
 //   start. Whichever was changed last wins, so changes made on the phone while the PC was off reach
 //   the PC when it's back.
 // - The standby's alerts only run while the PC can't be reached, so every alert reaches the phone
-//   once: from the PC while it's on, from the cloud copy while it's off.
+//   once: from the PC while it's on, from the cloud copy while it's off. When one goes out, the
+//   other copy hears of it at once (or, if it was off, before it checks any alert itself).
 // - Requests between the two carry a shared secret (x-qt-peer), on top of Tailscale.
 // - The laptop can be a third copy, a private link for when the PC is off ("laptop"): it keeps up
 //   with the cloud copy the same way (the cloud copy passes its changes on to the PC), shows its own
@@ -27,6 +28,7 @@ import { DATA_DIR, mayHaveChanged } from "./store.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
 import { remotePublic, remoteHosts } from "./remote.js";
+import { withLatestRuns } from "./alert-merge.js";
 
 export const PEER_FILE = path.join(DATA_DIR, "peer.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
@@ -96,11 +98,15 @@ export function selfUrl() {
   const h = remoteHosts()[0];
   return h ? linkUrl(`https://${h}`) : null;
 }
-// What the laptop's requests say about it
-const selfHeaders = () => (role() === "laptop" ? { "x-qt-copy": "laptop", ...(selfUrl() ? { "x-qt-self": selfUrl() } : {}) } : {});
-// On the cloud copy: a request from the laptop (its secret already checked) says where it is
+// Which copy a request between them is from, and what the laptop's say about it
+const selfHeaders = () =>
+  role() === "laptop" ? { "x-qt-copy": "laptop", ...(selfUrl() ? { "x-qt-self": selfUrl() } : {}) } : role() === "primary" ? { "x-qt-copy": "pc" } : {};
+// On the cloud copy: a request from the laptop (its secret already checked) says where it is, and
+// one from the PC that the PC is on: its alerts are the PC's again from now, not a minute later.
 export function noteCaller(req) {
-  if (!isStandby() || req.headers["x-qt-copy"] !== "laptop") return false;
+  if (!isStandby()) return false;
+  if (req.headers["x-qt-copy"] === "pc") alive = { at: Date.now(), ok: true };
+  if (req.headers["x-qt-copy"] !== "laptop") return false;
   laptopSeen = Date.now();
   keepLink("laptop", req.headers["x-qt-self"]);
   return true;
@@ -135,8 +141,8 @@ export function workspace() {
   };
 }
 
-// Take the other side's workspace if it's newer than ours, and merge its sign-ins. Returns true when
-// either changed anything here.
+// Take the other side's workspace if it's newer than ours, and merge its sign-ins and which alerts
+// went out there. Returns true when any of that changed anything here.
 export function adopt(doc) {
   if (!doc || doc.app !== "quant-terminal" || !doc.state || typeof doc.state !== "object") return false;
   if (role() === "laptop" && !joined()) return join(doc);
@@ -145,9 +151,17 @@ export function adopt(doc) {
   // merged record by record, whatever the workspace's time stamp
   const peopleChanged = doc.people ? people.adoptFromPeer(doc.people) : false;
   const mine = Number(store.read("state", {}).savedAt) || 0;
-  if (!(Number(doc.savedAt) > mine)) return peopleChanged;
+  const alertsHere = store.read("alerts", []);
+  if (!(Number(doc.savedAt) > mine)) {
+    // no newer, but an alert may have gone out there since (that doesn't count as a change to the
+    // workspace, so open pages don't reload for it)
+    const merged = withLatestRuns(alertsHere, doc.alerts);
+    if (JSON.stringify(merged) === JSON.stringify(alertsHere)) return peopleChanged;
+    store.write("alerts", merged);
+    return true;
+  }
   store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) });
-  if (Array.isArray(doc.alerts)) store.write("alerts", doc.alerts);
+  if (Array.isArray(doc.alerts)) store.write("alerts", withLatestRuns(doc.alerts, alertsHere));
   if (doc.notify && typeof doc.notify === "object") store.write("notify", doc.notify);
   return true;
 }
@@ -272,11 +286,17 @@ export async function peerBuild() {
 }
 
 // The standby's alerts wait while the PC is up; the PC's always run; the laptop's never do (the PC
-// or the cloud copy sends them, so each comes once).
+// or the cloud copy sends them, so each comes once). Asked every few seconds, so a gap means the PC
+// has just started or was asleep: the cloud copy sent the alerts meanwhile, and which ones went out
+// comes first (10 seconds at most), so an "Only once" one doesn't go out again from here.
+const GAP_MS = 45000;
+let askedAt = 0;
 export async function alertsShouldRun() {
   if (role() === "laptop") return false;
-  if (!isStandby()) return true;
-  return !(await peerAlive());
+  if (isStandby()) return !(await peerAlive());
+  if (onTaken && peerConfig() && Date.now() - askedAt > GAP_MS) await pullIfNewer(onTaken);
+  askedAt = Date.now();
+  return true;
 }
 
 // Whose alerts run on this copy: yours as above; those of the people you let in on whichever copy has
@@ -293,16 +313,36 @@ export function pushSoon(ms = 3000) {
   if (!peerConfig() || (role() === "laptop" && !joined())) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
-    peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000, gzip: true }).catch(() => {
-      /* the other side is off; it asks for this when it's back */
-    });
+    peerFetch("/api/peer/workspace", { method: "PUT", body: workspace(), timeout: 10000, gzip: true })
+      .then((r) => {
+        // it has exactly this now: no need to fetch the whole of it back at the next check
+        if (typeof r?.tag === "string") pulledTag = r.tag;
+      })
+      .catch(() => {
+        /* the other side is off; it asks for this when it's back */
+      });
   }, ms);
   pushTimer.unref?.();
 }
 
+// The workspace as it's sent to the other copy, and its ETag. `had`: what the other copy has just
+// sent; the tag is only given back when nothing here differs from it.
+export function workspaceDoc(had = null) {
+  const doc = workspace();
+  const text = JSON.stringify(doc);
+  const tag = `"${crypto.createHash("sha256").update(text).digest("base64url").slice(0, 27)}"`;
+  const same = !had || ["savedAt", "state", "alerts", "notify", "people"].every((k) => JSON.stringify(doc[k]) === JSON.stringify(had[k]));
+  return { text, tag: same ? tag : null };
+}
+
 let pulledTag = null; // the other side's workspace as last taken (its ETag)
 let pulledAt = 0;
-export async function pullIfNewer(onAdopt = () => {}) {
+let pulling = null; // one at a time; whoever asks meanwhile gets the same answer
+export function pullIfNewer(onAdopt = () => {}) {
+  pulling ??= pull(onAdopt).finally(() => (pulling = null));
+  return pulling;
+}
+async function pull(onAdopt) {
   const c = peerConfig();
   if (!c) return false;
   pulledAt = Date.now();
@@ -334,8 +374,10 @@ export async function freshen(onAdopt = () => {}, gap = 20000) {
 
 let pullTimer = null;
 let linkWatch = null;
+let onTaken = null; // what to do when something newer was taken, once the sync has started
 export function startPeerSync(onAdopt) {
   if (pullTimer) return;
+  onTaken = onAdopt;
   const tick = () => pullIfNewer(onAdopt).finally(() => {
     pullTimer = setTimeout(tick, PULL_MS);
     pullTimer.unref?.();
@@ -356,4 +398,5 @@ export function stopPeerSync() {
   clearTimeout(pushTimer);
   clearInterval(linkWatch);
   pullTimer = null;
+  onTaken = null;
 }

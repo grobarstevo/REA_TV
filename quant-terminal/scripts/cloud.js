@@ -232,11 +232,11 @@ async function setPublic(server, open) {
       let r = run("tar", ["-czf", pack, "-C", DATA_DIR, "people"]);
       if (r.status !== 0) return no(`Couldn't pack them: ${r.stderr || r.stdout}`);
       r = run("scp", [...sshOpts, pack, `${target}:/tmp/qt-people.tgz`], { stdio: "inherit" });
-      if (r.status !== 0) return no("Couldn't copy to the server. Did step 3 in CLOUD.md use `--ssh`?");
+      if (r.status !== 0) return no(sshFailure(r, "copy to the server"));
     } else if (!open) {
       say("1. Bringing the charts and alerts of the people you let in back to this PC…");
       const r = run("ssh", [...sshOpts, target, `test -d ${DATA}/people && tar -czf - -C ${DATA} people || true`], { encoding: "buffer", maxBuffer: 512e6 });
-      if (r.status !== 0) return no(`The server said: ${String(r.stderr || "").trim()}`);
+      if (r.status !== 0) return no(sshFailure(r, "copy them from the server"));
       if (r.stdout?.length) {
         broughtBack = true;
         fs.writeFileSync(pack, r.stdout);

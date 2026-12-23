@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict, restartsItself } from "../scripts/pc.js";
+import { classifyTask, startupScript, stale, codeChangedAt, redact, taskDetails, addonVerdict, restartsItself, sleepAfter } from "../scripts/pc.js";
 import { freePort, tidy } from "./helpers.js";
 
 const R = "C:\\Users\\me\\REA_TV";
@@ -20,6 +20,20 @@ test("an old task that pulls from GitHub by itself goes", () => {
   assert.equal(viaScript.remove, true);
   const exe = classifyTask({ run: `"C:\\Program Files\\Git\\cmd\\git.exe" -C ${R} pull`, dir: "" }, files({}));
   assert.equal(exe.remove, true);
+});
+
+test("when the PC goes to sleep is read from Windows's own answer, in any language", () => {
+  const answer = (ac, dc) => `Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
+    Power Setting GUID: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Sleep after)
+      Minimum Possible Setting: 0x00000000
+      Maximum Possible Setting: 0xffffffff
+      Possible Settings increment: 0x00000001
+    Current AC Power Setting Index: ${ac}
+    Current DC Power Setting Index: ${dc}`;
+  assert.equal(sleepAfter(answer("0x00000708", "0x00000384")), 1800);
+  assert.equal(sleepAfter(answer("0x00000000", "0x00000384")), 0);
+  assert.equal(sleepAfter("Trenutni indeks (AC): 0x0000012c\r\nTrenutni indeks (DC): 0x00000000\r\n"), 300);
+  assert.equal(sleepAfter(""), null);
 });
 
 test("a task running the deleted watchdog goes; one that starts Quant Terminal stays", () => {

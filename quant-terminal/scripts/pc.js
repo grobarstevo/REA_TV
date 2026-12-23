@@ -8,7 +8,8 @@
 // It looks at: Git and the GitHub branch this folder follows; whether the Quant Terminal answering
 // is this folder's, on the version in the folder (not an old one still running); scheduled tasks
 // left over from before (an old "git pull" task, the old watchdog) that get in the way now;
-// starting by itself when you sign in to Windows; automatic updates; NinjaTrader's add-on.
+// starting by itself when you sign in to Windows; whether the PC goes to sleep; automatic updates;
+// NinjaTrader's add-on.
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -153,6 +154,31 @@ function startWithWindows(taskStarts) {
     fs.writeFileSync(f, startupScript());
     did(`Quant Terminal now starts when you sign in to Windows: ${f}`);
   }
+}
+
+// ---------- sleep ----------
+// powercfg's answer ends with two numbers in hex, seconds without use before sleeping: plugged in,
+// then on battery (0: never). The words around them are in Windows's own language.
+export function sleepAfter(text) {
+  const all = String(text).match(/0x[0-9a-f]{8}\b/gi) || [];
+  return all.length < 2 ? null : Number(all.at(-2));
+}
+async function sleeping() {
+  if (!WIN) return;
+  const s = sleepAfter(await run("powercfg", ["/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE"]).catch(() => ""));
+  if (s === 0) ok("Doesn't go to sleep by itself while plugged in.");
+  else if (s) {
+    lines.push(`NOTE  This PC goes to sleep after ${Math.round(s / 60)} minutes without use. While it sleeps, its private link and its NinjaTrader are off: your devices open the laptop's or the public link, and the cloud copy sends your alerts.`);
+    note("To keep it awake while plugged in, run: powercfg /change standby-timeout-ac 0");
+  }
+  // when it was last off, to match against a time the private link was gone
+  const [boot, slept] = (
+    await ps(
+      "$b = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $e = Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=42 } -MaxEvents 1 -ErrorAction SilentlyContinue; " +
+        "$b.ToString('ddd d MMM, h:mm tt'); if ($e) { $e.TimeCreated.ToString('ddd d MMM, h:mm tt') }",
+    ).catch(() => "")
+  ).split(/\r?\n/);
+  if (boot) note(`Windows last started ${boot}${slept ? `, and last went to sleep ${slept}` : ""}.`);
 }
 
 // ---------- which Quant Terminal answers ----------
@@ -343,6 +369,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const head = await gitAndUpdates().catch((e) => (bad(`Git: ${e.message}`), null));
   const tasks = await scheduledTasks();
   startWithWindows(tasks?.starts);
+  await sleeping().catch(() => {});
   await running(head);
   await addon().catch((e) => note(`NinjaTrader's add-on couldn't be checked: ${e.message}`));
   await oldSharing().catch(() => {});

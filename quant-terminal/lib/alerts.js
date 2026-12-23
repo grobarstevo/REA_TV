@@ -30,6 +30,7 @@ import { sessionOf, isMarketOpen } from "../public/lib/sessions.js";
 import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
+import { withLatestRuns } from "./alert-merge.js";
 
 // Everyone's alerts, in memory; a guest's carry `user` (their id), yours don't.
 function loadAll() {
@@ -72,9 +73,18 @@ export function guestHookOk(url) {
 function checkGuestHook(url) {
   if (url && people.current().guest && !guestHookOk(url)) throw bad("Use a Discord, Telegram or Slack link (https://discord.com/api/webhooks/...).");
 }
-// After the sync folder brings in another computer's alerts, or someone is added or removed.
+// After another copy's or the sync folder's alerts arrive, or someone is added or removed. An alert
+// being checked right now stays the same object, so what that check notes on it (that it went out)
+// isn't lost, and one that has just gone out here isn't started again by a list from before that.
 export function reload() {
-  alerts = loadAll();
+  const was = new Map(alerts.map((a) => [a.id, a]));
+  saved.clear();
+  alerts = withLatestRuns(loadAll(), alerts).map((a) => {
+    const old = was.get(a.id);
+    if (!old || (old.user || "") !== (a.user || "")) return a;
+    for (const k of Object.keys(old)) delete old[k];
+    return Object.assign(old, a);
+  });
 }
 export const history = () => log.filter((e) => (e.user || "owner") === whoOf());
 export function onFire(fn) {
@@ -82,19 +92,25 @@ export function onFire(fn) {
   return () => listeners.delete(fn);
 }
 
+// Each file only when what's in it changed: checks run every few seconds, all day.
+const saved = new Map(); // file -> what was last written to it
 function save() {
-  store.write("alerts", alerts.filter((a) => !a.user));
-  for (const { id } of people.list().people)
-    store.write(
-      `people/${id}/alerts`,
-      alerts.filter((a) => a.user === id),
-    );
+  const put = (name, list) => {
+    const text = JSON.stringify(list);
+    if (saved.get(name) === text) return;
+    store.write(name, list);
+    saved.set(name, text);
+  };
+  put("alerts", alerts.filter((a) => !a.user));
+  for (const { id } of people.list().people) put(`people/${id}/alerts`, alerts.filter((a) => a.user === id));
 }
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const OPS = [">", "<", ">=", "<=", "crossesAbove", "crossesBelow", "crosses"];
 const TRIGGERS = ["once", "oncePerBar", "oncePerBarClose", "oncePerMinute"];
 // Bars each check works on: enough for a 200-period average to settle, as on the chart.
 export const ALERT_BARS = 1500;
+// The most alerts one person can have: each is worked out on its own chart's bars at every check.
+const MAX_ALERTS = 200;
 // A short synthetic series is enough to check that every operand and indicator in a rule exists.
 const PROBE = Array.from({ length: 300 }, (_, t) => {
   const c = 100 + 10 * Math.sin(t / 7);
@@ -153,6 +169,8 @@ export function add(input) {
     fired: 0,
     user: people.current().guest ? people.current().id : undefined,
   };
+  if (alerts.filter((x) => (x.user || "") === (a.user || "")).length >= MAX_ALERTS)
+    throw bad(`You have ${MAX_ALERTS} alerts, which is the most at one time. Delete a few you no longer need first.`);
   validate(a);
   alerts.push(a);
   save();
@@ -164,6 +182,8 @@ export function update(id, patch) {
   if (!a) throw bad("No such alert", 404);
   const { user, ...change } = patch || {};
   validate({ ...a, ...change });
+  // on another chart now: the bar it last went out on was the old one's
+  if ((change.tf && change.tf !== a.tf) || (change.symbol && change.symbol !== a.symbol)) a.lastBar = null;
   Object.assign(a, change, { id });
   save();
   return a;
@@ -288,6 +308,7 @@ async function fire(a, bar, price, symbol = a.symbol) {
   a.fired += 1;
   a.lastFiredAt = event.at;
   if (a.trigger === "once" && !a.watchlist) a.active = false;
+  save(); // before the message goes: a restart while it's on its way doesn't send it again
   const owner = a.user ? { id: a.user, guest: true } : people.OWNER;
   // a friend's links are checked again here, not only when saved: one that came in some other way
   // (an old file, a copy) still never reaches an address on your home network
@@ -357,7 +378,7 @@ async function check(a, symbol, bar, test, i) {
     a.lastBars ||= {};
     a.lastMinute ||= {};
     if (a.trigger === "once" && symbol in a.lastBars) return;
-    if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBars[symbol] === bar.time) return;
+    if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBars[symbol] >= bar.time) return;
     if (a.trigger === "oncePerMinute" && now - (a.lastMinute[symbol] || 0) < 60000) return;
     if (!test(i)) return;
     a.lastBars[symbol] = bar.time;
@@ -366,7 +387,8 @@ async function check(a, symbol, bar, test, i) {
     return;
   }
   if (!a.active) return;
-  if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBar === bar.time) return;
+  // (">=": on 10-minute delayed prices, after live ones, the bars run behind the one that went out)
+  if ((a.trigger === "oncePerBar" || a.trigger === "oncePerBarClose") && a.lastBar && a.lastBar >= bar.time) return;
   if (a.trigger === "oncePerMinute" && now - (a.lastMinuteAt || 0) < 60000) return;
   if (!test(i)) return;
   a.lastBar = bar.time;
@@ -454,8 +476,9 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
         );
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         await check(a, symbol, bar, test, i);
+        delete a.error;
       } catch (e) {
-        a.error = e.message;
+        a.error = String(e.message).slice(0, 200); // shown in the Alerts panel
       } finally {
         const last = bars.at(-1);
         ticks.set(key, { t: last.time, h: last.high, l: last.low, src: source });

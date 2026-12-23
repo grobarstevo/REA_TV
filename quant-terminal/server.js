@@ -10,7 +10,6 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import zlib from "node:zlib";
-import crypto from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
@@ -293,9 +292,16 @@ async function mapLimit(items, n, fn) {
 
 // A change to the workspace made here on the server (alerts, the phone link): time-stamp it so the
 // other computer and the cloud copy take it, then send it on.
-function workspaceChanged({ stamp = false } = {}) {
+// The page that asked for it hears the time stamp before and after (public/js/api.js), so it doesn't
+// take its own change for another device's and reload.
+function workspaceChanged({ stamp = false, res = null } = {}) {
   if (people.current().guest) return; // a guest's own files: nothing to sync or stamp
-  if (stamp) store.write("state", { ...store.read("state", {}), savedAt: Date.now() });
+  if (stamp) {
+    const state = store.read("state", {});
+    const now = Date.now();
+    store.write("state", { ...state, savedAt: now });
+    res?.setHeader("x-qt-stamp", `${Number(state.savedAt) || 0} ${now}`);
+  }
   sync.saveSoon();
   peer.pushSoon();
 }
@@ -728,8 +734,7 @@ async function route(req, res, url, p, q, user) {
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
       // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
       if (p === "/api/peer/workspace" && req.method === "GET") {
-        const doc = JSON.stringify(peer.workspace());
-        const tag = `"${crypto.createHash("sha256").update(doc).digest("base64url").slice(0, 27)}"`;
+        const { text: doc, tag } = peer.workspaceDoc();
         if (req.headers["if-none-match"] === tag) {
           res.writeHead(304, { ...SAFE, ETag: tag, "Cache-Control": "no-store" });
           return res.end();
@@ -750,13 +755,14 @@ async function route(req, res, url, p, q, user) {
         return updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
       }
       if (p === "/api/peer/workspace" && req.method === "PUT") {
-        const adopted = peer.adopt(await readBody(req, 20e6, { gzip: true }));
+        const sent = await readBody(req, 20e6, { gzip: true });
+        const adopted = peer.adopt(sent);
         if (adopted) {
           alerts.reload();
           sync.saveSoon();
           if (fromLaptop) peer.pushSoon(1000); // and on to the PC
         }
-        return send(res, 200, { adopted });
+        return send(res, 200, { adopted, tag: peer.workspaceDoc(sent).tag });
       }
     }
     if (p === "/api/events") {
@@ -784,7 +790,7 @@ async function route(req, res, url, p, q, user) {
       if (req.method === "GET") return send(res, 200, alerts.list());
       if (req.method === "POST") {
         const a = alerts.add(await readBody(req));
-        workspaceChanged({ stamp: true });
+        workspaceChanged({ stamp: true, res });
         return send(res, 200, a);
       }
     }
@@ -793,7 +799,7 @@ async function route(req, res, url, p, q, user) {
       if (req.method === "GET") return send(res, 200, alerts.notifySettings());
       if (req.method === "PUT") {
         const r = alerts.setNotify(await readBody(req));
-        workspaceChanged({ stamp: true });
+        workspaceChanged({ stamp: true, res });
         return send(res, 200, r);
       }
     }
@@ -805,12 +811,12 @@ async function route(req, res, url, p, q, user) {
       const id = p.split("/")[3];
       if (req.method === "DELETE") {
         alerts.remove(id);
-        workspaceChanged({ stamp: true });
+        workspaceChanged({ stamp: true, res });
         return send(res, 200, { ok: true });
       }
       if (req.method === "PATCH") {
         const a = alerts.update(id, await readBody(req));
-        workspaceChanged({ stamp: true });
+        workspaceChanged({ stamp: true, res });
         return send(res, 200, a);
       }
     }
@@ -1042,6 +1048,9 @@ if (isMain) {
   crash.guard({ port, root: ROOT });
   // The cloud copy's alerts wait while the PC answers; the two keep each other up to date.
   alerts.setGate(peer.alertsToRun);
+  // one of yours went out from here: the other copy hears of it, so it doesn't send it again when it
+  // takes over (the PC going to sleep, or coming back)
+  alerts.onFire((e) => e.user === "owner" && peer.pushSoon());
   // a sign-in changed here (someone added, a new password): the cloud copy takes it within seconds
   people.onChange(() => peer.pushSoon());
   // notes from this copy to your phone; from the laptop, they say so

@@ -417,11 +417,13 @@ export class DrawingLayer {
             ? 0
             : Infinity;
       else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
+        // a position's target and labels reach past its two points; a box ends at its edges
+        const padY = d.type === "rect" ? 4 : 40;
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&
-          x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
-          y >= Math.min(a.y, b.y) - 40 &&
-          y <= Math.max(a.y, b.y) + 40;
+          x <= Math.max(a.x, b.x, d.type === "rect" ? 0 : a.x + 40) + 4 &&
+          y >= Math.min(a.y, b.y) - padY &&
+          y <= Math.max(a.y, b.y) + padY;
         dist = inside ? 3 : Infinity;
       } else if (b) {
         const far = (p, q, both) => {

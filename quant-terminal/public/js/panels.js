@@ -305,7 +305,7 @@ export function initPanels(app) {
   function showBottom(t) {
     openSide(t);
   }
-  const renderSide = () =>
+  const renderSide = () => {
     ({
       views: () => app.renderViewsPanel(side),
       watchlist: renderWatchlist,
@@ -315,6 +315,8 @@ export function initPanels(app) {
       news: () => renderNews(side, app),
       book: () => renderOrderBook(side, app),
     })[sideTab]();
+    if (sideTab === "watchlist") refreshQuotes(); // opened: the prices now, not at the next turn
+  };
   const renderBottom = () => {
     if (bottomOpen())
       ({
@@ -460,6 +462,9 @@ export function initPanels(app) {
       })
       .join("");
   }
+  // Asked for only while someone's looking at them (the list is open and the page in view), or paper
+  // trades need them: 20 symbols every 5 seconds add up, on the sources and on your data.
+  const quotesNeeded = () => !document.hidden && ((sideTab === "watchlist" && sideOpen()) || paperSymbols().length > 0);
   async function refreshQuotes() {
     const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => app.state.watchlists[l]);
     const syms = [...new Set([...shown, ...paperSymbols()])];
@@ -476,9 +481,11 @@ export function initPanels(app) {
   }
   // every 5 seconds; less often on the public link near Google's free data allowance (app.every)
   (async function again() {
-    await refreshQuotes();
+    if (quotesNeeded()) await refreshQuotes();
     setTimeout(again, app.every?.(5000) ?? 5000);
   })();
+  // back on this tab: the latest at once
+  document.addEventListener("visibilitychange", () => quotesNeeded() && refreshQuotes());
 
   // ======================= ALERTS =======================
   async function renderAlerts() {
@@ -498,14 +505,17 @@ export function initPanels(app) {
         api.get("/api/alerts"),
         api.get("/api/alerts/log"),
       ]);
-    } catch {
-      /* server down */
+    } catch (e) {
+      // not "No alerts yet": they're still there, this page just can't read them now
+      if ($("#alList")) $("#alList").innerHTML = `<div class="pad hint-text">Can't show your alerts right now: ${esc(e.message)}</div>`;
+      return;
     }
+    if (!$("#alList")) return; // another panel was opened meanwhile
     $("#alList").innerHTML =
       list
         .map(
           (a) =>
-            `<div class="card alert-card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || a.trigger} · no expiry${a.webhook ? " · webhook" : ""}${a.quiet ? " · Discord only" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div></div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="quiet" title="${a.quiet ? "It goes to your Discord only. Click to also pop up with a sound here" : "It pops up here with a sound, and goes to your Discord. Click for Discord only"}">${a.quiet ? "Pop-ups off" : "Pop-ups on"}</button><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
+            `<div class="card alert-card" data-id="${a.id}"><div class="top"><div><b>${a.watchlist ? `Watchlist: ${esc(a.watchlist)}` : esc(ticker(a.symbol))}</b> <span class="muted">${esc(a.tf)}</span><div>${esc(describeAlert(a))}</div><div class="sub">${a.active ? "Active" : "Stopped"} · ${{ once: "only once", oncePerBar: "once per bar", oncePerBarClose: "once per bar close", oncePerMinute: "once per minute" }[a.trigger] || a.trigger} · no expiry${a.webhook ? " · webhook" : ""}${a.quiet ? " · Discord only" : ""}${a.fired ? ` · fired ${a.fired}x` : ""}</div>${a.active && a.error ? `<div class="sub down">Can't be checked right now: ${esc(a.error)}</div>` : ""}</div><div class="row-flex" style="flex-wrap:nowrap"><button class="btn small" data-act="quiet" title="${a.quiet ? "It goes to your Discord only. Click to also pop up with a sound here" : "It pops up here with a sound, and goes to your Discord. Click for Discord only"}">${a.quiet ? "Pop-ups off" : "Pop-ups on"}</button><button class="btn small" data-act="toggle">${a.active ? "Stop" : "Restart"}</button><button class="btn small danger" data-act="del">Delete</button></div></div></div>`,
         )
         .join("") ||
       '<div class="pad hint-text">No alerts yet. They run inside the app, so they keep firing with this tab closed as long as the app is running.</div>';
@@ -522,14 +532,18 @@ export function initPanels(app) {
       if (!btn) return;
       const id = btn.closest("[data-id]").dataset.id;
       const a = list.find((x) => x.id === id);
-      if (btn.dataset.act === "del") await api.del(`/api/alerts/${id}`);
-      if (btn.dataset.act === "quiet") await api.patch(`/api/alerts/${id}`, { quiet: !a.quiet });
-      if (btn.dataset.act === "toggle")
-        await api.patch(`/api/alerts/${id}`, {
-          active: !a.active,
-          lastBar: null,
-          lastBars: {},
-        });
+      try {
+        if (btn.dataset.act === "del") await api.del(`/api/alerts/${id}`);
+        if (btn.dataset.act === "quiet") await api.patch(`/api/alerts/${id}`, { quiet: !a.quiet });
+        if (btn.dataset.act === "toggle")
+          await api.patch(`/api/alerts/${id}`, {
+            active: !a.active,
+            lastBar: null,
+            lastBars: {},
+          });
+      } catch (err) {
+        app.toast(`That didn't go through: ${err.message}`, "err");
+      }
       renderAlerts();
     };
   }
@@ -557,7 +571,7 @@ export function initPanels(app) {
     const rules = preset.rules || [preset.rule || {
       left: { kind: "price", field: "close" },
       op: "crossesAbove",
-      right: { kind: "value", v: Number(price.toPrecision(6)) },
+      right: { kind: "value", v: Number(price.toPrecision(8)) },
     }];
     const card = app.modal(
       "Create alert",
@@ -577,7 +591,7 @@ export function initPanels(app) {
     card.querySelector("#aAdd").onclick = () => {
       const box = card.querySelector("#aRule");
       if (box.querySelectorAll(".rule").length >= 5) return app.toast("An alert can have up to 5 conditions.");
-      box.insertAdjacentHTML("beforeend", ruleHtml({ left: { kind: "price", field: "close" }, op: ">", right: { kind: "value", v: Number(price.toPrecision(6)) } }));
+      box.insertAdjacentHTML("beforeend", ruleHtml({ left: { kind: "price", field: "close" }, op: ">", right: { kind: "value", v: Number(price.toPrecision(8)) } }));
     };
     card.querySelector("#aTest").onclick = async () => {
       try {
@@ -1571,7 +1585,7 @@ export function initPanels(app) {
     const fut = contractOf(sym);
     bottom.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">Order ticket · ${esc(ticker(sym))} ${px ? `<span class="muted">${fmtPrice(px)}</span>` : ""}</h4>
-      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="${fut ? fut.tick : "any"}" value="${px ? (fut ? toTick(px, fut.tick) : Number(px.toPrecision(6))) : ""}" style="width:110px"></label>${fut ? `<label class="field">Contracts<input id="ppAmt" type="number" step="1" min="1" value="1" style="width:80px"></label>` : `<label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label>`}</div>
+      <div class="row-flex"><label class="field">Type<select id="ppType"><option value="market">Market</option><option value="limit">Limit</option><option value="stop">Stop</option></select></label><label class="field">Price<input id="ppPrice" type="number" step="${fut ? fut.tick : "any"}" value="${px ? (fut ? toTick(px, fut.tick) : Number(px.toPrecision(8))) : ""}" style="width:110px"></label>${fut ? `<label class="field">Contracts<input id="ppAmt" type="number" step="1" min="1" value="1" style="width:80px"></label>` : `<label class="field">Amount ($)<input id="ppAmt" type="number" step="any" value="1000" style="width:100px"></label>`}</div>
       <div class="row-flex" style="margin-top:6px"><label class="field">Stop loss ${fut ? "(points)" : "%"} (optional)<input id="ppSl" type="number" step="any" style="width:90px"></label><label class="field">Take profit ${fut ? "(points)" : "%"} (optional)<input id="ppTp" type="number" step="any" style="width:90px"></label></div>
       ${fut ? `<p class="hint-text" style="margin:6px 0 0">1 point = $${fmtNum(fut.pointValue, fut.pointValue < 1 ? 2 : 0)} per contract · 1 tick (${fut.tick}) = $${fmtNum(fut.pointValue * fut.tick, 2)}</p>` : ""}
       <div class="row-flex" style="margin-top:10px"><button class="btn primary" id="ppBuy" style="background:var(--up);border-color:var(--up)">Buy</button><button class="btn primary" id="ppSell" style="background:var(--down);border-color:var(--down)">Sell / short</button></div>

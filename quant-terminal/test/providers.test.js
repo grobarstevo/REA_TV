@@ -85,6 +85,37 @@ test("network failures are upstream errors (the server answers 502)", async () =
   await assert.rejects(P.economicCalendar(), (e) => e.upstream === true);
 });
 
+test("the calendar keeps its last list while its source says it's asked too often", async () => {
+  const host = "nfs.faireconomy.media";
+  const realFetch = globalThis.fetch, realNow = Date.now;
+  let status = 429, asked = 0;
+  globalThis.fetch = async () => (asked++, new Response(status === 200 ? JSON.stringify([{ title: "CPI", country: "USD", date: "2026-12-23T13:30:00Z", impact: "High", forecast: "", previous: "", url: "x" }]) : "busy", { status }));
+  let t = realNow() + 120e3; // past the minute an earlier test put this host aside
+  Date.now = () => t;
+  try {
+    await assert.rejects(P.economicCalendar(), (e) => e.upstream === true && /busy; try again/.test(e.message) && !e.message.includes(host));
+    status = 200;
+    t += 60e3;
+    assert.deepEqual((await P.economicCalendar()).map((r) => r.title), ["CPI"]);
+    asked = 0;
+    t += 29 * 60e3;
+    await P.economicCalendar();
+    assert.equal(asked, 0, "the same list for half an hour, without asking");
+    status = 429;
+    t += 2 * 60e3;
+    assert.equal((await P.economicCalendar()).length, 1, "busy: the last list");
+    assert.equal(asked, 1);
+    t += 5 * 60e3;
+    await P.economicCalendar();
+    assert.equal(asked, 1, "and it isn't asked again for 10 minutes");
+    t += 3 * 86400e3;
+    await assert.rejects(P.economicCalendar(), /busy/, "a list days old isn't passed off as this week's");
+  } finally {
+    globalThis.fetch = realFetch;
+    Date.now = realNow;
+  }
+});
+
 test("the chart note for a fallback is plain words: no hostnames or HTTP codes", async () => {
   // Someone saw "Using Kraken (Yahoo: query1.finance.yahoo.com returned HTTP 429)" on a chart and had to ask what it meant.
   mode = { "api.binance.com": 451, "data-api.binance.vision": 451, "api.binance.us": 451 };

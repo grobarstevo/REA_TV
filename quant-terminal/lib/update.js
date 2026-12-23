@@ -161,9 +161,11 @@ export async function check(root = ROOT) {
         `This PC follows the branch "${up.slice(remote.length + 1)}", but Quant Terminal's new versions go to "${home}" (GitHub's main branch for this repository), so it can't update. Once, at the PC, ask Claude Code: "switch REA_TV to the ${home} branch and restart Quant Terminal".`,
       );
     const now = await current(root);
-    const behind = Number(await git(["rev-list", "--count", `HEAD..${up}`], { cwd: root }));
+    // only changes to the app itself (its own folder): notes kept elsewhere in the repository, such
+    // as STATE.md, are no new version, and not worth a restart here and on the cloud copy
+    const behind = Number(await git(["rev-list", "--count", `HEAD..${up}`, "--", "."], { cwd: root }));
     const ahead = Number(await git(["rev-list", "--count", `${up}..HEAD`], { cwd: root }));
-    const commits = behind ? (await git(["log", "--format=%s", "-n", "30", `HEAD..${up}`], { cwd: root })).split("\n").filter(Boolean) : [];
+    const commits = behind ? (await git(["log", "--format=%s", "-n", "30", `HEAD..${up}`, "--", "."], { cwd: root })).split("\n").filter(Boolean) : [];
     const changed = (await git(["status", "--porcelain", "--untracked-files=no"], { cwd: root })).split("\n").filter(Boolean).map((l) => l.replace(/^\s*\S{1,2}\s+/, ""));
     const latest = behind ? await git(["log", "-1", "--format=%H%n%h%n%cI", up], { cwd: root }).then((t) => t.split("\n")) : null;
     const upd = store.read("update", {}) || {};

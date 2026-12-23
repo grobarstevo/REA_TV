@@ -19,11 +19,22 @@ function openBrowser(url) {
   try { const c = spawn(cmd, args, { detached: true, stdio: 'ignore' }); c.on('error', () => {}); c.unref(); } catch { /* headless */ }
 }
 
+// A long-running server's log starts afresh once it's past 5 MB; the one before is kept beside it.
+function openLog(file) {
+  try {
+    if (fs.statSync(file).size > 5e6) fs.renameSync(file, `${file}.old`);
+  } catch {
+    /* no log yet, or Windows has it open: carry on in it */
+  }
+  return fs.openSync(file, "a");
+}
+
 let port = await running();
 if (!port) {
-  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
-  const log = path.join(root, 'data', 'server.log');
-  const fd = fs.openSync(log, 'a');
+  const data = process.env.QT_DATA_DIR || path.join(root, 'data');
+  fs.mkdirSync(data, { recursive: true });
+  const log = path.join(data, 'server.log');
+  const fd = openLog(log);
   const child = spawn(process.execPath, [path.join(root, 'server.js')], { cwd: root, detached: true, stdio: ['ignore', fd, fd], windowsHide: true, env: process.env });
   child.unref();
   for (let i = 0; i < 40 && !port; i++) { await new Promise((r) => setTimeout(r, 400)); port = await running(); }

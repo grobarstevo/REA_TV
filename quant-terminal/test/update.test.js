@@ -74,12 +74,28 @@ test("a new version on GitHub shows up with what changed, and updating moves the
   assert.equal((await U.check(PC)).behind, 0);
 });
 
+test("notes elsewhere in the repository aren't a new version", async () => {
+  commit(dev, "STATE: where things stand", { "STATE.md": "all good\n" });
+  const st = await U.check(PC);
+  assert.equal(st.behind, 0);
+  assert.equal(st.canUpdate, false);
+  assert.deepEqual(st.commits, []);
+  await assert.rejects(U.apply(PC), /already up to date/);
+  // with a real change after them, the PC moves to the newest, notes and all, and lists the change
+  commit(dev, "Quicker still", { "app/lib/two.js": "export const two = () => 1 + 1;\n// quick\n" });
+  const more = await U.check(PC);
+  assert.deepEqual(more.commits, ["Quicker still"]);
+  await U.apply(PC);
+  assert.equal(head(), git(dev, "rev-parse", "HEAD"));
+  assert.ok(fs.existsSync(path.join(pc, "STATE.md")));
+});
+
 test("a version whose server won't start is refused, and the PC stays where it was", async () => {
   commit(dev, "Broken server", { "app/lib/two.js": "export const two = () => {;\n" });
   const before = head();
   await assert.rejects(U.apply(PC), /start-up check, so nothing changed/);
   assert.equal(head(), before);
-  assert.equal(fs.readFileSync(path.join(PC, "lib/two.js"), "utf8"), "export const two = () => 1 + 1;\n");
+  assert.equal(fs.readFileSync(path.join(PC, "lib/two.js"), "utf8"), "export const two = () => 1 + 1;\n// quick\n");
   commit(dev, "Fix the server", { "app/lib/two.js": "export const two = () => 2;\n" });
 });
 
