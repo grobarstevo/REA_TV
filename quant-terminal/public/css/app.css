@@ -1513,6 +1513,7 @@ body:not(.orders-on) .orders-only { display: none !important; }
 .tk-go button.armed { box-shadow: 0 0 0 3px #f7a600; }
 .tk-why { min-height: 18px; margin: 4px 0; font-size: 12px; color: var(--muted); }
 .tk-last { font-size: 13px; }
+.tk-last p { margin: 0 0 6px; }
 .tk-last.warn { padding: 8px; border: 1px solid #f7a600; border-radius: 6px; }
 .tk-flat { display: grid; gap: 8px; }
 .tk-flat .btn { min-height: 42px; }

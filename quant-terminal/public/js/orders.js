@@ -34,7 +34,7 @@ export function whyNot({ state, account, pane, busy, lost }) {
   if (state.paused) return "New orders are paused.";
   if (!account) return "Pick an account.";
   if (!account.connected) return "This account isn't connected in NinjaTrader.";
-  if (state.unsure?.some((x) => x.account === account.name)) return "An earlier order had no answer. Check NinjaTrader first.";
+  if (state.unsure?.some((x) => x.account === account.name || x.account === "*")) return "An earlier order had no answer. Check NinjaTrader first.";
   if (!pane) return "Open a chart first.";
   if (pane.replay) return "This chart is in replay. Go back to live first.";
   if (!/^CME:/.test(pane.cfg.symbol)) return "Orders are for CME futures only.";
@@ -56,6 +56,15 @@ export function outcome(p) {
   if (o.state === "Filled") return { tone: "up", text: `${p.what}: filled at ${fmtPrice(o.avg)}.` };
   if (o.filled) return { tone: "", text: `${p.what}: ${o.filled} filled so far.` };
   return { tone: "", text: `${p.what}: sent${o.state ? `, ${o.state.toLowerCase()}` : ""}.` };
+}
+
+// The orders nobody heard back about, in words: which, on what account and when, also after a restart
+// (the server keeps them). `skip`: the one the ticket already shows as its last order.
+export function unsureText(list, skip = null) {
+  const time = (at) => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (list || [])
+    .filter((x) => x.id !== skip)
+    .map((x) => (x.account === "*" ? `${x.what}, so an order may be in on any account.` : `${x.what} on ${x.account}, ${time(x.at)}: no answer came back, so it may or may not be in.`));
 }
 
 export function initDesk(app) {
@@ -138,8 +147,9 @@ export function initDesk(app) {
     D.ui?.update();
     D.refresh();
   };
-  D.checked = async () => {
-    for (const x of D.state?.unsure || []) await api.post("/api/orders/checked", { id: x.id }).catch(() => {});
+  // `ids`: the ones the ticket was showing when you pressed, so one that came up meanwhile still waits
+  D.checked = async (ids = []) => {
+    for (const x of (D.state?.unsure || []).filter((x) => ids.includes(x.id) || x.id === D.last?.id)) await api.post("/api/orders/checked", { id: x.id }).catch(() => {});
     D.lost = null;
     if (D.last?.state === "unknown") D.last = null;
     D.refresh();
@@ -256,9 +266,11 @@ export function renderTicket(side, app) {
     // another account's last order isn't this one's, unless nobody knows what became of it
     const last = outcome(D.last && (D.last.account === D.account || D.last.state === "unknown") ? D.last : null),
       lastEl = $("[data-last]");
-    lastEl.className = `tk-last ${last?.tone || ""}`;
+    lastEl.className = `tk-last ${st?.unsure?.length ? "warn" : last?.tone || ""}`;
     const unsure = D.lost || st?.unsure?.length;
-    const html = `${last ? esc(last.text) : unsure ? "An earlier order had no answer." : ""}${unsure ? ' <button type="button" class="btn small" data-checked>I\'ve checked NinjaTrader</button>' : ""}`;
+    const waiting = unsureText(st?.unsure, last ? D.last?.id : null);
+    lastEl.dataset.ids = JSON.stringify((st?.unsure || []).map((x) => x.id));
+    const html = `${[last?.text, ...waiting].filter(Boolean).map((t) => `<p>${esc(t)}</p>`).join("")}${waiting.length ? "<p>Look in NinjaTrader before doing anything else.</p>" : ""}${unsure ? ' <button type="button" class="btn small" data-checked>I\'ve checked NinjaTrader</button>' : ""}`;
     if (lastEl.dataset.html !== html) ((lastEl.innerHTML = html), (lastEl.dataset.html = html));
     const open = a
       ? [
@@ -316,7 +328,7 @@ export function renderTicket(side, app) {
     if ("flatall" in d) return D.flatten(true);
     if ("pause" in d) return D.pause(!D.state?.paused);
     if ("lock" in d) return D.lock();
-    if ("checked" in d) return D.checked();
+    if ("checked" in d) return D.checked(JSON.parse($("[data-last]").dataset.ids || "[]"));
   };
   $("[data-account]").onchange = (e) => {
     D.account = e.target.value;

@@ -20,13 +20,13 @@ const O = await import("../lib/orders.js");
 const { orderTarget } = await import("../lib/providers.js");
 globalThis.window ||= {};
 window.LightweightCharts ||= { PriceScaleMode: {}, LineStyle: {} };
-const { whyNot, outcome } = await import("../public/js/orders.js");
+const { whyNot, outcome, unsureText } = await import("../public/js/orders.js");
 
 let n = 0;
 const id = () => `press-number-${String(++n).padStart(8, "0")}`;
 // a desk whose NinjaTrader is `answer(method, path, params, key)`
-function rig(answer) {
-  const r = { t: 1e12, calls: [] };
+function rig(answer, t = 1e12) {
+  const r = { t, calls: [] };
   r.desk = O.orderDesk({
     url: () => "http://127.0.0.1:1",
     target: orderTarget,
@@ -155,6 +155,152 @@ test("a lost answer is unknown: not sent again, and no more on that account unti
   assert.ok(JSON.parse(fs.readFileSync(path.join(DATA, "orders-log.json"), "utf8")).length >= 5, "a record of each press is kept");
 });
 
+// 23 Dec 2026: what was pressed lived in memory only, so a restart forgot an order nobody had heard
+// back about, and took another one on the same account.
+const LOG = path.join(DATA, "orders-log.json");
+const TWO = [{ name: "Sim101", max: 2 }, { name: "Sim102", max: 1 }];
+// Quant Terminal started again: a new desk on the same files, unlocked again
+const restarted = (answer, t) => rig(answer, t);
+const freshDesk = (answer) => {
+  fs.rmSync(LOG, { force: true });
+  fs.rmSync(`${LOG}.unreadable`, { force: true });
+  fs.rmSync(FILE, { force: true });
+  const r = rig(answer);
+  r.desk.set({ accounts: TWO });
+  r.token = O.unlock(r.t);
+  return r;
+};
+const lose = async () => {
+  throw Object.assign(new Error("no answer"), { sent: true });
+};
+
+test("a restart remembers an order without an answer: its account waits until you've checked", async () => {
+  const a = await freshDesk(lose).order();
+  assert.equal(a.state, "unknown");
+  let r = restarted(fine, 1e12 + 60000);
+  await assert.rejects(r.order(), /had no answer/);
+  assert.equal(r.sentOrders().length, 0);
+  assert.equal((await r.order({ account: "Sim102" })).state, "sent", "the other account goes on");
+  const s = await r.desk.state(r.token, "CME:NQ1!");
+  assert.deepEqual(s.unsure.map((x) => [x.id, x.account, x.at]), [[a.id, "Sim101", 1e12]], "and the ticket can say which and when");
+  await r.desk.flatten({ account: "Sim101", all: true }); // always there
+  // the same press again, from a page that never heard: never a second order
+  assert.equal((await r.order({ id: a.id })).state, "unknown");
+  // through as many restarts as it takes, and turning orders off and on again
+  r.desk.off();
+  r = restarted(fine, 1e12 + 120000);
+  r.desk.set({ accounts: TWO });
+  r.token = O.unlock(r.t);
+  await assert.rejects(r.order(), /had no answer/);
+  r.desk.checked(a.id);
+  assert.equal((await r.order()).state, "sent");
+  r = restarted(fine, 1e12 + 180000);
+  assert.equal((await r.order()).state, "sent", "checked stays checked");
+});
+
+test("after a restart, NinjaTrader saying it has the order clears it by itself", async () => {
+  const a = await freshDesk(lose).order();
+  const r = restarted(fine);
+  r.sent = [{ id: a.id, state: "Filled", filled: 1, avg: 21000 }];
+  assert.deepEqual((await r.desk.state(r.token, "CME:NQ1!")).unsure, []);
+  assert.equal((await r.order()).state, "sent");
+});
+
+test("an order still on its way when Quant Terminal stopped counts as unanswered", async () => {
+  let seen = null;
+  const r = freshDesk(async () => {
+    seen = JSON.parse(fs.readFileSync(LOG, "utf8"));
+    return new Promise(() => {}); // and the program stops here
+  });
+  r.order({ id: "on-its-way-when-it-stopped" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(seen.map((x) => [x.id, x.state]), [["on-its-way-when-it-stopped", "sending"]], "written down before it goes");
+  const again = restarted(fine);
+  assert.equal(again.desk.pressed("on-its-way-when-it-stopped").state, "unknown");
+  assert.equal(again.desk.pressed("one-that-never-arrived").state, "never");
+  await assert.rejects(again.order(), /had no answer/);
+});
+
+test("a log that's gone or broken: every account waits until you've checked, and nothing is called never sent", async () => {
+  for (const spoil of [() => fs.rmSync(LOG), () => fs.writeFileSync(LOG, '[{"id":'), () => fs.writeFileSync(LOG, "{}"), () => fs.writeFileSync(LOG, "[null]")]) {
+    await freshDesk(lose).order();
+    spoil();
+    let r = restarted(fine);
+    for (const account of ["Sim101", "Sim102"]) await assert.rejects(r.order({ account }), /had no answer/);
+    assert.equal(r.desk.pressed("some-press-from-before").state, "unknown");
+    const [lost] = (await r.desk.state(r.token, "CME:NQ1!")).unsure;
+    assert.equal(lost.account, "*");
+    assert.match(unsureText([lost])[0], /on any account/);
+    r.desk.checked(lost.id);
+    assert.equal((await r.order()).state, "sent");
+    r = restarted(fine);
+    assert.equal((await r.order({ account: "Sim102" })).state, "sent", "a new log starts from there");
+  }
+  // orders never turned on here: nothing to have lost
+  const r = freshDesk(fine);
+  assert.deepEqual(JSON.parse(fs.readFileSync(LOG, "utf8")), []);
+  assert.equal((await r.order()).state, "sent");
+});
+
+test("an order that can't be written down isn't sent; an answer that can't be still counts, and blocks after a restart", async () => {
+  const write = fs.writeFileSync;
+  const full = (file, ...x) => {
+    if (String(file).includes("orders-log")) throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+    return write(file, ...x);
+  };
+  let r = freshDesk(fine);
+  fs.writeFileSync = full;
+  try {
+    const a = await r.order();
+    assert.equal(a.state, "refused");
+    assert.match(a.error, /nothing was sent/);
+    assert.equal(r.sentOrders().length, 0);
+  } finally {
+    fs.writeFileSync = write;
+  }
+  r = freshDesk(async (q) => {
+    fs.writeFileSync = full;
+    return fine(q);
+  });
+  try {
+    assert.equal((await r.order()).state, "sent");
+  } finally {
+    fs.writeFileSync = write;
+  }
+  await assert.rejects(restarted(fine).order(), /had no answer/);
+});
+
+test("300 later orders don't push out one still waiting", async () => {
+  let lost = true;
+  const r = freshDesk((q) => (lost ? lose() : fine(q)));
+  const a = await r.order();
+  lost = false;
+  for (let i = 0; i < 305; i++) await r.order({ account: "Sim102" });
+  await assert.rejects(r.order(), /had no answer/);
+  const log = JSON.parse(fs.readFileSync(LOG, "utf8"));
+  assert.ok(log.length <= 300 && log.some((x) => x.id === a.id && x.state === "unknown"));
+  await assert.rejects(restarted(fine).order(), /had no answer/);
+});
+
+test("a log held for a moment by another program (antivirus) is read again, not written over", async () => {
+  await freshDesk(fine).order();
+  const before = fs.readFileSync(LOG, "utf8");
+  const read = fs.readFileSync;
+  const r = restarted(fine);
+  fs.readFileSync = (file, ...x) => {
+    if (String(file) === LOG) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+    return read(file, ...x);
+  };
+  try {
+    await assert.rejects(r.order(), /had no answer/, "not known yet, so no order");
+  } finally {
+    fs.readFileSync = read;
+  }
+  assert.equal(fs.readFileSync(LOG, "utf8"), before);
+  assert.equal((await r.order()).state, "sent");
+  freshDesk(fine); // nothing left waiting for the tests below
+});
+
 test("asking the add-on: whether an order can have got there", async () => {
   const dead = await deadPort();
   dead.close();
@@ -188,11 +334,15 @@ test("the buttons: when they can't be pressed, and what a press came to", () => 
   assert.match(why({ state: { ...state, symbol: "CME:GC1!" } }), /Loading this market/);
   assert.match(why({ state: { ...state, answering: false, error: "closed" } }), /closed/);
   assert.match(why({ state: { ...state, unsure: [{ account: "Sim101" }] } }), /Check NinjaTrader/);
+  assert.match(why({ state: { ...state, unsure: [{ account: "*" }] } }), /Check NinjaTrader/);
   assert.match(why({ account: { ...account, connected: false } }), /isn't connected/);
   assert.match(why({ busy: true }), /Sending/);
   assert.match(why({ lost: "x" }), /Check NinjaTrader/);
   assert.match(why({ account: null }), /Pick an account/);
   assert.match(outcome({ what: "Buy 1", state: "unknown" }).text, /may or may not be in/);
+  const waiting = [{ id: "a", account: "Sim101", what: "Buy 1 NQ 03-27 market", at: 1e12 }];
+  assert.match(unsureText(waiting)[0], /Buy 1 NQ 03-27 market on Sim101, .*may or may not be in/);
+  assert.deepEqual(unsureText(waiting, "a"), [], "not twice when it's the ticket's last order");
   assert.match(outcome({ what: "Buy 1", state: "sent", order: { state: "Filled", avg: 21000 } }).text, /filled at 21,000/);
   assert.match(outcome({ what: "Buy 1", state: "sent", order: { state: "Rejected" } }).text, /rejected/);
 });
