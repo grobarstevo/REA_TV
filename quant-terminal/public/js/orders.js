@@ -102,7 +102,12 @@ export function initDesk(app) {
     })().finally(() => (asking = null)));
   const loop = async () => {
     clearTimeout(timer);
-    if (D.unlocked && !document.hidden) await D.refresh();
+    try {
+      if (D.unlocked && !document.hidden) await D.refresh();
+    } catch (e) {
+      console.error(e); // whatever went wrong with one look, the next one still comes
+    }
+    clearTimeout(timer);
     timer = setTimeout(loop, D.ui ? 1000 : 3000);
   };
   D.start = async () => {
@@ -110,7 +115,8 @@ export function initDesk(app) {
     await D.refresh();
     loop();
   };
-  document.addEventListener("visibilitychange", () => !document.hidden && D.unlocked && loop());
+  // back on the screen (a phone's app stays open for days): orders turned on or off meanwhile show too
+  document.addEventListener("visibilitychange", () => !document.hidden && timer && (D.unlocked ? loop() : D.refresh()));
 
   // One press, one order. The buttons wait for its answer; nothing is ever sent again by itself.
   D.press = async (side, { qty, type, price, atm }) => {
@@ -155,17 +161,23 @@ export function initDesk(app) {
     D.refresh();
   };
   const act = async (url, body) => {
+    let r = null;
     try {
-      await api.post(url, body);
+      r = await api.post(url, body);
     } catch (e) {
       app.toast(e.message, "err", 12000);
       if (e.status === 403) D.unlocked = false;
     }
     await wait(250);
     D.refresh();
+    return r;
   };
   D.cancel = (ref) => act("/api/orders/cancel", { account: D.account, ref });
-  D.flatten = (all) => act("/api/orders/flatten", { account: D.account, ...(all ? { all: true } : { symbol: pane()?.cfg.symbol }) });
+  D.flatten = async (all) => {
+    const account = D.account;
+    const r = await act("/api/orders/flatten", { account, ...(all ? { all: true } : { symbol: pane()?.cfg.symbol }) });
+    if (r?.asked === 0) app.toast(`Nothing was open or working${all ? "" : " in this market"} on ${account}.`);
+  };
   D.pause = (on) => act("/api/orders/pause", { on });
   D.lock = async () => {
     await act("/api/orders/lock");
@@ -280,7 +292,9 @@ export function renderTicket(side, app) {
       : "";
     const openEl = $("[data-open]");
     if (openEl.dataset.html !== open) ((openEl.innerHTML = open), (openEl.dataset.html = open));
-    const market = (q?.instrument || app.active?.cfg.symbol.replace(/^CME:|1!$/g, "") || "").split(" ")[0];
+    // NQ: every contract month of it. On a chart of one contract, that contract only.
+    const sym = app.active?.cfg.symbol || "";
+    const market = /1!$/.test(sym) ? sym.replace(/^CME:|1!$/g, "") : q?.instrument || sym.replace(/^CME:/, "");
     text($("[data-flat]"), `Flatten ${market} and cancel its orders`);
     $("[data-flat]").disabled = $("[data-flatall]").disabled = !a;
     text($("[data-pause]"), st?.paused ? "Allow new orders again" : "Pause new orders");

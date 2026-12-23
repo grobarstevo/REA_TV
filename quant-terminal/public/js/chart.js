@@ -2237,6 +2237,7 @@ export class ChartPane {
     this.dead = true;
     clearTimeout(this.drawTimer);
     clearTimeout(this.healTimer);
+    cancelAnimationFrame(this.glideFrame); // or the candle glides on for a moment on a chart that's gone
     this.stopLive();
     clearInterval(this.replayTimer);
     clearInterval(this.countdownTimer);

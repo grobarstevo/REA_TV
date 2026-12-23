@@ -70,6 +70,21 @@ jobs:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
           QT_NO_OPEN: "1"
 
+  # NinjaTrader's add-on, compiled: with the C# 5 compiler that comes with Windows, against stand-ins
+  # for the parts of NinjaTrader it uses (NinjaTrader itself isn't on GitHub's machines).
+  addon:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - shell: pwsh
+        working-directory: quant-terminal/ninjatrader
+        run: |
+          $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
+          & "$fw\csc.exe" /nologo /target:library /warnaserror+ "/out:$env:RUNNER_TEMP\addon.dll" "/lib:$fw\WPF" /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll QuantTerminalBridge.cs compile-check\NinjaTraderStandIns.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "The add-on compiles."
+
   # The app in a real browser at phone, tablet and computer size, on made-up prices (scripts/screens.js):
   # every screen has to fit and work. The pictures are kept with the run for a week.
   screens:

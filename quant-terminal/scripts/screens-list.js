@@ -339,7 +339,7 @@ export const SCENES = [
     name: "pc-orders",
     size: PC,
     before: withOrders,
-    run: async ({ page, wait, shot }) => {
+    run: async ({ page, wait, bridge, shot }) => {
       await page.until(`document.body.classList.contains("orders-on")`, 10000, "orders turned on");
       await page.press('#rightbar [data-side="orders"]');
       await wait(1200);
@@ -347,6 +347,15 @@ export const SCENES = [
       await wait(2000);
       await noOverlap(page);
       await shot();
+      // NinjaTrader closed: the buttons go off, the account is still a simulation one, and the ticket
+      // works again by itself once NinjaTrader is back
+      const buy = `document.querySelector('.tk-go [data-side="B"]')`;
+      bridge.close();
+      await page.until(`${buy}.disabled && /isn't answering/.test(document.querySelector("[data-why]").textContent)`, 10000, "the ticket saying NinjaTrader isn't answering");
+      ok(await page.js(`/SIMULATION/.test(document.querySelector("[data-kind]").textContent)`), "a simulation account shown as real money while NinjaTrader is closed");
+      ok(!(await page.js(`document.querySelector("[data-open]").textContent`)), "a position shown that nobody can vouch for");
+      bridge.open();
+      await page.until(`!${buy}.disabled`, 15000, "the ticket working again after NinjaTrader is back");
       await page.press("[data-flatall]");
       await wait(500);
     },

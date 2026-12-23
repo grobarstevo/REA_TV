@@ -185,14 +185,18 @@ async function startApp(tmp, name) {
   fs.writeFileSync(path.join(data, "feeds.json"), JSON.stringify({ ninjatrader: { url: `http://127.0.0.1:${bridgePort}` } }));
   const env = { ...process.env, QT_NT_PORT: String(bridgePort), QT_DATA_DIR: data, QT_ORDERS_FILE: path.join(data, "QuantTerminalOrders.txt"), QT_NO_OPEN: "1", PORT: String(port), HOST: "127.0.0.1", QT_TRADES_MS: "1500" };
   const log = fs.openSync(path.join(OUT, `${name}.server.log`), "w");
-  const procs = [spawn(process.execPath, [path.join(root, "ninjatrader", "mock-bridge.js")], { env, stdio: ["ignore", log, log] }), spawn(process.execPath, [path.join(root, "server.js")], { env, stdio: ["ignore", log, log] })];
+  const openBridge = () => spawn(process.execPath, [path.join(root, "ninjatrader", "mock-bridge.js")], { env, stdio: ["ignore", log, log] });
+  let nt = openBridge();
+  const srv = spawn(process.execPath, [path.join(root, "server.js")], { env, stdio: ["ignore", log, log] });
+  // NinjaTrader closed and opened again, for a scene
+  const bridge = { close: () => nt.kill(), open: () => (nt = openBridge()) };
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
     if (await fetch(`${url}/api/health`).then((r) => r.ok, () => false)) break;
     if (i > 100) throw new Error("Quant Terminal didn't start");
     await wait(150);
   }
-  return { url, stop: () => procs.forEach((p) => p.kill()) };
+  return { url, bridge, stop: () => [nt, srv].forEach((p) => p.kill()) };
 }
 
 const chrome = findChrome();
@@ -214,7 +218,7 @@ async function play(s) {
     await p.go(app.url);
     await p.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the charts loading");
     await wait(1800);
-    await s.run({ page: p, wait, url: app.url, shot: (n = s.name) => p.picture(n) });
+    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, shot: (n = s.name) => p.picture(n) });
     if (p.errors.length) throw new Error(`The page reported: ${[...new Set(p.errors)].join(" | ").slice(0, 900)}`);
     console.log(`ok   ${s.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
   } catch (e) {

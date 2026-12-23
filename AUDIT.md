@@ -38,6 +38,31 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Audit of the last day's changes, 23 Dec 2026 (evening)
+
+Everything added since the full audit below, read again and tried in a real browser: the order ticket, trades and replays, news, the live data alarm, phone alerts tried again, deleted items, the files the phone keeps, holiday hours, labels, and the phone screens. **658 tests, all passing** here (Linux). All 13 of the app's own screen checks pass.
+
+**Score: 9.5 for charting, the same as before. The order ticket has no score yet:** it has never run in a real NinjaTrader. Not for real money until the simulation checklist ([ORDERS.md](quant-terminal/ninjatrader/ORDERS.md)) is done on your PC.
+
+**Found and fixed**
+
+1. **NinjaTrader closing while the order ticket was open broke the ticket.** It called a simulation account REAL MONEY, left the old position on screen, and stayed dead until the page was reloaded. Now the buttons go off, the account keeps its right name, no position is claimed, and the ticket comes back by itself (7 seconds in the check).
+2. **"Flatten NQ" only closed the current contract month.** A position still in last month's contract after a roll stayed open, and nothing said so. It now covers every month of that market (add-on 1.3.1), and says when there was nothing to close.
+3. **Orders turned on at the PC** didn't show in a page that was already open.
+4. **Switching views while a price came in** now and then left an error behind in the page (seen once in seven runs): the last candle was still moving on a chart that was gone.
+
+**New check:** GitHub now compiles the NinjaTrader add-on on Windows with every change, against stand-ins for NinjaTrader's own code. The order calls were also compared with NinjaTrader's documentation: they match.
+
+**Measured:** 8 live charts with 9 indicators each keep the page 13% busy; after 40 tab switches and 12 layout changes, memory was no higher.
+
+**Known limits**
+
+- A position held overnight: if NinjaTrader no longer lists its entry, Today's trades reads the exit as a new trade, and that market's trades can come out the wrong way round for that day. Ending the day flat avoids it.
+- The live data alarm is on whenever futures are open, so closing NinjaTrader in the evening sends one phone message. Settings can limit it to 8 AM to 5 PM, or turn it off.
+- The early closes on 24 December 2026 could not be read on CME's own pages again (they didn't answer).
+
+**Only your machines can show:** the add-on in real NinjaTrader, an order on Sim101, your real fills, the phone going to PRI, and the new screens on a real phone.
+
 ## Seven audit findings, 23 Dec 2026
 
 1. **Orders with no answer** block new ones on their account through a restart; a lost or unreadable order log blocks every account until it's checked (`lib/orders.js`).

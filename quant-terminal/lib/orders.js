@@ -207,6 +207,8 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
     return market ? to : null;
   };
   const closed = "NinjaTrader isn't answering on this computer.";
+  // The accounts while NinjaTrader can't say what they hold: known by name and kind only
+  const unheard = (s, why) => ({ on: true, unlocked: true, answering: false, ...why, paused: s.paused, accounts: s.accounts.map((a) => ({ ...a, sim: !a.live, connected: false, positions: [], orders: [] })), unsure: unsure() });
 
   return {
     // For anyone who may see it: on or off, and whether this device is unlocked. No account names.
@@ -222,11 +224,11 @@ export function orderDesk({ url, target, ask = askAddon, now = Date.now }) {
       try {
         r = await ask(base, "GET", "/orders", at(symbol) || {}, s.key, 4000);
       } catch {
-        return { on: true, unlocked: true, answering: false, error: closed, paused: s.paused, accounts: s.accounts, unsure: unsure() };
+        return unheard(s, { error: closed });
       }
       if (r.status !== 200) {
         const old = r.status === 404 && /Unknown path/.test(r.body?.error || "");
-        return { on: true, unlocked: true, answering: false, oldAddon: old, error: old ? "NinjaTrader still runs the add-on from before orders. It updates itself at the next futures break." : r.body?.error || closed, paused: s.paused, accounts: s.accounts, unsure: unsure() };
+        return unheard(s, { oldAddon: old, error: old ? "NinjaTrader still runs the add-on from before orders. It updates itself at the next futures break." : r.body?.error || closed });
       }
       // an order whose answer was lost, found in NinjaTrader after all
       for (const x of r.body.sent || []) {

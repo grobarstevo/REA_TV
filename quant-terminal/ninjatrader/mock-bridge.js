@@ -226,10 +226,11 @@ function trade(method, path, q, key) {
     return { status: 200, body: { asked: 1 } };
   }
   if (path === "/flatten") {
-    const only = q.get("all") === "1" ? null : name();
+    // a market (root=NQ) is every month of it, as in the add-on
+    const mine = (i) => q.get("all") === "1" || (q.get("instrument") ? i === name() : i.split(" ")[0] === rootOf(q));
     let n = 0;
-    for (const o of resting(a)) if (!only || o.instrument === only) (n++, (o.state = "Cancelled"));
-    for (const i of [...a.held.keys()]) if (!only || i === only) (n++, a.held.delete(i));
+    for (const o of resting(a)) if (mine(o.instrument)) (n++, (o.state = "Cancelled"));
+    for (const i of [...a.held.keys()]) if (mine(i)) (n++, a.held.delete(i));
     return { status: 200, body: { asked: n } };
   }
   if (s.paused) return no(409, "New orders are paused");

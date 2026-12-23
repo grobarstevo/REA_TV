@@ -45,7 +45,7 @@ If any step does something else, turn orders off and tell Claude which one.
 - One press sends one order. It's never sent again by itself.
 - If NinjaTrader's answer is lost, the ticket says it **may or may not be in**, and stops until you've looked in NinjaTrader and pressed **I've checked**.
 - No new orders with no live price for 10 seconds, on a delayed chart, in replay, when the price moved more than 0.1% from what your chart showed, more than 3% away from the market, or over your limit.
-- **Flatten** works through all of that. It cancels the orders and closes the position.
+- **Flatten** works through all of that. It cancels the orders and closes the position, in every contract month of that market (so also last month's after a roll), or in the one contract the chart shows.
 - What it shows as open or working is what NinjaTrader said in the last second or so. If the two ever differ, NinjaTrader is right.
 - If the PC, NinjaTrader or the connection is down, the ticket can't reach anything. Keep your broker's own app or phone number at hand.
 

@@ -20,7 +20,7 @@ This connects Quant Terminal to NinjaTrader 8 on the same Windows PC. Your CME f
 
 2. In NinjaTrader, open **New > NinjaScript Editor** and press **F5** to compile. Wait for the sound or the "compiled" message.
 3. Open **New > NinjaScript Output**. It should say:
-   `Quant Terminal bridge 1.3.0 listening on http://127.0.0.1:8789`
+   `Quant Terminal bridge 1.3.1 listening on http://127.0.0.1:8789`
 4. Back in the `quant-terminal` folder, run:
 
    ```
@@ -44,7 +44,7 @@ Nothing to do: it follows updates by itself. When an update brings a new add-on,
 
 If NinjaTrader doesn't load the new one within a few minutes (say it can't compile it), the one before is put back, so the bridge and your own NinjaScript keep working, and Discord says what to do: in the `quant-terminal` folder, `node scripts/ninjatrader.js setup`, then **F5** in NinjaTrader's **NinjaScript Editor**, and send any red errors to Claude. That version isn't tried again by itself.
 
-To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones. Version 1.2.0 adds `/fills`, today's fills on your accounts, for the trades on your charts and their replays; the charts work as before on 1.1.0, only without the trades. Version 1.3.0 can place orders, once you turn that on ([ORDERS.md](ORDERS.md)).
+To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones. Version 1.2.0 adds `/fills`, today's fills on your accounts, for the trades on your charts and their replays; the charts work as before on 1.1.0, only without the trades. Version 1.3.0 can place orders, once you turn that on ([ORDERS.md](ORDERS.md)). Version 1.3.1: Flatten on a market covers every contract month of it.
 
 ## Markets
 

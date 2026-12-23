@@ -18,7 +18,7 @@
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.3.0 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.3.1 listening on http://127.0.0.1:8789".
 //
 // Your market data
 //   Prices come from the data connection you're logged into in NinjaTrader, under your own data
@@ -65,7 +65,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.3.0";
+		public const string Version = "1.3.1";
 
 		private static readonly object serverLock = new object();
 		private static QtBridgeServer server;
@@ -1167,18 +1167,23 @@ namespace NinjaTrader.NinjaScript.AddOns
 		}
 
 		// Cancels every order and closes the position, in one market or in all of them. It works while new
-		// orders are paused, and with no live price.
+		// orders are paused, and with no live price. root=NQ is every month of it, so a position still in
+		// last month's contract after a roll isn't left behind; instrument=NQ 03-27 is that one only.
 		public string Flatten(Dictionary<string, string> q, string key)
 		{
 			QtSwitch s = Allowed(key);
 			Account account = Named(Entry(s, Text(q, "account")).Name);
-			string only = Text(q, "all") == "1" ? null : feeds.ResolveInstrument(q).FullName;
+			bool all = Text(q, "all") == "1";
+			string month = Text(q, "instrument").Trim().Length > 0 ? feeds.ResolveInstrument(q).FullName : null;
+			string root = Text(q, "root").Trim();
+			if (!all && month == null && root.Length == 0) throw new QtBridgeException(400, "Give root=NQ, instrument=NQ 03-27 or all=1");
 			Dictionary<string, Instrument> found = new Dictionary<string, Instrument>();
 			foreach (Position p in Open(account)) if (p.Instrument != null) found[p.Instrument.FullName] = p.Instrument;
 			foreach (Order o in Working(account)) if (o.Instrument != null) found[o.Instrument.FullName] = o.Instrument;
 			List<Instrument> list = new List<Instrument>();
-			foreach (Instrument i in found.Values) if (only == null || i.FullName == only) list.Add(i);
-			QuantTerminalBridge.Log("Quant Terminal: flatten " + (only ?? "everything") + " on " + account.Name);
+			foreach (Instrument i in found.Values)
+				if (all || (month != null ? i.FullName == month : string.Equals(i.MasterInstrument.Name, root, StringComparison.OrdinalIgnoreCase))) list.Add(i);
+			QuantTerminalBridge.Log("Quant Terminal: flatten " + (all ? "everything" : month ?? root) + " on " + account.Name);
 			if (list.Count > 0) account.Flatten(list);
 			return "{\"asked\":" + list.Count + "}";
 		}

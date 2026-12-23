@@ -174,6 +174,25 @@ const lose = async () => {
   throw Object.assign(new Error("no answer"), { sent: true });
 };
 
+// 23 Dec 2026: NinjaTrader closing while the ticket was open stopped the page's ticket for good, with a
+// simulation account shown as real money: the accounts came without their kind and what they hold.
+test("while NinjaTrader isn't answering, the accounts keep their kind and nothing is said to be open", async () => {
+  for (const [how, why] of [[lose, /isn't answering/], [async () => ({ status: 404, body: { error: "Unknown path /orders" } }), /from before orders/], [async () => ({ status: 500, body: { error: "boom" } }), /boom/]]) {
+    const desk = O.orderDesk({ url: () => "http://127.0.0.1:1", target: orderTarget, now: () => 1e12, ask: how });
+    fs.rmSync(LOG, { force: true });
+    fs.rmSync(FILE, { force: true });
+    desk.set({ accounts: [{ name: "Sim101", max: 2 }, { name: "Real-1", live: true, max: 1 }] });
+    const s = await desk.state(O.unlock(1e12), "CME:NQ1!");
+    assert.equal(s.answering, false);
+    assert.match(s.error, why);
+    assert.deepEqual(s.accounts, [
+      { name: "Sim101", live: false, max: 2, sim: true, connected: false, positions: [], orders: [] },
+      { name: "Real-1", live: true, max: 1, sim: false, connected: false, positions: [], orders: [] },
+    ]);
+    assert.match(whyNot({ state: s, account: s.accounts[0], pane: {}, busy: false, lost: null }), why);
+  }
+});
+
 test("a restart remembers an order without an answer: its account waits until you've checked", async () => {
   const a = await freshDesk(lose).order();
   assert.equal(a.state, "unknown");
@@ -411,6 +430,18 @@ test("this page buys and flattens on the demo accounts; a page without your unlo
   assert.equal((await call("/api/orders/cancel", { method: "POST", who: "me", body: { account: "Sim101", ref: a.orders[0].ref } })).status, 404);
   assert.equal((await call("/api/orders/flatten", { method: "POST", who: "me", body: { account: "Sim101", symbol: "CME:NQ1!" } })).asked, 1);
   assert.deepEqual((await get()).accounts[0].positions, []);
+  // 23 Dec 2026: after a roll, flattening NQ on the NQ chart left a position in last month's contract open
+  assert.equal((await order({ instrument: "NQ 09-26" })).order.state, "Filled");
+  assert.equal((await order()).order.state, "Filled");
+  assert.deepEqual((await get()).accounts[0].positions.map((p) => p.qty), [1, 1]);
+  const flat = (symbol) => call("/api/orders/flatten", { method: "POST", who: "me", body: { account: "Sim101", symbol } });
+  assert.equal((await flat("CME:ES1!")).asked, 0, "another market is left alone, and the page hears nothing was open");
+  assert.equal((await flat("CME:NQ1!")).asked, 2);
+  assert.deepEqual((await get()).accounts[0].positions, []);
+  // a chart of one contract: that one only
+  await order({ instrument: "NQ 09-26" });
+  assert.equal((await flat("CME:NQH2027")).asked, 0);
+  assert.equal((await flat("CME:NQU2026")).asked, 1);
 });
 
 test("nobody else: the public link, people you let in, other web pages; and off is off from anywhere of yours", async () => {

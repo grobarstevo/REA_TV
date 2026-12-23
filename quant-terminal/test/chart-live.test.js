@@ -211,3 +211,29 @@ test("a compared market sits on this chart's own candles, and its newest price i
   assert.equal(drawn.at(-1).at(-1).value, 3);
   assert.equal(drawn.at(-1).at(-5).value, 2);
 });
+
+// 23 Dec 2026: switching views while a price was coming in left "Object is disposed" errors behind
+test("a chart that's closed stops its candle's glide: nothing is drawn on it afterwards", () => {
+  const frames = new Map();
+  let n = 0;
+  const saved = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame, globalThis.document];
+  globalThis.requestAnimationFrame = (fn) => (frames.set(++n, fn), n);
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  globalThis.document = { hidden: false };
+  try {
+    const p = pane();
+    let drawn = 0;
+    p.app.panes = [p];
+    p.main = { update: () => drawn++ };
+    p.chart = { remove() {} };
+    p.stopLive = () => {};
+    p.glide(bar(NOW));
+    p.glide(bar(NOW, 5));
+    assert.deepEqual([drawn, frames.size], [1, 1], "on its way to the new price");
+    p.destroy();
+    for (const fn of [...frames.values()]) fn(performance.now() + 100);
+    assert.equal(drawn, 1);
+  } finally {
+    [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame, globalThis.document] = saved;
+  }
+});
