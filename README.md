@@ -23,6 +23,11 @@ My trading setup: **Quant Terminal**, a free charting app that runs on my own co
 - **No marketing**: the maker's banner, links, PTQ tab and "bonus" labels are gone.
 - **BRIDGE ON / BRIDGE OFF** button at the top right, green or red, with details on hover.
 - **Alerts like TradingView's**: no expiry, the same triggers plus Once per minute, spikes between checks still fire, and `{{ticker}}`-style messages.
+- **News on the charts**: a line at each big US release (CPI, FOMC, NFP...) and a countdown for the last 5 minutes.
+- **My trades on the charts and a replay of each**: today's fills read from NinjaTrader (view only), a copied trade once, and a replay from the lead-up to a little after the exit, to save as a video or picture. Erased at the end of the day, and only on my private links.
+- **ICT tools** in the Indicators list: killzones, New York midnight open, opening gaps (NDOG, NWOG) and SMT divergence (NQ against ES).
+- **Live data alarm**: my phone gets a message if live futures data stops while futures are open.
+- **Press and hold a price** on the phone to set an alert there.
 - **Automatic rolls**: `NQ1!` follows NinjaTrader's front month and reloads on roll day. Named contracts like `GCG2027` work too.
 - **My TradingView watchlist** is built in (21 symbols, in its order), and so are my TradingView favourites as views: NQ (3m, 5m and 15m charts: two on top, one below, each with all the indicators), GC (the same on gold) and Mobile (NQ 5m, where a phone opens). Drag a chart by the handle at its top onto another to swap them, or drag the line between two charts to resize them.
 - **My 8 UT Bot alerts from TradingView** (Buy and Sell on NQ and gold, 3 and 5 minutes) come in on their own: once per minute, no expiry, to my Discord only.

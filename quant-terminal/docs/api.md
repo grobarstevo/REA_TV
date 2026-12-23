@@ -85,6 +85,16 @@ Indicator ids are the built-in ones (`ema`, `rsi`, `macd`, `bb`...) and your own
 
 The README's "Your own data files" section has the column and time formats.
 
+## Your trades of the day
+
+Read from NinjaTrader (its add-on 1.2.0 or later) and erased at the end of the day. Owner only, and only on your private links: the public link, the cloud copy and people you let in get a 403.
+
+| Request | Returns |
+|---|---|
+| `GET /api/trades` | `{ status, settings, choices, accounts, trades, erasesAt }`. One trade per round trip, a copied one once with `accounts` (how many it was on) and `totalPnl`. Times are Unix **milliseconds**; `pnl` is before fees. `status` is `ok`, `waiting`, `closed` (NinjaTrader isn't answering), `oldAddon` or `off` |
+| `PUT /api/trades` | Changes its settings: `on`, `account`, `lead` (15, 30 or 60 minutes before the entry), `tail` (2, 5 or 15 after the exit), `erase` (`midnight` or `futures`). `on: false` erases what's kept |
+| `GET /api/trades/replay?id=<id>` | One trade's candles: `minutes` for the day before it, `fine` (every `step` seconds) from the lead-up on, each `[time, open, high, low, close, volume]` |
+
 ## Alerts and webhooks
 
 Alerts run inside the app every 15 seconds, as long as it's running.
@@ -97,7 +107,7 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 | `DELETE /api/alerts/<id>` | Deletes it |
 | `GET /api/alerts/log` | The last 500 times an alert fired |
 | `POST /api/alerts/check` | Checks every alert now instead of waiting |
-| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires |
+| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires, a `notice` when live data stops or comes back, and `trades` when your trades of the day changed |
 
 ```json
 {

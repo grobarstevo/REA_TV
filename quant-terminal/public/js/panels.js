@@ -14,6 +14,7 @@ import { sessionOf } from "../lib/sessions.js";
 import { contractOf, toTick, futuresPnl } from "../lib/contracts.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { renderOrderBook } from "./orderbook.js";
+import { renderTrades } from "./trades.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
 import { moveSymbol, shownLists } from "./watchlist.js";
@@ -216,7 +217,7 @@ export function initPanels(app) {
   // Everything opens in the panel on the left, from the icons down the left edge, so the charts
   // keep the whole screen. The tools that used to sit under the charts open it wider.
   const WIDE = { tester: "Strategy tester", screener: "Screener", heatmap: "Heatmap", seasonals: "Seasonals", financials: "Financials", editor: "Indicator editor" };
-  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
+  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", trades: "Today's trades", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
   // Pickers: choosing a view or a drawing tool puts the panel back the way it was before.
   const PICKERS = ["views", "draw"];
   const isWide = (t) => t in WIDE;
@@ -310,6 +311,7 @@ export function initPanels(app) {
       views: () => app.renderViewsPanel(side),
       watchlist: renderWatchlist,
       alerts: renderAlerts,
+      trades: () => renderTrades(side, app),
       draw: () => app.renderDrawPanel(side),
       calendar: renderCalendar,
       news: () => renderNews(side, app),
@@ -510,6 +512,7 @@ export function initPanels(app) {
       if ($("#alList")) $("#alList").innerHTML = `<div class="pad hint-text">Can't show your alerts right now: ${esc(e.message)}</div>`;
       return;
     }
+    app.extras?.setAlerts(list); // their lines on the charts
     if (!$("#alList")) return; // another panel was opened meanwhile
     $("#alList").innerHTML =
       list
@@ -629,6 +632,7 @@ export function initPanels(app) {
         });
         app.closeModal();
         app.toast("Alert created.");
+        app.extras?.loadAlerts();
         if ("Notification" in window && Notification.permission === "default")
           Notification.requestPermission();
         if (sideOpen()) showSide("alerts"); // a folded panel stays folded: the charts keep the room
@@ -1873,6 +1877,10 @@ export function initPanels(app) {
   };
   P.onAlertFired = () => {
     if (sideTab === "alerts") renderAlerts();
+  };
+  P.onTrades = () => {
+    // not while one of its lists is open under your finger
+    if (sideTab === "trades" && sideOpen() && !(side.contains(document.activeElement) && document.activeElement.tagName === "SELECT")) renderSide();
   };
   P.onTheme = () => {
     renderBottom();

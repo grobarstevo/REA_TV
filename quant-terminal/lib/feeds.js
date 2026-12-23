@@ -613,6 +613,22 @@ export const ninjaTraderQuote = (root, instrument = null) => ntGet("/quote", ntT
 
 export const ninjaTraderDepth = (root, levels = 10, instrument = null) => ntGet("/depth", { ...ntTarget(root, instrument), levels });
 
+// Today's fills on your NinjaTrader accounts (the add-on from 1.2.0 on, read-only), from this
+// computer's NinjaTrader and, once linked, your other computer's: { fills: [...] }, each account's
+// once. Throws when none answers, with status 404 when the only add-on answering is an older one.
+// The copy that asks says which it is, and the cloud copy is refused (passToLocalNinjaTrader's caller
+// in server.js): trades stay on your own computers.
+export async function ninjaTraderFills(since, copy = "pc") {
+  const list = ntSources();
+  if (!list.length) throw feedError("NinjaTrader isn't set up");
+  const got = await Promise.allSettled(
+    list.map((src) => ntAsk(src.local ? src : { ...src, headers: { ...src.headers, "x-qt-copy": copy } }, "/fills", { since: String(Math.floor(since)) }, 5000)),
+  );
+  const ok = got.filter((r) => r.status === "fulfilled" && Array.isArray(r.value.fills));
+  if (!ok.length) throw got.map((r) => r.reason).find((e) => e?.status === 404) || got[0].reason || feedError("NinjaTrader isn't answering");
+  return { fills: ok.flatMap((r) => r.value.fills) };
+}
+
 // ---------- OANDA (forex, metals, your account's other instruments) ----------
 const OANDA_TF = { "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D" };
 
@@ -690,7 +706,7 @@ export function probes() {
 // laptop reading the PC's, the PC and the cloud copy reading the laptop's. This computer's own
 // add-on only (never passed on again), read-only, with this computer's contract pins and history
 // joining, so a chart looks the same on every link. Passes on what the add-on said.
-const PASS_PATHS = new Set(["/health", "/bars", "/quote", "/depth"]);
+const PASS_PATHS = new Set(["/health", "/bars", "/quote", "/depth", "/fills"]);
 export async function passToLocalNinjaTrader(pathname, params) {
   if (!PASS_PATHS.has(pathname)) return { status: 404, body: { error: "Unknown path" } };
   const k = ntCfg();

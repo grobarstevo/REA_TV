@@ -20,7 +20,7 @@ This connects Quant Terminal to NinjaTrader 8 on the same Windows PC. Your CME f
 
 2. In NinjaTrader, open **New > NinjaScript Editor** and press **F5** to compile. Wait for the sound or the "compiled" message.
 3. Open **New > NinjaScript Output**. It should say:
-   `Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789`
+   `Quant Terminal bridge 1.2.0 listening on http://127.0.0.1:8789`
 4. Back in the `quant-terminal` folder, run:
 
    ```
@@ -44,7 +44,7 @@ Nothing to do: it follows updates by itself. When an update brings a new add-on,
 
 If NinjaTrader doesn't load the new one within a few minutes (say it can't compile it), the one before is put back, so the bridge and your own NinjaScript keep working, and Discord says what to do: in the `quant-terminal` folder, `node scripts/ninjatrader.js setup`, then **F5** in NinjaTrader's **NinjaScript Editor**, and send any red errors to Claude. That version isn't tried again by itself.
 
-To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones.
+To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones. Version 1.2.0 adds `/fills`, today's fills on your accounts, for the trades on your charts and their replays; the charts work as before on 1.1.0, only without the trades.
 
 ## Markets
 
@@ -94,12 +94,13 @@ Linked, the laptop takes the PC's views, watchlists, alerts and sign-ins (same n
 
 **Shared it with a `QTNT-` code before?** That way is gone: linking replaces it. Linking the laptop turns the old sharing off by itself (and `node scripts/pc.js fix` on the PC, if the PC shared too); `node scripts/share-ninjatrader.js off` does it by hand. A list of codes left in `data/feeds.json` is ignored.
 
-**Safe:** your copies only answer each other over your own Tailscale, each request must carry the key they share, only read-only requests go through (prices, bars, order book), and web pages are refused. People you let in still get delayed data only.
+**Safe:** your copies only answer each other over your own Tailscale, each request must carry the key they share, only read-only requests go through (prices, bars, order book, and between the PC and the laptop only, your fills), and web pages are refused. People you let in still get delayed data only.
 
 ## Is it safe?
 
 - The add-on only answers programs on this computer, on `127.0.0.1`. Nothing on your network or the internet can reach it, and it refuses requests from web pages.
-- It's **read-only**. It reads prices and the order book. It has no way to place, change or cancel orders, and it never sees your account or logins.
+- It's **read-only**. It reads prices, the order book, and since 1.2.0 today's fills on your accounts (account name, side, size, price, time) for the trades on your charts. It has no way to place, change or cancel orders, and it never sees your logins, balances or passwords.
+- Your fills stay on your PC and laptop: never on the cloud copy, the public link or your sync folder, and never shown to people you let in. Turn them off in Today's trades > **Read my trades from NinjaTrader**.
 - Your market data is licensed to you. Keep it on your own screen: don't share or rebroadcast it.
 
 ## Try it without NinjaTrader
@@ -120,10 +121,11 @@ node scripts/ninjatrader.js off
 
 | File | What it is |
 |---|---|
-| `QuantTerminalBridge.cs` | The NinjaTrader add-on (C#). Answers `/health`, `/bars`, `/quote` and `/depth` on `http://127.0.0.1:8789` |
+| `QuantTerminalBridge.cs` | The NinjaTrader add-on (C#). Answers `/health`, `/bars`, `/quote`, `/depth` and `/fills` on `http://127.0.0.1:8789` |
 | `mock-bridge.js` | The demo stand-in, with the same answers and made-up prices |
 | `../lib/feeds.js` | Quant Terminal's side: NinjaTrader goes first for CME futures, then your Polygon key, then Yahoo's delayed data |
 | `../public/js/orderbook.js` | The Book tab |
+| `../lib/trades.js`, `../public/lib/trades.js` | Fills into trades, their replays, and erasing them at the end of the day |
 | `../lib/peer.js` (`peerNinjaTraders`), `/api/peer/nt` in `../server.js` | Your copies (PC, laptop, cloud copy) reading each other's NinjaTrader |
 
 Each chart keeps its own bar size in NinjaTrader (1m, 5m, 4h and so on, sessions from NinjaTrader's trading hours). Weekly and monthly charts are built from NinjaTrader's daily bars. The chart refreshes every second, and the Book tab twice a second.

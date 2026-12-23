@@ -63,7 +63,7 @@ function setup() {
     "3. In NinjaTrader: New > NinjaScript Editor, press F5 to compile (only this first time: after updates,\n" +
       "   Quant Terminal copies the new add-on in by itself while futures are closed, and NinjaTrader compiles it).\n" +
       "   Then New > NinjaScript Output should say\n" +
-      "   \"Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789\".\n" +
+      "   \"Quant Terminal bridge 1.2.0 listening on http://127.0.0.1:8789\".\n" +
       "4. Then run: node scripts/ninjatrader.js check",
   );
 }

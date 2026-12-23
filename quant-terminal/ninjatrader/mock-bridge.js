@@ -136,6 +136,32 @@ function rootOf(q) {
   return root;
 }
 
+// Made-up trades on four made-up accounts, as a copier leaves them: one every 40 minutes of the past
+// day while futures are open, in and out at the made-up prices, on "Demo-1" first and the copies
+// a moment later (two of them on the micro).
+function fills(since) {
+  const now = Date.now();
+  const out = [];
+  for (let k = Math.ceil(since / 2400e3); k * 2400e3 < now; k++) {
+    const t0 = k * 2400e3;
+    const s = sessionStart(t0 / 1000, CME);
+    if (!trades(s) || t0 / 1000 > s + SESSION - 1800) continue;
+    const root = hash(k) < 0.6 ? "NQ" : "GC";
+    const micro = root === "NQ" ? "MNQ" : "MGC";
+    const long = hash(k + 7) < 0.5;
+    const held = (4 + Math.floor(hash(k + 3) * 14)) * 60e3;
+    ["Demo-1", "Demo-2", "Demo-3", "Demo-4"].forEach((account, i) => {
+      const r = i < 2 ? root : micro;
+      const add = (what, t, side, qty) =>
+        t < now && t >= since && out.push({ id: `${k}-${account}-${what}`, account, sim: true, instrument: contract(r).replace(" (DEMO)", ""), side, qty, price: clean(roundTo(price(root, t / 1000), MARKETS[root][1])), time: t });
+      add("in", t0 + i * 350, long ? "B" : "S", 2);
+      add("half", t0 + held * 0.6 + i * 350, long ? "S" : "B", 1);
+      add("out", t0 + held + i * 350, long ? "S" : "B", 1);
+    });
+  }
+  return out;
+}
+
 const int = (v, d, lo, hi) => Math.max(lo, Math.min(hi, Number.parseInt(v, 10) || d));
 
 const server = http.createServer((req, res) => {
@@ -167,6 +193,7 @@ const server = http.createServer((req, res) => {
       const root = rootOf(q);
       return send(200, { instrument: nameOf(q, root), tickSize: MARKETS[root][1], demo: true, ...depth(root, int(q.get("levels"), 10, 1, 50)) });
     }
+    if (u.pathname === "/fills") return send(200, { demo: true, fills: fills(Number(q.get("since")) || 0) });
     return send(404, { error: `Unknown path ${u.pathname}` });
   } catch (e) {
     return send(e.status || 500, { error: e.message });

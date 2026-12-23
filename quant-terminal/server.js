@@ -25,8 +25,10 @@ import * as update from "./lib/update.js";
 import * as autoupdate from "./lib/autoupdate.js";
 import * as crash from "./lib/crash.js";
 import * as ntaddon from "./lib/ntaddon.js";
+import * as watch from "./lib/watch.js";
+import { tradeKeeper } from "./lib/trades.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
-import { sessionOf } from "./public/lib/sessions.js";
+import { sessionOf, isMarketOpen } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
 import { parseTf } from "./public/lib/series.js";
@@ -272,6 +274,13 @@ function broadcast(type, payload, to = null) {
   for (const res of clients) if (!to || res.qtUser === to) res.write(msg);
 }
 alerts.onFire((e) => broadcast("alert", e, e.user || "owner")); // each person sees their own
+
+// Your trades of the day (lib/trades.js), once this copy is running. They stay on your own
+// computers: never for people you let in, never on the cloud copy, never over the public link.
+let trades = null;
+let feedWatcher = null; // the live data watch (lib/watch.js), once running
+const TRADES_PRIVATE = "Your trades only show on your private links (PRI): your PC's, or your laptop's.";
+const tradesAllowed = (req) => !peer.isStandby() && !fromInternet(req);
 setInterval(() => {
   for (const res of clients) res.write(": keep-alive\n\n");
 }, 25000).unref();
@@ -397,7 +406,7 @@ function openToAll(p) {
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop|trades)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -463,6 +472,17 @@ async function route(req, res, url, p, q, user) {
       // whether your other computers' NinjaTrader can be asked (checked once a minute)
       const partner = (await peer.peerNinjaTradersChecked(), peer.partnerName());
       return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
+    }
+    // ---------- your trades of the day and their replays (lib/trades.js) ----------
+    if (p === "/api/trades" || p === "/api/trades/replay") {
+      if (!tradesAllowed(req)) return send(res, 403, { error: TRADES_PRIVATE, privateOnly: true });
+      if (!trades) return send(res, 503, { error: "Quant Terminal is still starting." });
+      if (p === "/api/trades" && req.method === "GET") return send(res, 200, trades.list());
+      if (p === "/api/trades" && req.method === "PUT") return send(res, 200, trades.set(await readBody(req)));
+      if (p === "/api/trades/replay" && req.method === "GET") {
+        const clip = trades.replay(q.id);
+        return clip ? send(res, 200, clip) : send(res, 404, { error: "That replay isn't here any more. Replays are erased at the end of the day." });
+      }
     }
     // ---------- signing in, and the people you let in ----------
     if (p === "/api/me") {
@@ -730,7 +750,7 @@ async function route(req, res, url, p, q, user) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
       if (p === "/api/peer/ping")
-        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
       // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
       if (p === "/api/peer/workspace" && req.method === "GET") {
@@ -741,9 +761,17 @@ async function route(req, res, url, p, q, user) {
         }
         return send(res, 200, doc, { "Content-Type": "application/json", ETag: tag });
       }
-      // the cloud copy reading this PC's NinjaTrader for your charts there (read-only)
-      const ntPass = /^\/api\/peer\/nt(\/(?:health|bars|quote|depth))$/.exec(p);
+      // the PC, before it says live data stopped: has the cloud copy said so already? And telling the
+      // cloud copy that the PC has (lib/watch.js)
+      if (p === "/api/peer/feed") {
+        if (req.method === "POST") peer.noteFeed((await readBody(req)).told === true);
+        return send(res, 200, { feed: feedWatcher?.status() || null });
+      }
+      // the cloud copy reading this PC's NinjaTrader for your charts there (read-only). Your fills
+      // only go between the PC and the laptop, never to the cloud copy.
+      const ntPass = /^\/api\/peer\/nt(\/(?:health|bars|quote|depth|fills))$/.exec(p);
       if (ntPass && req.method === "GET") {
+        if (ntPass[1] === "/fills" && (peer.isStandby() || !["pc", "laptop"].includes(req.headers["x-qt-copy"]))) return send(res, 403, { error: "Trades stay on your own computers" });
         const r = await feeds.passToLocalNinjaTrader(ntPass[1], q);
         return send(res, r.status, r.body);
       }
@@ -1072,6 +1100,42 @@ if (isMain) {
     cloudBuild: peer.peerBuild,
   });
   updater.start();
+  // live data stopping while futures are open, and big news coming up (lib/watch.js)
+  const notice = (text) => broadcast("notice", { text }, "owner");
+  feedWatcher = watch.feedWatch({
+    role: peer.role,
+    feed: () => watch.feedNow({ status: feeds.ninjaTraderStatus, quote: feeds.ninjaTraderQuote }),
+    pc: peer.pcFeed,
+    other: peer.otherFeed,
+    tell: async (text, kind) => {
+      notice(text);
+      await tellOwner(text);
+      if (kind === "stopped") peer.otherFeed(true);
+    },
+  });
+  watch.startWatches([
+    feedWatcher,
+    watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: tellOwner }),
+  ]);
+  // your trades of the day and their replays; not on the cloud copy
+  trades = tradeKeeper({
+    fills: (since) => {
+      if (peer.isStandby()) throw httpError(404, "Not on the cloud copy");
+      return feeds.ninjaTraderFills(since, peer.copyName());
+    },
+    candles: async (symbol, tf, limit) => {
+      const r = await data.getCandles(symbol, tf, limit, { live: true });
+      if (r.provider !== "NinjaTrader") throw new Error("NinjaTrader isn't answering");
+      return r.candles;
+    },
+    front: (root) => feeds.ninjaTraderContract(root)?.name || null,
+    onChange: () => broadcast("trades", {}, "owner"),
+  });
+  (function again() {
+    // a set up NinjaTrader only; every 3 seconds, or every 30 while futures are closed
+    const go = peer.isStandby() || !feeds.hasNinjaTrader() ? Promise.resolve() : trades.tick().catch((e) => console.error(`Trades: ${e.message}`));
+    go.then(() => setTimeout(again, Number(process.env.QT_TRADES_MS) || (isMarketOpen("CME:NQ1!") ? 3000 : 30000)).unref());
+  })();
   // NinjaTrader's add-on follows updates by itself, while futures are closed (lib/ntaddon.js)
   ntaddon.keepUpToDate({
     bridge: feeds.localNinjaTrader,

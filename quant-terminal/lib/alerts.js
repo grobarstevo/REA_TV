@@ -25,7 +25,7 @@
 import crypto from "node:crypto";
 import { getCandles, resolve } from "./providers.js";
 import { conditionFn, resolveSeries } from "../public/lib/backtest.js";
-import { withSession } from "../public/lib/indicators.js";
+import { withSession, BY_ID } from "../public/lib/indicators.js";
 import { sessionOf, isMarketOpen } from "../public/lib/sessions.js";
 import { hasNinjaTrader } from "./feeds.js";
 import * as store from "./store.js";
@@ -417,6 +417,16 @@ export async function isFastSymbol(symbol) {
   return sessionOf(id) === "cme";
 }
 
+// The other market an indicator of this alert compares with (SMT Divergence: pairSymbol in its
+// definition), at the same timeframe: { symbol, bars }, or null when none does.
+export async function pairOf(a, symbol, load) {
+  for (const spec of Object.values(a.indicators || {})) {
+    const other = BY_ID[spec?.id]?.pairSymbol?.(symbol, { ...spec.params });
+    if (other) return { symbol: other, bars: (await load(other)).candles };
+  }
+  return null;
+}
+
 async function evaluateOnce(only, who = { owner: true, guests: true }) {
   const active = alerts.filter((a) => a.active && (a.user ? who.guests : who.owner));
   // each person's watchlists, for alerts on a whole list
@@ -461,6 +471,7 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
         const realtime = a.trigger !== "oncePerBarClose";
         const i = realtime ? bars.length - 1 : bars.length - 2;
         const bar = bars[i];
+        const pair = await pairOf(a, id, (s) => (pub ? people.runAs(GUEST_DATA, () => getCandles(s, tf, ALERT_BARS)) : getCandles(s, tf, ALERT_BARS, { live: true })));
         const make = conditionFn(bars, a.indicators);
         const get = resolveSeries(bars, a.indicators || {});
         // Indicators are worked out here, on the symbol's trading session (CME days start at 6pm New York).
@@ -472,7 +483,7 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
             }
             return make(c);
           }),
-          { symbol: id },
+          { symbol: id, pair },
         );
         const test = (k) => (a.match === "any" ? tests.some((t) => t(k)) : tests.every((t) => t(k)));
         await check(a, symbol, bar, test, i);

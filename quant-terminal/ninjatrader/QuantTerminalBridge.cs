@@ -4,14 +4,14 @@
 // What it does
 //   Opens a small read-only web service at http://127.0.0.1:8789. Only programs on this computer
 //   can reach it, never your network. Quant Terminal asks it for bars, the latest quote and the
-//   order book (Level 2). It can't place, change or cancel orders, and it never sees your
-//   account, logins or passwords.
+//   order book (Level 2), and for today's fills on your accounts, to show your trades on its charts.
+//   It can't place, change or cancel orders, and it never sees your logins or passwords.
 //
 // Install (ninjatrader/README.md has the same steps in plain words)
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.1.0 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.2.0 listening on http://127.0.0.1:8789".
 //
 // Your market data
 //   Prices come from the data connection you're logged into in NinjaTrader, under your own data
@@ -23,7 +23,8 @@
 //        &merge=plain (default) | adjusted | none     how older contracts join the history
 //   /quote?root=NQ
 //   /depth?root=NQ&levels=10
-//   Any of them takes instrument=NQ 03-27 in place of root=NQ to pick a contract yourself.
+//   /fills?since=1766460000000    today's executions on every account, from that time (ms, UTC) on
+//   The price ones take instrument=NQ 03-27 in place of root=NQ to pick a contract yourself.
 //
 // Rolls
 //   root=NQ means the front month: the contract NinjaTrader's own rollover dates say is current
@@ -54,7 +55,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.1.0";
+		public const string Version = "1.2.0";
 
 		private static readonly object serverLock = new object();
 		private static QtBridgeServer server;
@@ -65,7 +66,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			if (State == State.SetDefaults)
 			{
 				Name = "Quant Terminal Bridge";
-				Description = "Shares live prices and the order book with Quant Terminal on this computer. Read-only: it can't trade.";
+				Description = "Shares live prices, the order book and today's fills with Quant Terminal on this computer. Read-only: it can't trade.";
 			}
 			else if (State == State.Configure || State == State.Active)
 			{
@@ -263,6 +264,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				if (path == "/bars") return feeds.Bars(q);
 				if (path == "/quote") return feeds.Quote(q);
 				if (path == "/depth") return feeds.Depth(q);
+				if (path == "/fills") return QtAccounts.Fills(q);
 				status = 404;
 				return Error("Unknown path " + path);
 			}
@@ -773,6 +775,60 @@ namespace NinjaTrader.NinjaScript.AddOns
 		{
 			try { depth.Update -= OnUpdate; } catch { }
 		}
+	}
+
+	// ---------- your fills, read-only ----------
+	// The executions NinjaTrader holds for this session (Control Center > Executions), on every
+	// account. Read when Quant Terminal asks, every few seconds; nothing is subscribed to or changed.
+	internal static class QtAccounts
+	{
+		public static string Fills(Dictionary<string, string> q)
+		{
+			string raw;
+			long since = 0;
+			if (q.TryGetValue("since", out raw)) long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out since);
+
+			List<Account> accounts = new List<Account>();
+			lock (Account.All)
+			{
+				foreach (Account a in Account.All) accounts.Add(a);
+			}
+			StringBuilder sb = new StringBuilder("{\"fills\":[");
+			bool first = true;
+			foreach (Account account in accounts)
+			{
+				string name = account.Name;
+				if (string.IsNullOrEmpty(name) || name == "Backtest") continue;
+				// copied out first, so the account's own list is held for as short as possible
+				List<Execution> fills = new List<Execution>();
+				lock (account.Executions)
+				{
+					foreach (Execution e in account.Executions) fills.Add(e);
+				}
+				foreach (Execution e in fills)
+				{
+					if (e == null || e.Instrument == null || e.Quantity == 0) continue;
+					long time = QtTime.ToUnix(e.Time) * 1000 + e.Time.Millisecond;
+					if (time < since) continue;
+					if (!first) sb.Append(',');
+					first = false;
+					sb.Append("{\"id\":").Append(QtJson.Str(e.ExecutionId))
+						.Append(",\"account\":").Append(QtJson.Str(name))
+						.Append(",\"sim\":").Append(IsSimulation(name) ? "true" : "false")
+						.Append(",\"instrument\":").Append(QtJson.Str(e.Instrument.FullName))
+						.Append(",\"side\":").Append(e.MarketPosition == MarketPosition.Long ? "\"B\"" : "\"S\"")
+						.Append(",\"qty\":").Append(Math.Abs(e.Quantity).ToString(CultureInfo.InvariantCulture))
+						.Append(",\"price\":").Append(QtJson.Num(e.Price))
+						.Append(",\"time\":").Append(time.ToString(CultureInfo.InvariantCulture)).Append('}');
+				}
+			}
+			return sb.Append("]}").ToString();
+		}
+
+		// NinjaTrader's own practice accounts: Sim101 and the like, and the Playback one. Any other
+		// name counts as a real account.
+		private static readonly Regex Practice = new Regex("^(Sim|Playback)[0-9]+$");
+		public static bool IsSimulation(string name) { return Practice.IsMatch(name); }
 	}
 
 	// ---------- helpers ----------
