@@ -69,6 +69,7 @@ export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!"
   let st = load();
   let written = JSON.stringify(st);
   let live = null;
+  let doubts = 0; // times "stopped" went out with no answer: it may have arrived
   const save = () => {
     // when it was last live only needs to be right to a few minutes on disk
     const text = JSON.stringify({ ...st, lastLive: Math.floor(st.lastLive / 300000) * 300000 });
@@ -108,6 +109,7 @@ export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!"
         said = `Live data is back after ${mins(now() - st.told.at + (cloud ? CLOUD_GRACE_MS : GRACE_MS))}. Futures charts are live from NinjaTrader again.`;
         await tell(said, "back").catch(() => {});
       }
+      doubts = 0;
       st = { lastLive: now(), downSince: 0, told: null };
       save();
       return said;
@@ -121,8 +123,10 @@ export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!"
         try {
           await tell(said, "stopped");
           st.told = { by: "me", at: now() };
-        } catch {
+        } catch (e) {
           said = null; // not sent (this computer offline, say): tried again next time
+          // sent twice with no answer either time: likely there, so not over and over
+          if (e?.maybe && ++doubts >= 2) st.told = { by: "me", at: now() };
         }
       }
     }

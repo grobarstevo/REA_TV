@@ -1128,7 +1128,13 @@ if (isMain) {
   // a sign-in changed here (someone added, a new password): the cloud copy takes it within seconds
   people.onChange(() => peer.pushSoon());
   // notes from this copy to your phone; from the laptop, they say so
-  const tellOwner = (text) => people.runAs(people.OWNER, () => alerts.tellOwner(peer.role() === "laptop" ? `Laptop: ${text}` : text));
+  const tellOwner = (text, opts) => people.runAs(people.OWNER, () => alerts.tellOwner(peer.role() === "laptop" ? `Laptop: ${text}` : text, opts));
+  // the same for whoever has other work waiting: up to 10 seconds, while it keeps being tried behind
+  const tellSoon = (text, opts) => {
+    const done = tellOwner(text, opts);
+    done.catch((e) => console.error(`A note to your phone didn't get through: ${e.message}`));
+    return Promise.race([done, new Promise((r) => setTimeout(r, 10000).unref())]);
+  };
   const seeded = alerts.seedMyAlerts();
   if (seeded) console.log(`  Added your ${seeded} TradingView alerts (UT Bot on NQ and GC). They go to the Discord link in Settings > Alerts to my phone.`);
   alerts.start();
@@ -1140,13 +1146,14 @@ if (isMain) {
     restart: () => update.restart(port),
     runningBuild: commitNow,
     restartOnly: () => update.restart(port, "files"),
-    notify: tellOwner,
+    notify: tellSoon,
     peerRole: peer.role,
     peerUrl: () => peer.peerConfig()?.peer,
     cloudBuild: peer.peerBuild,
   });
   updater.start();
   // live data stopping while futures are open, and big news coming up (lib/watch.js)
+  let lastNotice = "";
   const notice = (text) => broadcast("notice", { text }, "owner");
   feedWatcher = watch.feedWatch({
     role: peer.role,
@@ -1154,14 +1161,15 @@ if (isMain) {
     pc: peer.pcFeed,
     other: peer.otherFeed,
     tell: async (text, kind) => {
-      notice(text);
-      await tellOwner(text);
-      if (kind === "stopped") peer.otherFeed(true);
+      if (text !== lastNotice) notice((lastNotice = text)); // once on the page, however often it's tried
+      if (kind !== "stopped") return tellSoon(text);
+      await tellOwner(text, { within: 15000 }); // not in by then: the watch looks again, and tries again
+      peer.otherFeed(true);
     },
   });
   watch.startWatches([
     feedWatcher,
-    watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: tellOwner }),
+    watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: (text) => tellSoon(text, { within: 90000 }) }),
   ]);
   // your trades of the day and their replays; not on the cloud copy
   trades = tradeKeeper({
@@ -1186,10 +1194,10 @@ if (isMain) {
   ntaddon.keepUpToDate({
     bridge: feeds.localNinjaTrader,
     quiet: () => autoupdate.quietNow(),
-    notify: tellOwner,
+    notify: tellSoon,
   });
   const crashNote = crash.takeNote();
-  if (crashNote) tellOwner(crashNote).catch(() => {});
+  if (crashNote) tellSoon(crashNote).catch(() => {});
   if (peer.role()) console.log(`  Linked with your ${peer.isStandby() ? "PC" : "cloud copy"} at ${peer.peerConfig().peer}`);
   console.log(
     `\n  Quant Terminal ${VERSION} is running\n\n  Open:  ${url}\n  Stop:  Ctrl+C\n  Data:  ${store.DATA_DIR}\n`,

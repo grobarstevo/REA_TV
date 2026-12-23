@@ -2549,8 +2549,10 @@ class App {
     };
     es.addEventListener("alert", (m) => {
       const e = JSON.parse(m.data);
-      // a Discord-only alert stays quiet here once it's sent; if sending failed it pops up anyway
-      if (!(e.quiet && e.webhook === "sent")) {
+      // a Discord-only alert stays quiet here once it's sent, or while it's still being tried; if
+      // sending failed it pops up anyway. (Any other one has popped up already when it fails later.)
+      if (e.quiet ? !["sent", "trying again"].includes(e.webhook) : !this.poppedUp?.has(e.id)) {
+        (this.poppedUp ||= new Set()).add(e.id);
         this.toast(e.text, "alert", 12000);
         this.beep();
         this.notify("Quant Terminal alert", e.text);
