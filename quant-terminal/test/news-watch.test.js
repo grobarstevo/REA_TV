@@ -235,3 +235,14 @@ test("news on the phone: only when it's on, once, by the copy whose turn it is, 
   await late.run();
   assert.deepEqual(late.sent, []);
 });
+
+test("no live data alarm on New Year's Eve, or over a holiday", async () => {
+  let t = Date.parse("2026-12-31T21:00:00Z"); // 4 PM New York, live
+  let live = true;
+  const said = [];
+  const w = feedWatch({ now: () => t, hours: () => true, feed: async () => ({ live, why: "noPrices" }), tell: async (x) => said.push(x) });
+  await w.tick();
+  live = false; // the last price of the year came just before 5 PM
+  for (t = Date.parse("2026-12-31T22:01:00Z"); t < Date.parse("2027-01-03T22:59:00Z"); t += 5 * 60000) await w.tick();
+  assert.deepEqual(said, []);
+});

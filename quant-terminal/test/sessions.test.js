@@ -138,3 +138,52 @@ test("nextOpen: CME's daily break, the weekend, Christmas; null while open or fo
   assert.equal(nextOpen("CME:NQ1!", ms("2026-12-09T15:00:00Z")), null);
   assert.equal(nextOpen("BINANCE:BTCUSDT", ms("2026-12-12T15:00:00Z")), null);
 });
+
+// 23 Dec 2026: the evening of 31 December counted as open (and Good Friday's morning), which could
+// have set off the live data alarm. The hours are CME's own (cmegroup.com/trading-hours), New York time.
+test("CME holidays: when each market is open, to the minute", async () => {
+  const { isMarketOpen, nyOffsetSeconds, nextOpen } = await import("../public/lib/sessions.js");
+  const ny = (s) => {
+    const t = Date.parse(`${s}:00Z`) / 1000;
+    return (t - nyOffsetSeconds(t)) * 1000;
+  };
+  const check = (sym, when, open) => assert.equal(isMarketOpen(sym, ny(when)), open, `${sym} ${when}`);
+  const NQ = "CME:NQ1!", GC = "CME:GC1!";
+  // [last minute open, first minute shut, still shut, open again]
+  const days = {
+    "Christmas 2026": [NQ, "2026-12-24T13:14", "2026-12-24T13:15", "2026-12-25T18:30", "2026-12-27T18:00"],
+    "Christmas 2026, gold": [GC, "2026-12-24T13:44", "2026-12-24T13:45", "2026-12-24T19:00", "2026-12-27T18:00"],
+    "New Year's 2027": [NQ, "2026-12-31T16:59", "2026-12-31T18:00", "2027-01-01T10:00", "2027-01-03T18:00"],
+    "New Year's 2027, gold": [GC, "2026-12-31T16:59", "2026-12-31T20:00", "2027-01-01T18:30", "2027-01-03T18:00"],
+    "Martin Luther King Day": [NQ, "2027-01-18T12:59", "2027-01-18T13:00", "2027-01-18T17:59", "2027-01-18T18:00"],
+    "Martin Luther King Day, gold": [GC, "2027-01-18T14:29", "2027-01-18T14:30", "2027-01-18T17:59", "2027-01-18T18:00"],
+    "Presidents' Day": [NQ, "2027-02-15T12:59", "2027-02-15T13:00", "2027-02-15T17:59", "2027-02-15T18:00"],
+    "Good Friday": [NQ, "2027-03-25T16:59", "2027-03-25T18:00", "2027-03-26T09:00", "2027-03-28T18:00"],
+    "Good Friday, gold": [GC, "2027-03-25T16:59", "2027-03-25T18:00", "2027-03-26T11:00", "2027-03-28T18:00"],
+    "Memorial Day": [NQ, "2027-05-31T12:59", "2027-05-31T13:00", "2027-05-31T17:59", "2027-05-31T18:00"],
+    "Juneteenth, kept on Friday": [NQ, "2027-06-18T12:59", "2027-06-18T13:00", "2027-06-18T18:30", "2027-06-20T18:00"],
+    "Juneteenth, gold": [GC, "2027-06-18T12:59", "2027-06-18T13:00", "2027-06-18T18:30", "2027-06-20T18:00"],
+    "Independence Day, kept on Monday": [NQ, "2027-07-05T12:59", "2027-07-05T13:00", "2027-07-05T17:59", "2027-07-05T18:00"],
+    "Labor Day": [GC, "2027-09-06T14:29", "2027-09-06T14:30", "2027-09-06T17:59", "2027-09-06T18:00"],
+    "Thanksgiving": [NQ, "2027-11-25T12:59", "2027-11-25T13:00", "2027-11-25T17:59", "2027-11-25T18:00"],
+    "The day after Thanksgiving": [NQ, "2027-11-26T13:14", "2027-11-26T13:15", "2027-11-26T19:00", "2027-11-28T18:00"],
+    "Christmas 2027, kept on Friday the 24th": [NQ, "2027-12-23T16:59", "2027-12-23T18:00", "2027-12-24T10:00", "2027-12-26T18:00"],
+    "Christmas 2028, a Monday": [NQ, "2028-12-22T16:59", "2028-12-24T18:00", "2028-12-25T17:59", "2028-12-25T18:00"],
+    "New Year's 2029, a Monday": [NQ, "2028-12-29T16:59", "2028-12-31T19:00", "2029-01-01T17:59", "2029-01-01T18:00"],
+  };
+  for (const [name, [sym, last, shut, still, again]] of Object.entries(days)) {
+    check(sym, last, true);
+    check(sym, shut, false);
+    check(sym, still, false);
+    check(sym, again, true);
+    assert.equal(nextOpen(sym, ny(shut)), ny(again), `${name}: opens again`);
+  }
+  // New Year's Day 2028 is a Saturday: the Friday before is an ordinary day
+  check(NQ, "2027-12-30T18:30", true);
+  check(NQ, "2027-12-31T14:00", true);
+  // ordinary days beside them
+  for (const when of ["2026-12-23T18:30", "2026-12-30T18:30", "2027-01-19T14:00", "2027-07-02T14:00", "2027-06-17T18:30", "2027-07-04T18:30"]) check(NQ, when, true);
+  check("CME:6E1!", "2027-01-18T15:00", true); // currencies run on
+  check("CME:GCG2027", "2027-01-18T14:00", true); // a named contract too
+  check("CME:NQH2027", "2027-01-18T14:00", false);
+});
