@@ -69,3 +69,25 @@ jobs:
         env:
           QT_DATA_DIR: ${{ runner.temp }}/qt-data
           QT_NO_OPEN: "1"
+
+  # The app in a real browser at phone, tablet and computer size, on made-up prices (scripts/screens.js):
+  # every screen has to fit and work. The pictures are kept with the run for a week.
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: quant-terminal
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: node scripts/screens.js "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 7

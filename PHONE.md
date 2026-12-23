@@ -95,47 +95,33 @@ Settings > **Updates** (only on my own sign-in). The same page on every device a
 - It finds Git even when Quant Terminal can't see it on the PATH (Git installed after Quant Terminal first started, or set up for Git Bash only): it also looks where Windows says the PATH is now, and where Git for Windows, GitHub Desktop and Scoop put `git.exe`. Git somewhere else: `set QT_GIT=<full path to git.exe>` in `quant-terminal/start.bat`, before the `node` line.
 - **If Quant Terminal stops on an error** on the PC, it starts itself again within seconds and tells me on Discord. Three times in ten minutes and it stops trying (the PC's `data/server.log` says why); `node scripts/launch.js` starts it again.
 
-## The phone screens (next project, after the PC works)
+## The phone screens
 
-Today the phone shows the desktop screen squeezed down. The chart works, the timeframe changes with a swipe up or down on its button, and the icons down the left edge open the views, watchlist, alerts, drawing tools, order book and the rest over the chart. The top bar is still cut off on the right. The phone version will work like TradingView's app:
+A phone gets screens of its own, like TradingView's app. The PC keeps its layout. Both are the same app with the same settings, views, drawings and alerts, so there's nothing to set up: it switches by the size of the screen. A tablet gets the PC's layout.
 
-| Bottom tab | What's on it |
+| Tab at the bottom | What's on it |
 |---|---|
-| **Watchlist** | My list with symbol, name, price and change in green or red, like TradingView. Tap a symbol to open its chart |
-| **Chart** | One full-screen chart. Symbol and price at the top (tap to change symbol), the timeframe button I swipe up or down (already in), indicators, drawing tools in a pop-up, the BRIDGE dot, and a full-width chart when the phone is turned sideways |
-| **Alerts** | My alerts like TradingView's list (name, symbol and timeframe, Active, last fired), the Log, and Create alert |
-| **Book** | The order book for the chart's future |
-| **Menu** | My views, Save and sync, settings |
+| **Watchlist** | Each symbol with its icon, name, price and change. Tap one to open its chart. Edit: flags, order, remove. Add symbol is at the end of the list |
+| **Chart** | One full-screen chart |
+| **Alerts** | List and Log (with a count of new ones), and Create alert. Tap an alert to open its chart, stop it or delete it |
+| **Book** | The order book, Place orders (once turned on at the PC, with the same rules as there) and Today's trades with their replays |
+| **Menu** | My views, calendar, news, heatmap, screener, strategy tester, settings and the rest |
 
-The same app serves both: a phone gets the phone screens and the PC keeps the desktop, from the same settings and data. My views, drawings and alerts are shared between them.
+**The chart screen**
 
-### Matching TradingView's app, screen by screen
+- **Top:** the symbol and its change today (tap it to change symbol), the charts of this view when it has more than one (3m, 5m, 15m), and the PRI or PUB button.
+- **"∨ 8"** is how many indicators are on. Tap it for the list, tap one for its settings, hide or remove.
+- **Bar under the chart:** symbol and timeframe (swipe up or down on either for the next one, tap for all of them), drawing tools, indicators, alert, more (…) and undo.
+- **Turned sideways:** the chart gets the whole width, and the bar joins the top row.
+- **Press and hold a price** to set an alert there.
+- **Back** on Android closes what's open before it leaves the app.
+- **Messages** come in at the top. Tap one to clear it.
 
-From my TradingView screenshots in [docs/phone-reference](docs/phone-reference):
+**Labels on the charts (phone and PC).** The newest BUY and SELL tags are written out, off the candles. Older ones become small arrows in the same place: tap one (or point at it with the mouse), or zoom in, to read it. Entry, stop and target tags sit against the price scale and never cover each other. PO3's H, O, C and L prices are left out when there's no room beside their own level.
 
-**Chart** ([collapsed](docs/phone-reference/tv-chart-collapsed.jpg), [indicators open](docs/phone-reference/tv-chart-indicators-open.jpg))
+Drawn from my TradingView screenshots in [docs/phone-reference](docs/phone-reference). Not the same as TradingView: no after-hours price on US stocks, and no volume beside the change, because the app's quotes don't have them.
 
-- **Top left:** the symbol with its round icon (NQ1!), and under it the change in points and percent in green or red, plus volume ("+34.00 (+0.12%) Vol 646").
-- **Indicators:** a small "∨ 8" button shows how many indicators are on. Tapping it opens the list, one indicator a line with its settings ("UT Bot 2 300"), and an alarm-clock mark on any with an alert. Tapping one gives eye (hide), settings, delete and more. A "∧" closes the list.
-- **Price scale on the right:** the last price in a red or green box with a countdown to the bar's close underneath ("27,291.75 / 03:05"). Indicator levels have their own labels on the scale ("ORB:ORB High 27,265.75", "TP1 27206").
-- **Chart area:** the full screen width. One finger on the chart shows the crosshair with the date and time at the bottom ("Tue 01 Dec '26 23:25"). Indicators draw boxes (order blocks), lines, and Buy/Sell labels.
-- **Bottom bar:** symbol (NQ1!), timeframe (5m), drawing pencil, drawing tools, indicators, more (…), undo. Swiping the symbol and timeframe up or down steps through my watchlist and timeframes (USDCAD 3m, NQ1! 5m, ES1! 15m).
-- **Tabs at the very bottom:** Watchlist, Chart, then Alerts, Book and Menu in place of TradingView's Explore and Community.
-
-**Watchlist** ([screenshot](docs/phone-reference/tv-watchlist.jpg))
-
-- One row per symbol: round icon, symbol, full name under it, last price, then change in points and percent in green or red.
-- Coloured flags down the left edge (red, green, yellow), and a flag filter at the top.
-- For US stocks, the after-hours price on a second line with a moon icon ("☾ 418.99 −5.93 −1.4%").
-- "+ Add Symbol" at the bottom.
-
-**Alerts** ([screenshot](docs/phone-reference/tv-alerts.jpg))
-
-- A List / Log switch, with a red count on Log ("100+").
-- Each alert shows its name ("UT BOT Buy"), then symbol and timeframe, Active in green, the condition icon, and the time it last fired ("NQ1!, 3m • Active • ∿ • 01 Dec 23:32:54").
-- A big "Create alert" button at the bottom, plus edit and filter at the top.
-
-**Brought to the PC version already:** the countdown to the bar's close under the last price. Still to add: indicator level labels on the price scale.
+Checked in a real browser at phone, small phone, sideways, tablet and PC size on every change (`scripts/screens.js`, on made-up prices).
 
 ### Later, if wanted
 

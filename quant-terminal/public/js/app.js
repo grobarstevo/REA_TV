@@ -13,6 +13,7 @@ import { initPanels } from "./panels.js";
 import { initDesk, openOrderSetup } from "./orders.js";
 import { initExtras } from "./extras.js";
 import { openTradeReplay } from "./replay.js";
+import { initPhone, onPhone } from "./phone.js";
 import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 import { privateUrl, answers, candidates, lanPermission, whyPublic } from "./links.js";
@@ -249,11 +250,18 @@ class App {
     }
     // (An update never changes which indicators your charts have: each chart keeps what you put on
     // it. Indicators > Copy to every chart does that when you want it.)
+    // Indicator lists start folded (Dec 2026), on charts saved before too: one press opens a chart's,
+    // and it stays as you leave it.
+    if (!this.settings.legendFold1) {
+      for (const v of [this.state, ...Object.values(this.state.views || {})]) for (const p of v?.panes || []) delete p.legendCollapsed;
+      this.settings.legendFold1 = true;
+    }
     this.state.settings = this.settings;
     document.documentElement.dataset.theme = this.settings.theme;
     stripColour();
     await this.loadCustomIndicators();
     this.buildToolbar();
+    this.phone = initPhone(this); // a phone's own screens (js/phone.js); on a computer it does nothing
     this.setTool("cursor");
     this.initTabs();
     this.initViews();
@@ -286,17 +294,19 @@ class App {
     }
     // On the public link, signed in as you, a tap also looks for your private link right now, and
     // says why if it can't switch
-    // On a phone or a small tablet the toolbar scrolls sideways, which put PRI/PUB and the bridge out of sight at its far
-    // end: there the button sits in the tab row, always in view.
-    const pill = $("#bridgeBtn");
-    const phone = window.matchMedia("(max-width: 900px)");
-    const placePill = () => (phone.matches ? $("#tabstrip") : $(".topbar")).append(pill);
-    phone.addEventListener("change", placePill);
-    placePill();
+    window.matchMedia("(max-width: 900px)").addEventListener("change", () => this.placePill());
+    this.placePill();
     $("#bridgeBtn").onclick = () => {
       this.toast(this.bridgeNote || "Checking the NinjaTrader bridge…");
       if (this.copy === "cloud" && this.me?.owner) this.preferPrivate({ asked: true }).catch(() => {});
     };
+  }
+
+  // PRI/PUB and the bridge: at the end of the toolbar; on a small tablet, whose toolbar scrolls
+  // sideways, in the tab row, and on a phone at the top of the chart, so it's always in view.
+  placePill() {
+    const narrow = window.matchMedia("(max-width: 900px)").matches;
+    (this.phone?.on || onPhone() ? $("#phonePill") : narrow ? $("#tabstrip") : $(".topbar"))?.append($("#bridgeBtn"));
   }
 
   // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
@@ -516,7 +526,7 @@ class App {
     }
     // this device's own tab if it has one; a phone opens on "Mobile" the first time
     const mine = localView.get();
-    const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+    const phone = onPhone();
     if (s.views[mine]) s.activeView = mine;
     else if (phone && s.views.Mobile) s.activeView = "Mobile";
     if (!s.views[s.activeView]) s.activeView = Object.keys(s.views)[0];
@@ -948,6 +958,9 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
+    // what was there before, for Undo (the phone's bar): the last 30 changes since the page opened
+    (this.undo ||= []).push({ symbol, items: this.getDrawings(symbol) });
+    if (this.undo.length > 30) this.undo.shift();
     this.state.drawings[symbol] = items.map(
       ({ id, type, points, text, color, rr }) => ({
         id,
@@ -962,6 +975,19 @@ class App {
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
     this.persist();
+    this.phone?.sync();
+  }
+
+  undoCount() {
+    return this.undo?.length || 0;
+  }
+  undoDrawing() {
+    const last = this.undo?.pop();
+    if (!last) return;
+    this.state.drawings[last.symbol] = last.items;
+    for (const p of this.panes) if (p.cfg.symbol === last.symbol) p.drawings.setItems(this.getDrawings(last.symbol));
+    this.persist();
+    this.phone?.sync();
   }
 
   // ---------- custom indicators ----------
@@ -1014,7 +1040,7 @@ class App {
         ...structuredClone(cfgs[0] || {}),
         tf: tfs[i % tfs.length],
         indicators: [],
-        legendCollapsed: false,
+        legendCollapsed: undefined,
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
@@ -1171,6 +1197,7 @@ class App {
     pane.el.classList.add("active");
     this.syncToolbar();
     this.panels?.onActiveChange?.();
+    if (pane.waiting) this.queueRefresh(pane); // a phone's chart that was behind the others
   }
 
   // A load meter: how much of each second the page was busy (Chrome counts it; elsewhere, a timer
@@ -1203,6 +1230,10 @@ class App {
   // chart that fails to redraw never stops the others (it used to stop them all, so indicators
   // stayed half drawn until one was hidden and shown again).
   queueRefresh(pane) {
+    // a phone shows one chart at a time: the view's others keep their candles, and redo their
+    // indicators when you switch to them
+    pane.waiting = !!this.phone?.on && pane !== this.active;
+    if (pane.waiting) return;
     (this.refreshQ ||= new Set()).add(pane);
     if (!this.refreshWake) {
       this.refreshWake = true;
@@ -1275,7 +1306,7 @@ class App {
     // steps through the common ones
     $("#tfBtn").onclick = (e) => {
       e.stopPropagation();
-      if (this.tfSwiped) return;
+      if (this.swiped) return;
       this.toggleTfMenu();
     };
     this.bindTfSwipe($("#tfBtn"));
@@ -1313,7 +1344,7 @@ class App {
       // or already replaying on one chart or all of them
       if (this.replayOn()) return this.stopAllReplay();
       this.setTool("replay-pick");
-      this.toast("Click the bar you want replay to start from.");
+      if (!this.phone?.on) this.toast("Click the bar you want replay to start from.");
     };
     $("#alertBtn").onclick = () => this.panels.openAlertDialog();
     $("#logBtn").onclick = () => {
@@ -1354,6 +1385,7 @@ class App {
     $("#logBtn").classList.toggle("on", !!p.cfg.log);
     $("#replayBtn").classList.toggle("on", this.replayOn());
     this.renderTopTabs(false); // a tab made with + is named by its chart
+    this.phone?.sync();
   }
 
   setTf(tf) {
@@ -1388,7 +1420,7 @@ class App {
       <h4 class="dp-h">The drawing you clicked</h4>
       <div class="dp-list">
         <button data-act="alert">${ico('<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/>')}<span>Alert when price crosses it</span></button>
-        <button data-act="delete">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Delete it (Delete key)</span></button>
+        <button data-act="delete">${ico('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')}<span>Delete it<span class="key-tip"> (Delete key)</span></span></button>
         <button data-act="clear">${ico('<path d="M5 5l14 14M19 5L5 19"/>')}<span>Remove every drawing on ${esc(ticker(this.active?.cfg.symbol || ""))}</span></button>
       </div>
       <label class="dp-keep"><input type="checkbox" data-keep ${this.settings.stayInDrawMode ? "checked" : ""}> Keep the tool after each drawing</label>
@@ -1426,6 +1458,7 @@ class App {
     // and the tags over the candles let it through, or a click on them would do nothing
     document.body.classList.toggle("picking", tool !== "cursor");
     $("#replayBtn")?.classList.toggle("on", this.replayOn());
+    this.phone?.onTool(tool);
   }
 
   // ---------- modals ----------
@@ -1440,6 +1473,7 @@ class App {
     $("#modal").onmousedown = (e) => {
       if (e.target.id === "modal") this.closeModal();
     };
+    this.phone?.backGuard();
     return card;
   }
   closeModal() {
@@ -1447,6 +1481,7 @@ class App {
     this.modalGone = null;
     $("#modal").classList.add("hidden");
     $("#modalCard").innerHTML = "";
+    this.phone?.backGuard();
   }
 
   openSymbolSearch(initial = "", onPick = null, title = "Symbol search") {
@@ -1595,7 +1630,7 @@ class App {
   pickAnchor(pane, uid, key) {
     this.pendingAnchor = { pane, uid, key };
     this.setTool("anchor-pick");
-    this.toast("Click the bar to anchor it to.");
+    if (!this.phone?.on) this.toast("Click the bar to anchor it to.");
   }
 
   openIndicatorSettings(pane, ind) {
@@ -1733,7 +1768,7 @@ class App {
       ${owner ? `<label class="field">The warning on my phone too<select id="sNewsPhone"><option value="0" ${!news.phone ? "selected" : ""}>No</option><option value="1" ${news.phone ? "selected" : ""}>Yes</option></select></label>` : ""}
     </div>${owner ? `<h4>Live data alarm</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Message my phone if live futures data stops<select id="sFeedAlarm">${[["on", "Any time futures are open"], ["day", "Only 8 AM to 5 PM New York"], ["off", "Never"]].map(([v, t]) => `<option value="${v}" ${(s.feedAlarm || "on") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-    </div><h4>Placing orders</h4><p class="hint-text">${this.desk?.on ? "On. The ticket is in the icons on the left." : "Off. Buy and sell from the charts through your own NinjaTrader, on the accounts you pick."} ${this.desk?.here ? '<button class="btn small" id="sOrders" type="button">Set up…</button>' : "It's set at the PC itself, in its own browser."}</p>` : ""}<h4>Alerts to my phone</h4><div class="form-grid">
+    </div><h4>Placing orders</h4><p class="hint-text">${this.desk?.on ? `On. The ticket is ${this.phone?.on ? "under Book" : "in the icons on the left"}.` : "Off. Buy and sell from the charts through your own NinjaTrader, on the accounts you pick."} ${this.desk?.here ? '<button class="btn small" id="sOrders" type="button">Set up…</button>' : "It's set at the PC itself, in its own browser."}</p>` : ""}<h4>Alerts to my phone</h4><div class="form-grid">
       <label class="field" style="grid-column:1/-1">Send every alert to (Telegram or Discord link)<input id="sNotify" value="${esc(notify.webhook || "")}" placeholder="https://api.telegram.org/bot<token>/sendMessage?chat_id=<your id>"></label>
     </div><p class="hint-text">Every alert goes here as well as to any link of its own: on your phone even while you're at the PC.${owner ? " With the always-on cloud copy, it keeps coming while the PC is off." : ""} <button class="btn small" id="sNotifyTest" type="button">Send a test</button> <button class="btn small" id="sBeep" type="button">Play the alert sound</button></p>
     ${peopleBit}${owner ? `<h4>Sync</h4><div class="form-grid">
@@ -2053,7 +2088,7 @@ class App {
     });
   }
 
-  toggleCandleColors() {
+  toggleCandleColors(from = $("#candleBtn")) {
     const old = document.querySelector(".candle-pop");
     if (old) return this.closeCandleColors();
     const pop = document.createElement("div");
@@ -2104,7 +2139,7 @@ class App {
       };
     };
     this.renderCandlePop();
-    this.candlePopOff = popUnder(pop, $("#candleBtn"), () => this.closeCandleColors());
+    this.candlePopOff = popUnder(pop, from, () => this.closeCandleColors());
   }
 
   closeCandleColors() {
@@ -2115,7 +2150,7 @@ class App {
   }
 
   // Every timeframe in one menu, for the chart you're on: seconds, minutes, day, week, month, year.
-  toggleTfMenu() {
+  toggleTfMenu(from = $("#tfBtn")) {
     if (document.querySelector(".tf-pop")) return this.closeTfMenu();
     const p = this.active;
     if (!p) return;
@@ -2154,7 +2189,7 @@ class App {
       if (e.key === "Enter") typed();
     };
     document.body.appendChild(pop);
-    this.tfPopOff = popUnder(pop, $("#tfBtn"), () => this.closeTfMenu());
+    this.tfPopOff = popUnder(pop, from, () => this.closeTfMenu());
   }
 
   closeTfMenu() {
@@ -2163,12 +2198,19 @@ class App {
     this.tfPopOff = null;
   }
 
-  // On a phone: swipe up or down on the timeframe button to step through 1m, 3m, 5m ... 1M. A
-  // small wheel under it shows where you'll land; the chart changes when you let go. Up goes to
-  // longer timeframes, down to shorter.
+  // Swipe up or down on the timeframe button to step through 1m, 3m, 5m ... 1M. A small wheel shows
+  // where you'll land; the chart changes when you let go. Up goes to longer timeframes, down to shorter.
+  quickTfs() {
+    return TF_QUICK;
+  }
   bindTfSwipe(btn) {
-    const STEP = 26; // finger travel per timeframe, in pixels
+    this.bindWheel(btn, { list: () => TF_QUICK, at: () => this.active?.cfg.tf, pick: (tf) => this.setTf(tf), show: (tf) => ($("#tfLabel").textContent = tf) });
+  }
+  // The same for any list: `at` is what it's on now, `pick` takes the one you let go on.
+  bindWheel(btn, { list, at: current, name = (x) => x, pick, show = () => {} }) {
+    const STEP = 26; // finger travel per step, in pixels
     let y0 = null,
+      items = [],
       from = 0,
       at = 0,
       moved = false,
@@ -2179,14 +2221,16 @@ class App {
         if (e.touches.length !== 1 || !this.active) return;
         y0 = e.touches[0].clientY;
         moved = false;
-        from = at = tfWheelIndex(TF_QUICK, this.active.cfg.tf);
+        items = list();
+        const tf = items === TF_QUICK;
+        from = at = tf ? tfWheelIndex(TF_QUICK, current()) : Math.max(0, items.indexOf(current()));
       },
       { passive: true },
     );
     btn.addEventListener(
       "touchmove",
       (e) => {
-        if (y0 == null) return;
+        if (y0 == null || items.length < 2) return;
         const dy = e.touches[0].clientY - y0;
         if (!moved && Math.abs(dy) < 8) return;
         e.preventDefault(); // the page doesn't scroll while you pick
@@ -2195,17 +2239,18 @@ class App {
           this.closeTfMenu();
           wheel = document.createElement("div");
           wheel.className = "tf-wheel";
-          wheel.innerHTML = `<div class="tw-track">${TF_QUICK.map((t) => `<div>${t}</div>`).join("")}</div>`;
+          wheel.innerHTML = `<div class="tw-track">${items.map((t) => `<div>${esc(name(t))}</div>`).join("")}</div>`;
           document.body.appendChild(wheel);
           const r = btn.getBoundingClientRect();
-          wheel.style.top = `${Math.round(r.bottom + 4)}px`;
+          // over a button at the bottom of the screen, under one at the top
+          wheel.style.top = `${Math.round(r.top > innerHeight / 2 ? r.top - wheel.offsetHeight - 8 : r.bottom + 4)}px`;
           wheel.style.left = `${Math.round(Math.max(4, r.left + r.width / 2 - wheel.offsetWidth / 2))}px`;
         }
-        at = Math.max(0, Math.min(TF_QUICK.length - 1, from + Math.round(-dy / STEP)));
+        at = Math.max(0, Math.min(items.length - 1, from + Math.round(-dy / STEP)));
         const track = wheel.firstElementChild;
         track.style.transform = `translateY(${(2 - at) * 30}px)`;
         [...track.children].forEach((d, i) => d.classList.toggle("on", i === at));
-        $("#tfLabel").textContent = TF_QUICK[at];
+        show(items[at]);
       },
       { passive: false },
     );
@@ -2215,9 +2260,9 @@ class App {
       wheel?.remove();
       wheel = null;
       if (!moved) return;
-      this.tfSwiped = true; // the tap that ends a swipe doesn't open the menu
-      setTimeout(() => (this.tfSwiped = false), 400);
-      if (TF_QUICK[at] !== this.active?.cfg.tf) this.setTf(TF_QUICK[at]);
+      this.swiped = true; // the tap that ends a swipe doesn't open the menu
+      setTimeout(() => (this.swiped = false), 400);
+      if (items[at] !== current()) pick(items[at]);
       else this.syncToolbar();
     };
     btn.addEventListener("touchend", end);
@@ -2233,7 +2278,7 @@ class App {
     b.title = `Chart layout: ${L.name}. Click for every layout and the sync settings`;
   }
 
-  toggleLayoutMenu() {
+  toggleLayoutMenu(from = $("#layoutBtn")) {
     if (document.querySelector(".layout-pop")) return this.closeLayoutMenu();
     const pop = document.createElement("div");
     pop.className = "layout-pop";
@@ -2267,7 +2312,7 @@ class App {
       this.persist();
     };
     document.body.appendChild(pop);
-    this.layoutPopOff = popUnder(pop, $("#layoutBtn"), () => this.closeLayoutMenu());
+    this.layoutPopOff = popUnder(pop, from, () => this.closeLayoutMenu());
   }
 
   closeLayoutMenu() {
@@ -2609,7 +2654,14 @@ class App {
       el.classList.add("stays");
       el.append(x);
     }
-    $("#toasts").appendChild(el);
+    const box = $("#toasts");
+    box.appendChild(el);
+    if (this.phone?.on) {
+      // on a phone they come in at the top, two at most, and a tap clears one
+      if (ms && !action) el.onclick = () => el.remove();
+      const passing = [...box.children].filter((x) => !x.matches(".stays, .err") && !x.querySelector(".toast-act"));
+      for (const old of passing.slice(0, -2)) old.remove();
+    }
     if (ms) setTimeout(() => el.remove(), ms);
   }
 

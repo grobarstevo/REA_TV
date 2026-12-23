@@ -218,12 +218,12 @@ export function initPanels(app) {
   // Everything opens in the panel on the left, from the icons down the left edge, so the charts
   // keep the whole screen. The tools that used to sit under the charts open it wider.
   const WIDE = { tester: "Strategy tester", screener: "Screener", heatmap: "Heatmap", seasonals: "Seasonals", financials: "Financials", editor: "Indicator editor" };
-  const NAMES = { views: "Views", watchlist: "Watchlist", alerts: "Alerts", trades: "Today's trades", orders: "Place orders", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
+  const NAMES = { menu: "Menu", views: "Views", watchlist: "Watchlist", alerts: "Alerts", trades: "Today's trades", orders: "Place orders", draw: "Drawing tools", book: "Order book", calendar: "Calendar", news: "News", ...WIDE };
   // Pickers: choosing a view or a drawing tool puts the panel back the way it was before.
   const PICKERS = ["views", "draw"];
   const isWide = (t) => t in WIDE;
   const SIDE_KEY = "qt-side";
-  const narrow = () => matchMedia("(max-width: 900px)").matches;
+  const narrow = () => !!app.phone?.on || matchMedia("(max-width: 900px)").matches;
   const sideOpen = () => !mainEl.classList.contains("side-closed");
   const bottomOpen = () => sideOpen() && isWide(sideTab);
   const redraw = () => { if (bottomTab === "heatmap" && bottomOpen()) drawHeatmap(); };
@@ -239,12 +239,14 @@ export function initPanels(app) {
   // ---------- the icons down the left edge ----------
   // One opens its panel, the same one again closes it (as on TradingView). Open or closed is
   // remembered on this device; on a narrow screen the panel opens over the charts and starts closed.
-  const paintRightbar = () =>
+  const paintRightbar = () => {
     document.querySelectorAll("#rightbar [data-side]").forEach((b) => {
       const on = sideOpen() && b.dataset.side === sideTab;
       b.classList.toggle("on", on);
       b.setAttribute("aria-pressed", String(on));
     });
+    app.phone?.paint(sideOpen(), sideTab); // a phone's tabs follow
+  };
   function setSideOpen(open) {
     mainEl.classList.toggle("side-closed", !open);
     paintRightbar();
@@ -272,13 +274,15 @@ export function initPanels(app) {
     setSideOpen(true);
   }
   P.openSide = openSide;
+  P.closeSide = () => (PICKERS.includes(sideTab) && sideOpen() ? pickDone() : setSideOpen(false));
+  P.redrawSide = () => showSide(sideTab === "menu" && !app.phone?.on ? "watchlist" : sideTab);
   $("#rightbar").onclick = (e) => {
     const t = e.target.closest("[data-side]")?.dataset.side;
     if (!t) return;
     if (sideOpen() && t === sideTab) return PICKERS.includes(t) ? pickDone() : setSideOpen(false);
     openSide(t);
   };
-  $("#sideClose").onclick = () => (PICKERS.includes(sideTab) ? pickDone() : setSideOpen(false));
+  $("#sideClose").onclick = () => P.closeSide();
   {
     let saved = null;
     try {
@@ -295,6 +299,7 @@ export function initPanels(app) {
     side.hidden = wide;
     bottom.hidden = !wide;
     mainEl.classList.toggle("side-wide", wide);
+    sideEl.dataset.page = t;
     $("#sideTitle").textContent = NAMES[t] || t;
     sizer.reset();
     paintRightbar();
@@ -311,8 +316,9 @@ export function initPanels(app) {
     if (sideTab !== "orders" && app.desk) app.desk.ui = null;
     ({
       views: () => app.renderViewsPanel(side),
-      watchlist: renderWatchlist,
-      alerts: renderAlerts,
+      menu: () => app.phone.menu(side),
+      watchlist: () => (app.phone?.on ? app.phone.watchlist(side) : renderWatchlist()),
+      alerts: () => (app.phone?.on ? app.phone.alerts(side) : renderAlerts()),
       trades: () => renderTrades(side, app),
       orders: () => renderTicket(side, app),
       draw: () => app.renderDrawPanel(side),
@@ -341,6 +347,9 @@ export function initPanels(app) {
 
   // ======================= WATCHLIST =======================
   let quotes = {};
+  P.quotes = () => quotes;
+  P.refreshQuotes = () => refreshQuotes();
+  P.describeAlert = (a) => describeAlert(a);
   function wlSymbols() {
     return app.state.watchlists[app.state.activeWatchlist] || [];
   }
@@ -450,6 +459,7 @@ export function initPanels(app) {
     drawRows();
   }
   function drawRows() {
+    if (app.phone?.on) return app.phone.drawWatchlist();
     const box = $("#wlRows");
     if (!box) return;
     const cur = app.active?.cfg.symbol;
@@ -469,10 +479,13 @@ export function initPanels(app) {
   }
   // Asked for only while someone's looking at them (the list is open and the page in view), or paper
   // trades need them: 20 symbols every 5 seconds add up, on the sources and on your data.
-  const quotesNeeded = () => !document.hidden && ((sideTab === "watchlist" && sideOpen()) || paperSymbols().length > 0);
+  // A phone's chart also shows its symbol's day at the top.
+  const listOpen = () => sideTab === "watchlist" && sideOpen();
+  const dayOf = () => (app.phone?.on && app.active ? [app.active.cfg.symbol] : []);
+  const quotesNeeded = () => !document.hidden && (listOpen() || dayOf().length > 0 || paperSymbols().length > 0);
   async function refreshQuotes() {
     const shown = shownLists(app.state.watchlists, app.state.activeWatchlist, showAll()).flatMap((l) => app.state.watchlists[l]);
-    const syms = [...new Set([...shown, ...paperSymbols()])];
+    const syms = [...new Set([...(listOpen() || !app.phone?.on ? shown : []), ...dayOf(), ...paperSymbols()])];
     if (!syms.length) return;
     try {
       const q = await api.quotes(syms);
@@ -480,6 +493,7 @@ export function initPanels(app) {
       for (const [s, v] of Object.entries(q))
         if (v.price) app.onPrice(s, v.price);
       if (sideTab === "watchlist" && sideOpen()) drawRows();
+      app.phone?.onQuotes();
     } catch {
       /* offline */
     }
@@ -1870,6 +1884,7 @@ export function initPanels(app) {
     const sym = app.active?.cfg.symbol;
     if (sym !== lastSymbol) {
       lastSymbol = sym;
+      if (app.phone?.on) refreshQuotes();
       if (sideTab === "news" && sideOpen()) renderNews(side, app);
       if (sideTab === "book" && sideOpen()) renderOrderBook(side, app);
       if (bottomOpen() && bottomTab === "seasonals") renderSeasonals(bottom, app);
@@ -1879,7 +1894,7 @@ export function initPanels(app) {
       renderPaper();
   };
   P.onAlertFired = () => {
-    if (sideTab === "alerts") renderAlerts();
+    if (sideTab === "alerts") app.phone?.on ? sideOpen() && app.phone.alerts(side) : renderAlerts();
   };
   P.onTrades = () => {
     // not while one of its lists is open under your finger

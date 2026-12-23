@@ -103,17 +103,22 @@
       </button>
       <button id="bridgeBtn" class="bridge-pill" title="Checking the NinjaTrader bridge…"><em></em><i></i><b>BRIDGE</b></button>
     </header>
+    <!-- a phone's own screens (js/phone.js): the chart's top row, its bar, and the tabs along the bottom -->
+    <header id="phoneTop" class="ph-only"></header>
   <div class="main">
       <section class="center">
         <div id="grid" class="grid"></div>
+        <div id="phoneHint" class="ph-only" role="status" hidden></div>
       </section>
       <aside class="side">
         <div class="side-head">
+          <button id="sideBack" class="icon ph-only" title="Back to the menu" aria-label="Back to the menu" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg></button>
           <b id="sideTitle">Watchlist</b>
           <button id="sideClose" class="icon" title="Close the panel (or click its icon on the left again)">
             <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
+        <div id="sideSeg" class="ph-seg ph-only" hidden></div>
         <div class="tab-body" id="sideBody"></div>
         <div class="tab-body" id="bottomBody" hidden></div>
       </aside>
@@ -166,6 +171,10 @@
         </button>
       </nav>
     </div>
+
+    <div id="phoneBar" class="ph-only" role="toolbar" aria-label="Chart"></div>
+    <nav id="phoneTabs" class="ph-only" aria-label="Screens"></nav>
+    <div id="phoneSheet" class="ph-only" hidden></div>
 
     <div id="modal" class="modal hidden">
       <div class="modal-card" id="modalCard"></div>

@@ -97,7 +97,7 @@ export class ChartExtras {
   }
 
   // A level across the chart, with its price at the right.
-  drawLevel(ctx, size, price, color, label) {
+  drawLevel(ctx, size, price, color, label, rank = 2) {
     const y = this.series.priceToCoordinate(price);
     if (y == null || y < 0 || y > size.height) return;
     ctx.strokeStyle = color;
@@ -109,6 +109,7 @@ export class ChartExtras {
     ctx.stroke();
     ctx.setLineDash([]);
     if (!label) return;
+    if (this.pane.labels) return this.pane.labels.add(ctx, { kind: "level", rank, dock: true, x: size.width - 4, y, size: 10, text: label, color });
     ctx.font = `600 10px ${FONT}`;
     ctx.textAlign = "right";
     ctx.textBaseline = "bottom";
@@ -124,8 +125,8 @@ export class ChartExtras {
     if (this.pane.replay || this.pane.clip) return;
     const fam = chartFamily(this.pane.cfg.symbol);
     const mine = (x) => fam && familyOf(rootOf(x.instrument)) === fam;
-    for (const p of desk.positions.filter(mine)) this.drawLevel(ctx, size, p.avg, p.qty > 0 ? WIN : LOSS, `${p.qty > 0 ? "Long" : "Short"} ${Math.abs(p.qty)} ${rootOf(p.instrument)}  ${money(p.pnl)}`);
-    for (const o of desk.orders.filter(mine)) this.drawLevel(ctx, size, o.stop || o.limit, NEWS, `${o.side === "B" ? "Buy" : "Sell"} ${o.qty - o.filled} ${o.stop ? "stop" : "limit"} ${fmtPrice(o.stop || o.limit)}`);
+    for (const p of desk.positions.filter(mine)) this.drawLevel(ctx, size, p.avg, p.qty > 0 ? WIN : LOSS, `${p.qty > 0 ? "Long" : "Short"} ${Math.abs(p.qty)} ${rootOf(p.instrument)}  ${money(p.pnl)}`, 0);
+    for (const o of desk.orders.filter(mine)) this.drawLevel(ctx, size, o.stop || o.limit, NEWS, `${o.side === "B" ? "Buy" : "Sell"} ${o.qty - o.filled} ${o.stop ? "stop" : "limit"} ${fmtPrice(o.stop || o.limit)}`, 1);
   }
 
   // Which candle a moment falls in, as a place on the time axis.
@@ -171,12 +172,16 @@ export class ChartExtras {
         const w = ctx.measureText(text).width + 8;
         const up = done ? long === t.points >= 0 : !long;
         const y = at2.y + (up ? -22 : 10);
-        ctx.fillStyle = done ? color : long ? WIN : LOSS;
-        ctx.fillRect(at2.x - w / 2, y, w, 14);
-        ctx.fillStyle = "#fff";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, at2.x, y + 7.5);
+        const back = done ? color : long ? WIN : LOSS;
+        if (this.pane.labels) this.pane.labels.add(ctx, { kind: "trade", x: at2.x, y, py: at2.y, order: at2.x, size: 11, text, color: "#fff", background: back });
+        else {
+          ctx.fillStyle = back;
+          ctx.fillRect(at2.x - w / 2, y, w, 14);
+          ctx.fillStyle = "#fff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, at2.x, y + 7.5);
+        }
         this.hits.push({ id: t.id, x1: at2.x - w / 2 - 4, x2: at2.x + w / 2 + 4, y1: y - 6, y2: y + 20 });
       }
       this.hits.push({ id: t.id, x1: a.x - 9, x2: a.x + 9, y1: a.y - 12, y2: a.y + 12 });

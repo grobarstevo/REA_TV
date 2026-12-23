@@ -17,6 +17,8 @@ import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volum
 import { PowerOfThree } from "./po3.js";
 import { IndicatorShapes, IndicatorFills } from "./shapes.js";
 import { ChartExtras, bindHold } from "./extras.js";
+import { LabelLayer } from "./labels.js";
+import { indicatorNames, settingsOf } from "../lib/names.js";
 import { chartLook, textOn } from "../lib/look.js";
 import { RoundTicks, tickLabels } from "../lib/ticks.js";
 
@@ -181,7 +183,12 @@ export class ChartPane {
     this.chartEl = el.querySelector(".chart");
     this.legendEl = el.querySelector(".legend");
     // tables in the top-left corner (a watermark, say) sit just under the legend, whatever its height
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => this.placeTopLeftPanels()).observe(this.legendEl);
+    if (typeof ResizeObserver !== "undefined")
+      new ResizeObserver(() => {
+        this.placeTopLeftPanels();
+        const e = this.legendEl;
+        this.legendBox = e.offsetWidth ? { x: e.offsetLeft, y: e.offsetTop, w: e.offsetWidth, h: e.offsetHeight } : null; // labels keep off it
+      }).observe(this.legendEl);
     this.countdownEl = el.querySelector(".bar-countdown");
     this.clockEl = el.querySelector(".clock-panel");
     this.liveClockEl = el.querySelector(".live-clock");
@@ -263,7 +270,9 @@ export class ChartPane {
     });
     // Lightweight Charts drops a second click that lands within 500ms of the first (it waits for a
     // double-click), so drawing tools read native clicks instead.
-    this.chartEl.addEventListener("click", (e) => {
+    // On a touch screen the library keeps the click a tap would make to itself, so a tap is read from
+    // the finger: down and up again in the same place.
+    const drawAt = (e) => {
       if (this.app.tool === "cursor") return;
       const r = this.chartEl.getBoundingClientRect();
       const x = e.clientX - r.left,
@@ -279,7 +288,23 @@ export class ChartPane {
         paneIndex: 0,
         mods: e,
       });
-    });
+    };
+    let finger = null,
+      tapped = 0;
+    this.chartEl.addEventListener("touchstart", (e) => (finger = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null), { passive: true, capture: true });
+    this.chartEl.addEventListener(
+      "touchend",
+      (e) => {
+        const t = e.changedTouches[0];
+        if (finger && t && !e.touches.length && Math.hypot(t.clientX - finger.x, t.clientY - finger.y) < 10 && this.app.tool !== "cursor") {
+          tapped = Date.now();
+          drawAt(t);
+        }
+        finger = null;
+      },
+      { passive: true, capture: true },
+    );
+    this.chartEl.addEventListener("click", (e) => Date.now() - tapped > 700 && drawAt(e));
     this.chartEl.addEventListener("mousemove", (e) => (this.mods = e), true);
     this.chartEl.addEventListener("mousedown", (e) => this.startDrag(e), true);
     // Click and drag moves the chart any way you like, through time and up and down in price, as
@@ -338,6 +363,7 @@ export class ChartPane {
     });
     this.drawings = new DrawingLayer(this);
     this.extras = new ChartExtras(this); // news lines, your trades, your price alerts
+    this.labels = new LabelLayer(this); // every label on the candles, placed so none covers another
     bindHold(this); // press and hold a price on a phone to set an alert
     this.makeMainSeries();
   }
@@ -359,6 +385,7 @@ export class ChartPane {
     if (this.main) {
       this.main.detachPrimitive(this.drawings);
       this.main.detachPrimitive(this.extras);
+      this.main.detachPrimitive(this.labels);
       this.main.detachPrimitive(this.roundTicks);
       this.chart.removeSeries(this.main);
     }
@@ -433,6 +460,7 @@ export class ChartPane {
     this.main.attachPrimitive(this.drawings);
     this.main.attachPrimitive(this.extras);
     this.main.attachPrimitive((this.roundTicks ??= new RoundTicks()));
+    this.main.attachPrimitive(this.labels);
     this.markers = LW.createSeriesMarkers(this.main, []);
     this.mainType = t;
     if (
@@ -870,7 +898,7 @@ export class ChartPane {
     const room = this.rightRoom || 8;
     if (resetView && this.shown.length)
       this.chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, this.shown.length - 160),
+        from: Math.max(0, this.shown.length - (this.app.phone?.on ? this.barsInView() - room : 160)),
         to: this.shown.length + room,
       });
     if (!resetView && this.shown.length && (this.replay || atEnd)) {
@@ -881,6 +909,11 @@ export class ChartPane {
         .setVisibleLogicalRange({ from: n - w + room, to: n + room });
     }
     this.updateLegend();
+  }
+
+  // How many bars a phone's chart opens with (room at the right included): about 6 pixels each
+  barsInView() {
+    return Math.max(45, Math.min(160, Math.round((this.chart.timeScale().width() || 330) / 6)));
   }
 
   renderCompare() {
@@ -1080,10 +1113,11 @@ export class ChartPane {
           for (const l of res.shapes.lines || []) room = Math.max(room, ahead(Math.max(l.from, l.to)) + 2);
           // a label centred on its point (Key Levels' names at the line ends) needs half its text's width too
           const spacing = this.chart.timeScale().options().barSpacing || 6;
+          // (the label layer keeps the prices at the right on the chart, whatever room there is)
           const half = (l) => Math.ceil((Math.max(...String(l.text ?? "").split("\n").map((r) => r.length)) * 3.6) / spacing);
           let textRoom = 0;
           for (const l of res.shapes.labels || []) {
-            const r = ahead(l.time) + (l.position === "right" ? 20 : l.position === "center" && !l.background ? half(l) + 1 : 2);
+            const r = ahead(l.time) + (l.position === "right" ? Math.min(20, half(l) * 2 + 2) : l.position === "center" && !l.background ? half(l) + 1 : 2);
             if (l.position === "center" && !l.background && ahead(l.time) > 0) textRoom = Math.max(textRoom, r);
             else room = Math.max(room, r);
           }
@@ -1176,6 +1210,13 @@ export class ChartPane {
     this.clockPanel = clockPanel;
     this.updateClock();
     this.showPanels(panels);
+    // the label layer goes on top of what the indicators just drew
+    if (this.labels && this.vpPrims.length) {
+      this.main.detachPrimitive(this.labels);
+      this.main.attachPrimitive(this.labels);
+    }
+    // on a phone's narrow chart at most a third of it, or there'd be no candles left to look at
+    if (this.app.phone?.on) needRight = Math.min(needRight, Math.max(8, Math.round(this.barsInView() / 3)));
     // Room right of the latest bar for PO3's candles; changed only when it changes, so the view stays put.
     if (this.rightRoom !== needRight) {
       this.rightRoom = needRight;
@@ -1192,7 +1233,11 @@ export class ChartPane {
       .map((m) => ({ ...m, time: this.toChart(m.time) }))
       .filter((m) => !this.replay || m.time <= this.times.at(-1));
     all.sort((x, y) => x.time - y.time);
-    this.markers.setMarkers(all);
+    // the arrows are the chart library's; their words ("Sell") go to the label layer, which leaves
+    // out the ones there's no room for
+    const worded = (m) => m.text && (m.position === "aboveBar" || m.position === "belowBar");
+    this.markerWords = all.filter(worded);
+    this.markers.setMarkers(all.map((m) => (worded(m) ? { ...m, text: "" } : m)));
   }
 
   // "14 on RSI 14 (1D)": the numeric inputs, what it's built on, and its timeframe.
@@ -1219,6 +1264,70 @@ export class ChartPane {
     return `${nums}${on}${ind.tf && ind.tf !== this.cfg.tf ? ` (${ind.tf})` : ""}`;
   }
 
+  // ---------- what the label layer asks ----------
+  // Boxes no label may cover: the indicator list, and the names the chart library writes beside the
+  // price scale (ORB High). The markers' words are handed over here too.
+  labelReserved(ctx, size) {
+    const out = [];
+    if (this.legendBox) out.push({ ...this.legendBox, cover: true });
+    ctx.font = '11px -apple-system, "Segoe UI", Roboto, sans-serif';
+    for (const ind of this.cfg.indicators) {
+      if (ind.hidden) continue;
+      for (const o of BY_ID[ind.id]?.outputs || []) {
+        if (o.axisLabel !== true) continue;
+        const v = this.indResults[ind.uid]?.[o.key]?.findLast?.(Number.isFinite);
+        const y = Number.isFinite(v) ? this.main.priceToCoordinate(v) : null;
+        if (y == null) continue;
+        const w = ctx.measureText(o.label || o.key).width + 12;
+        out.push({ x: size.width - w, y: y - 9, w, h: 18 });
+      }
+    }
+    return out;
+  }
+  // How high and low the candles reach between two places on the chart, in pixels.
+  candleReach(x1, x2) {
+    const ts = this.chart.timeScale(),
+      a = ts.coordinateToLogical(x1),
+      b = ts.coordinateToLogical(x2);
+    if (a == null || b == null) return null;
+    let hi = -Infinity,
+      lo = Infinity;
+    for (let i = Math.max(0, Math.ceil(a - 0.5)); i <= Math.min(this.shown.length - 1, Math.floor(b + 0.5)); i++) {
+      if (this.shown[i].high > hi) hi = this.shown[i].high;
+      if (this.shown[i].low < lo) lo = this.shown[i].low;
+    }
+    const top = hi > -Infinity ? this.main.priceToCoordinate(hi) : null,
+      bottom = lo < Infinity ? this.main.priceToCoordinate(lo) : null;
+    return top == null || bottom == null ? null : { top, bottom };
+  }
+  // The bar you're pointing at (the mouse, or where you last tapped), as a place on the chart.
+  focusX() {
+    const l = this.pointedAt ?? this.tappedAt;
+    return l == null ? null : this.logicalToX(l);
+  }
+  // The chart's own background, a little see-through: what a price at the right is written on.
+  paper(alpha = 0.82) {
+    return fade(this.lookNow?.bg || css("--bg"), alpha);
+  }
+  // The words of the arrows in view, for the label layer.
+  drawMarkerWords(ctx, size) {
+    const list = this.markerWords;
+    if (!list?.length || !this.shown.length) return;
+    const ts = this.chart.timeScale();
+    const arrow = Math.min(30, Math.max(12, ts.options().barSpacing || 6)); // the library's arrow, about
+    let i = 0;
+    for (const m of list) {
+      const x = ts.timeToCoordinate(m.time);
+      if (x == null || x < -40 || x > size.width + 40) continue;
+      while (i < this.times.length && this.times[i] < m.time) i++;
+      const b = this.shown[i];
+      if (!b || this.times[i] !== m.time) continue;
+      const up = m.position === "aboveBar";
+      const y = this.main.priceToCoordinate(up ? b.high : b.low);
+      if (y != null) this.labels.add(ctx, { kind: "note", x, y: y + (up ? -1 : 1) * (arrow + 5), side: up ? -1 : 1, size: 11, weight: 400, text: m.text, color: m.color, order: b.time });
+    }
+  }
+
   // ---------- legend ----------
   // The indicator a series on the chart belongs to (for double-click), or null.
   indicatorOfSeries(series) {
@@ -1229,6 +1338,7 @@ export class ChartPane {
 
   onCrosshair(p) {
     this.hoveredSeries = p.hoveredSeries || null;
+    this.pointedAt = p.point && p.logical != null && !p.paneIndex ? Math.round(p.logical) : null; // its labels show in full
     if (this.app.tool !== "cursor" && this.drawings.temp && p.point) {
       const pts = this.drawings.temp.points;
       const pt = this.adjustPoint(this.pointAt(p), pts.at(-2), this.mods);
@@ -1286,10 +1396,13 @@ export class ChartPane {
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.
     const count = this.cfg.compare.length + this.cfg.indicators.filter((x) => BY_ID[x.id]).length;
-    const folded = Boolean(this.cfg.legendCollapsed) && count > 0;
+    // Folded until you open it (legendCollapsed: false), so nothing runs across the candles.
+    const folded = this.cfg.legendCollapsed !== false && count > 0;
     const toggle = count
-      ? `<div class="row"><button class="legend-toggle" data-act="fold" title="${folded ? "Show indicators" : "Hide indicators"}">${folded ? `${ICON.down}<span>${count} indicator${count === 1 ? "" : "s"}</span>` : ICON.up}</button></div>`
+      ? `<div class="row"><button class="legend-toggle" data-act="fold" aria-expanded="${!folded}" title="${folded ? "Show the indicators, their values and settings" : "Fold the indicators away"}">${folded ? `${ICON.down}<span>${count}<i> indicator${count === 1 ? "" : "s"}</i></span>` : ICON.up}</button></div>`
       : "";
+    this.legendEl.classList.toggle("open", !folded && count > 0);
+    const names = folded ? {} : indicatorNames(this.cfg.indicators, BY_ID, this.cfg.tf);
     if (folded) html += toggle;
     for (const sym of folded ? [] : this.cfg.compare) {
       html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="Remove">${ICON.x}</button></span></div>`;
@@ -1298,26 +1411,22 @@ export class ChartPane {
       const def = BY_ID[ind.id];
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
-      const params = this.indicatorParamsLabel(ind);
+      const shown = def.outputs.filter((o) => !o.hidden && Number.isFinite(res[o.key]?.[i]));
+      // the first few values; every one of them, and every setting, is in the tip (and on a phone, a tap)
+      const MOST = 3;
       const vals = res.error
         ? `<span class="down">${esc(res.error)}</span>`
         : res.pending
           ? '<span class="muted">loading…</span>'
-          : def.outputs
-            .filter((o) => !o.hidden)
-            .map((o) => {
-              const v = res[o.key]?.[i];
-              return Number.isFinite(v)
-                ? `<span style="color:${ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
-                : "";
-            })
-            .join(" ");
-      const short =
-        /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
-      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="Show/hide">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
+          : shown
+              .slice(0, MOST)
+              .map((o) => `<span style="color:${ind.colors?.[o.key] || o.color}">${fmtPrice(res[o.key][i])}</span>`)
+              .join(" ") + (shown.length > MOST ? ` <span class="muted">+${shown.length - MOST}</span>` : "");
+      const tip = [def.name, ...settingsOf(ind, def).map(([k, v]) => `${k}: ${v}`), ...(shown.length ? ["", ...shown.map((o) => `${o.label || o.key}  ${fmtPrice(res[o.key][i])}`)] : [])].join("\n");
+      html += `<div class="row ind${ind.hidden ? " off" : ""}" data-uid="${ind.uid}"><span class="name" title="${esc(tip)}">${esc(names[ind.uid] || def.name)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="Settings">${ICON.gear}</button><button data-act="hide" title="${ind.hidden ? "Show" : "Hide"}">${ICON.eye}</button><button data-act="remove" title="Remove">${ICON.x}</button></span></div>`;
     }
     if (!folded) html += toggle;
-    this.legendEl.innerHTML = html;
+    if (html !== this.legendHtml) this.legendEl.innerHTML = this.legendHtml = html; // only what changed: a press isn't lost
     this.legendEl.ondblclick = (e) => {
       if (e.target.closest("button")) return;
       const uid = e.target.closest("[data-uid]")?.dataset.uid;
@@ -1326,12 +1435,15 @@ export class ChartPane {
     };
     this.legendEl.onclick = (e) => {
       const btn = e.target.closest("[data-act]");
+      // on a phone there's no hovering: a tap on an indicator opens what you can do with it
+      const row = !btn && this.app.phone?.on && e.target.closest("[data-uid]");
+      if (row) return this.app.phone.indicatorSheet(this, row.dataset.uid);
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === "symbol") return this.app.openSymbolSearch();
       if (act === "reload") return this.reload();
       if (act === "fold") {
-        this.cfg.legendCollapsed = !this.cfg.legendCollapsed;
+        this.cfg.legendCollapsed = !folded;
         this.app.persist();
         return this.updateLegend();
       }
@@ -1410,6 +1522,7 @@ export class ChartPane {
     }
     if (tool === "cursor") {
       if (!p.point) return;
+      this.tappedAt = p.logical != null && this.touchedAt && Date.now() - this.touchedAt < 1000 ? Math.round(p.logical) : null; // a tap on a small arrow opens it
       this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);
       this.drawings.update();
       const trade = !this.drawings.selected && this.extras.tradeAt(p.point.x, p.point.y);
@@ -2108,7 +2221,13 @@ export class ChartPane {
     const up = (shownLast.close ?? shownLast.value) >= (shownLast.open ?? this.shown.at(-2)?.close ?? shownLast.value);
     el.style.display = "block";
     el.style.top = `${Math.round(y + 8)}px`; // flush under the price label (about 18 px tall)
-    el.style.width = `${width - 2}px`;
+    // as wide as the price label above it
+    this.priceCtx ??= document.createElement("canvas").getContext?.("2d") || {};
+    this.priceCtx.font = '11px -apple-system, "Segoe UI", Roboto, sans-serif';
+    const label = this.priceCtx.measureText?.(this.formatPrice(price)).width || width;
+    const w = Math.min(width - 1, Math.max(Math.ceil(label) + 14, 48));
+    el.style.width = `${w}px`;
+    el.style.right = `${width - w}px`;
     el.style.background = up ? L.up : L.down;
     el.style.color = textOn(up ? L.up : L.down); // dark text on light candles
     if (el.textContent !== text) el.textContent = text;

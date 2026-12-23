@@ -38,6 +38,16 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Looks, 23 Dec 2026
+
+Three things the charts lacked beside TradingView:
+
+- **Labels.** One layer places every label on a chart (`public/lib/labels.js` decides, `public/js/labels.js` draws): the newest signals in full and off the candles, older ones as arrows, prices against the scale, nothing on anything else. No calculation or alert changed.
+- **Indicator names.** Short names, folded away behind "9 indicators". Two of the same are told apart by the setting that differs ("UT Bot · ATR period 300"). All settings are in the tooltip and the settings box.
+- **Phone screens** ([PHONE.md](PHONE.md)).
+
+Checked by 19 new tests and by `scripts/screens.js`: the real app in Chrome at five screen sizes on the demo bridge's made-up prices, on every pull request. Not tried on a real phone yet.
+
 ## Order ticket, 23 Dec 2026
 
 Market, limit and stop orders through your own NinjaTrader, on simulation and real accounts, off until you turn it on ([steps and checklist](quant-terminal/ninjatrader/ORDERS.md)). 600 tests, 599 pass, 1 is skipped here (Windows only). Only ever run against stand-ins: a pretend NinjaTrader and the demo bridge. **No order has been placed in a real NinjaTrader, simulated or real**, and nothing here should be trusted with real money until the simulation checklist has been done on your PC. Trade copiers and ATM strategies couldn't be tried at all.
