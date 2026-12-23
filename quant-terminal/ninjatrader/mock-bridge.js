@@ -6,6 +6,7 @@
 //
 // Don't run it while NinjaTrader's add-on is on: they share the port, so only one can run.
 import http from "node:http";
+import { readSwitch } from "../lib/orders.js";
 import { BAR_ANCHORS, nyOffsetSeconds, sessionStart } from "../public/lib/sessions.js";
 
 const PORT = Number(process.env.QT_NT_PORT) || 8789;
@@ -162,6 +163,100 @@ function fills(since) {
   return out;
 }
 
+// Practice orders on made-up accounts ("Demo-Real" stands in for a real one), with the add-on's own
+// rules (QtOrders in QuantTerminalBridge.cs). Nothing here can reach a broker.
+const DEMO = new Map(["Sim101", "Sim102", "Demo-Real"].map((n) => [n, { name: n, sim: n.startsWith("Sim"), held: new Map(), orders: [] }]));
+const ATMS = ["NQ 20-40", "Runner"];
+const sentIds = new Map();
+let refNo = 0;
+const lastOf = (instrument) => quote(instrument.split(" ")[0]).last;
+function fillAt(a, o, price) {
+  const h = a.held.get(o.instrument) || { qty: 0, avg: 0 };
+  const s = o.side === "B" ? o.qty : -o.qty,
+    next = h.qty + s;
+  const avg = !next ? 0 : Math.sign(next) !== Math.sign(h.qty) ? price : Math.abs(next) > Math.abs(h.qty) ? (h.avg * Math.abs(h.qty) + price * o.qty) / Math.abs(next) : h.avg;
+  if (next) a.held.set(o.instrument, { qty: next, avg: clean(avg) });
+  else a.held.delete(o.instrument);
+  Object.assign(o, { state: "Filled", filled: o.qty, avg: price });
+}
+function work() {
+  for (const a of DEMO.values())
+    for (const o of a.orders.filter((x) => x.state === "Working" || x.state === "Accepted")) {
+      const p = lastOf(o.instrument),
+        up = o.side === "B";
+      if (o.type === "Limit" ? (up ? p <= o.limit : p >= o.limit) : up ? p >= o.stop : p <= o.stop) fillAt(a, o, o.type === "Limit" ? o.limit : p);
+    }
+}
+const resting = (a) => a.orders.filter((o) => o.state === "Working" || o.state === "Accepted");
+function trade(method, path, q, key) {
+  const no = (status, error) => ({ status, body: { error } });
+  const s = readSwitch();
+  if (!s) return no(403, "Placing orders is off");
+  if (key !== s.key) return no(403, "Wrong key");
+  if (method !== (path === "/orders" ? "GET" : "POST")) return no(405, "Wrong method");
+  work();
+  const name = () => (q.get("instrument") ? q.get("instrument").toUpperCase() : contract(rootOf(q)).replace(" (DEMO)", ""));
+  if (path === "/orders") {
+    const seen = q.get("root") || q.get("instrument") ? { quote: { instrument: name(), tick: MARKETS[rootOf(q)][1], live: true, ...quote(rootOf(q)) } } : {};
+    return {
+      status: 200,
+      body: {
+        on: true, demo: true, paused: s.paused, ...seen, atms: ATMS,
+        accounts: s.accounts.map((x) => {
+          const a = DEMO.get(x.name);
+          const value = (i) => ({ NQ: 20, MNQ: 2, ES: 50, MES: 5, GC: 100, MGC: 10 })[i.split(" ")[0]] || 1;
+          return {
+            name: x.name, sim: a ? a.sim : false, max: x.max, connected: !!a,
+            positions: a ? [...a.held].map(([instrument, h]) => ({ instrument, qty: h.qty, avg: h.avg, pnl: clean((lastOf(instrument) - h.avg) * h.qty * value(instrument)) })) : [],
+            orders: a ? resting(a).map(({ id, avg, ...o }) => o) : [],
+          };
+        }),
+        sent: [...sentIds.values()].map(({ account, o }) => ({ id: o.id, account, state: o.state, filled: o.filled, avg: o.avg })),
+      },
+    };
+  }
+  const entry = s.accounts.find((x) => x.name === q.get("account"));
+  if (!entry) return no(403, "Orders aren't turned on for that account");
+  const a = DEMO.get(entry.name);
+  if (!a) return no(409, "NinjaTrader doesn't have that account right now. Is its connection on?");
+  if (path === "/cancel") {
+    const o = resting(a).find((x) => x.ref === q.get("ref"));
+    if (!o) return no(404, "That order isn't working any more");
+    o.state = "Cancelled";
+    return { status: 200, body: { asked: 1 } };
+  }
+  if (path === "/flatten") {
+    const only = q.get("all") === "1" ? null : name();
+    let n = 0;
+    for (const o of resting(a)) if (!only || o.instrument === only) (n++, (o.state = "Cancelled"));
+    for (const i of [...a.held.keys()]) if (!only || i === only) (n++, a.held.delete(i));
+    return { status: 200, body: { asked: n } };
+  }
+  if (s.paused) return no(409, "New orders are paused");
+  if (!a.sim && !entry.live) return no(403, "That is a real account, and it's only turned on for simulation");
+  const id = q.get("id"),
+    qty = Number(q.get("qty")),
+    side = q.get("side"),
+    type = q.get("type"),
+    instrument = name(),
+    p = lastOf(instrument),
+    tick = MARKETS[rootOf(q)][1];
+  if (sentIds.has(id)) return no(409, "That order was already sent once");
+  if (Math.abs(Date.now() - Number(q.get("at"))) > 3000) return no(409, "That order came too late, so it wasn't sent");
+  if (Math.abs(Number(q.get("seen")) - p) > p * 0.001) return no(409, `The price moved: your chart showed ${q.get("seen")} and it's ${p}. Nothing was sent`);
+  const price = type === "market" ? 0 : clean(roundTo(Number(q.get("price")), tick));
+  if (price && Math.abs(price - p) > p * 0.03) return no(400, "That price is more than 3% away from the market. Nothing was sent");
+  if (type === "stop" && (side === "B" ? price <= p : price >= p)) return no(400, side === "B" ? "A buy stop goes above the price. Nothing was sent" : "A sell stop goes below the price. Nothing was sent");
+  const held = a.held.get(instrument)?.qty || 0;
+  const rest = resting(a).filter((o) => o.instrument === instrument && o.side === side).reduce((n, o) => n + o.qty, 0);
+  if ((side === "B" ? held : -held) + rest + qty > entry.max) return no(409, `That would go over your limit of ${entry.max} on this account. Nothing was sent`);
+  const o = { ref: `o${++refNo}`, id, instrument, side, type: { market: "Market", limit: "Limit", stop: "StopMarket" }[type], qty, filled: 0, limit: type === "limit" ? price : 0, stop: type === "stop" ? price : 0, state: "Working", name: q.get("atm") ? "Entry" : "Quant Terminal", avg: 0 };
+  a.orders.push(o);
+  sentIds.set(id, { account: a.name, o });
+  if (type === "market") fillAt(a, o, side === "B" ? quote(rootOf(q)).ask : quote(rootOf(q)).bid);
+  return { status: 200, body: { sent: true, order: { id, account: a.name, state: o.state, filled: o.filled, avg: o.avg } } };
+}
+
 const int = (v, d, lo, hi) => Math.max(lo, Math.min(hi, Number.parseInt(v, 10) || d));
 
 const server = http.createServer((req, res) => {
@@ -169,14 +264,19 @@ const server = http.createServer((req, res) => {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     res.end(JSON.stringify(body));
   };
-  // The same checks as the real add-on: this computer by name, no web pages, GET only.
+  // The same checks as the real add-on: this computer by name, no web pages.
   const host = String(req.headers.host || "").toLowerCase();
   if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return send(403, { error: `Requests must be addressed to 127.0.0.1:${PORT}` });
   if (req.headers.origin) return send(403, { error: "Web pages can't read this service" });
-  if (req.method !== "GET") return send(405, { error: "Only GET requests" });
   const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
   const q = u.searchParams;
+  if (req.method !== "GET" && !["/order", "/cancel", "/flatten"].includes(u.pathname)) return send(405, { error: "Only GET requests" });
   try {
+    if (u.pathname === "/accounts") return send(200, { demo: true, accounts: [...DEMO.values()].map(({ name, sim }) => ({ name, sim })) });
+    if (["/orders", "/order", "/cancel", "/flatten"].includes(u.pathname)) {
+      const r = trade(req.method, u.pathname, q, req.headers["x-qt-orders"]);
+      return send(r.status, r.body);
+    }
     if (u.pathname === "/health") return send(200, { ok: true, app: "QuantTerminalBridge", version: "demo", demo: true, timeZone: "UTC" });
     if (u.pathname === "/bars") {
       const root = rootOf(q);

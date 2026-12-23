@@ -185,6 +185,20 @@ export function changeOwnPassword(userId, { current, password }, keepToken = nul
   return { ok: true, name: rec.name };
 }
 
+// Your own password again, for something that shouldn't rest on a page left open (lib/orders.js).
+// Wrong guesses count towards the same lock as signing in.
+export function checkOwnerPassword(password, from = "") {
+  const { owner } = readPeople();
+  if (!owner) throw bad("Set your name and password first: Settings > People and sign-in.", 409);
+  const key = String(owner.name).toLowerCase();
+  checkLock(key, from);
+  if (!matches(owner, String(password || ""))) {
+    wrongTry(key, from);
+    throw bad("That isn't your password.", 403);
+  }
+  forgive(key, from);
+}
+
 // At the PC only (scripts/password.js): a new password for you, or for someone by name, without
 // the old one. Everyone it's for is signed out everywhere.
 export function setPasswordAtPC(name, password) {

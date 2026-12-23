@@ -27,6 +27,7 @@ import * as crash from "./lib/crash.js";
 import * as ntaddon from "./lib/ntaddon.js";
 import * as watch from "./lib/watch.js";
 import { tradeKeeper } from "./lib/trades.js";
+import * as orders from "./lib/orders.js";
 import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
 import { sessionOf, isMarketOpen } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
@@ -281,6 +282,50 @@ let trades = null;
 let feedWatcher = null; // the live data watch (lib/watch.js), once running
 const TRADES_PRIVATE = "Your trades only show on your private links (PRI): your PC's, or your laptop's.";
 const tradesAllowed = (req) => !peer.isStandby() && !fromInternet(req);
+// Placing orders (lib/orders.js): this computer's own NinjaTrader, off until turned on here.
+const desk = orders.orderDesk({ url: feeds.ordersNinjaTrader, target: data.orderTarget });
+async function orderRoutes(req, res, p, q) {
+  if (!tradesAllowed(req)) return send(res, 403, { error: "Orders only work on your private links (PRI): your PC's, or your laptop's.", privateOnly: true });
+  const token = orders.tokenOf(req);
+  const here = onThisPC(req) && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host || "");
+  const cookie = (t, age) => res.setHeader("Set-Cookie", `${orders.COOKIE}=${t}; Path=/api/orders; HttpOnly; SameSite=Strict; Max-Age=${age}${viaHttps(req) ? "; Secure" : ""}`);
+  const outline = () => ({ ...desk.outline(token), here });
+  const from = `${fromInternet(req) ? "net" : "home"}:${clientAddress(req)}`;
+  const is = (path, method) => p === path && req.method === method;
+
+  if (is("/api/orders", "GET")) return send(res, 200, orders.isUnlocked(token) && orders.readSwitch() ? { ...(await desk.state(token, q.symbol)), here } : outline());
+  // Which accounts, and how many contracts: at this computer itself, with your password
+  if (p === "/api/orders/setup") {
+    if (!here) return send(res, 403, { error: "This is only set at the computer NinjaTrader runs on, in its own browser (http://localhost)." });
+    if (req.method === "GET") return send(res, 200, { accounts: await desk.accounts(), now: orders.readSwitch()?.accounts || [], ownerReady: people.ownerReady() });
+    if (req.method === "PUT") {
+      const b = await readBody(req);
+      people.checkOwnerPassword(b.password, from);
+      if ((b.accounts || []).some((a) => a.live) && b.understood !== true) throw orders.bad("Tick the box about real money first.");
+      desk.set(b);
+      cookie(orders.unlock(), 12 * 3600);
+      return send(res, 200, { ...outline(), on: true, unlocked: true });
+    }
+  }
+  if (is("/api/orders/off", "POST")) return desk.off(), cookie("", 0), send(res, 200, outline());
+  if (is("/api/orders/unlock", "POST")) {
+    people.checkOwnerPassword((await readBody(req)).password, from);
+    if (!orders.readSwitch()) throw orders.bad("Placing orders is off. Turn it on at the PC: Settings > Placing orders.", 403);
+    cookie(orders.unlock(), 12 * 3600);
+    return send(res, 200, { ...outline(), unlocked: true });
+  }
+  if (is("/api/orders/lock", "POST")) return orders.lock(token), cookie("", 0), send(res, 200, { ...outline(), unlocked: false });
+  if (is("/api/orders/pause", "POST") && !orders.isUnlocked(token)) return desk.pause(true), send(res, 200, outline());
+  if (!orders.isUnlocked(token)) return send(res, 403, { error: "Unlock orders on this device first.", locked: true });
+  const b = req.method === "POST" ? await readBody(req) : {};
+  if (is("/api/orders/pause", "POST")) return desk.pause(b.on !== false), send(res, 200, outline());
+  if (is("/api/orders/place", "POST")) return send(res, 200, await desk.place(token, b));
+  if (is("/api/orders/pressed", "GET")) return send(res, 200, desk.pressed(q.id));
+  if (is("/api/orders/checked", "POST")) return send(res, 200, desk.checked(b.id));
+  if (is("/api/orders/cancel", "POST")) return send(res, 200, await desk.cancel(b));
+  if (is("/api/orders/flatten", "POST")) return send(res, 200, await desk.flatten(b));
+  return send(res, 404, { error: "Not found" });
+}
 setInterval(() => {
   for (const res of clients) res.write(": keep-alive\n\n");
 }, 25000).unref();
@@ -406,7 +451,7 @@ function openToAll(p) {
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop|trades)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop|trades|orders)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -484,6 +529,7 @@ async function route(req, res, url, p, q, user) {
         return clip ? send(res, 200, clip) : send(res, 404, { error: "That replay isn't here any more. Replays are erased at the end of the day." });
       }
     }
+    if (p === "/api/orders" || p.startsWith("/api/orders/")) return await orderRoutes(req, res, p, q);
     // ---------- signing in, and the people you let in ----------
     if (p === "/api/me") {
       if (!user) return send(res, 401, { error: "Sign in first.", signIn: true });

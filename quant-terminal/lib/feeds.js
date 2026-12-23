@@ -609,6 +609,10 @@ export async function localNinjaTrader() {
 // The contract (and whether it's the demo bridge) behind the last NinjaTrader chart of a root or named contract.
 export const ninjaTraderContract = (key) => NT_LAST.get(key) || null;
 
+// This computer's own NinjaTrader only, for placing orders (lib/orders.js), and a market as it names it.
+export const ordersNinjaTrader = () => ntFromFile(feedConfig())?.url || null;
+export const orderTarget = (root, instrument = null) => ntTarget(root, instrument);
+
 export const ninjaTraderQuote = (root, instrument = null) => ntGet("/quote", ntTarget(root, instrument));
 
 export const ninjaTraderDepth = (root, levels = 10, instrument = null) => ntGet("/depth", { ...ntTarget(root, instrument), levels });

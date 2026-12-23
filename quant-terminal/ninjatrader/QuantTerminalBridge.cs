@@ -2,28 +2,38 @@
 // Terminal on this same computer.
 //
 // What it does
-//   Opens a small read-only web service at http://127.0.0.1:8789. Only programs on this computer
-//   can reach it, never your network. Quant Terminal asks it for bars, the latest quote and the
-//   order book (Level 2), and for today's fills on your accounts, to show your trades on its charts.
-//   It can't place, change or cancel orders, and it never sees your logins or passwords.
+//   Opens a small web service at http://127.0.0.1:8789. Only programs on this computer can reach
+//   it, never your network. Quant Terminal asks it for bars, the latest quote and the order book
+//   (Level 2), and for today's fills on your accounts, to show your trades on its charts. It never
+//   sees your logins or passwords.
+//
+// Orders
+//   Off until you turn them on in Quant Terminal, at this computer, account by account (Settings >
+//   Placing orders). Until then it refuses every one. When on, each request must carry the key kept
+//   in QuantTerminalOrders.txt in your NinjaTrader 8 folder; delete that file and orders are off.
+//   It checks each order again itself: the account, your contract limit, that the price is live and
+//   close to the one you saw, and that it hasn't been sent before.
 //
 // Install (ninjatrader/README.md has the same steps in plain words)
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.2.0 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.3.0 listening on http://127.0.0.1:8789".
 //
 // Your market data
 //   Prices come from the data connection you're logged into in NinjaTrader, under your own data
 //   agreement. Keep them on your own screen: don't share or rebroadcast them.
 //
-// Endpoints (GET only, JSON)
+// Endpoints (JSON). Reading is GET; the last four need the key, and the last three are POST
 //   /health
 //   /bars?root=NQ&type=minute&value=5&count=500    type: second, minute or day
 //        &merge=plain (default) | adjusted | none     how older contracts join the history
 //   /quote?root=NQ
 //   /depth?root=NQ&levels=10
 //   /fills?since=1766460000000    today's executions on every account, from that time (ms, UTC) on
+//   /accounts                     the names of your accounts
+//   /orders?root=NQ               positions and working orders on the accounts you turned on
+//   /order /cancel /flatten       (POST)
 //   The price ones take instrument=NQ 03-27 in place of root=NQ to pick a contract yourself.
 //
 // Rolls
@@ -55,7 +65,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.2.0";
+		public const string Version = "1.3.0";
 
 		private static readonly object serverLock = new object();
 		private static QtBridgeServer server;
@@ -66,7 +76,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			if (State == State.SetDefaults)
 			{
 				Name = "Quant Terminal Bridge";
-				Description = "Shares live prices, the order book and today's fills with Quant Terminal on this computer. Read-only: it can't trade.";
+				Description = "Shares live prices, the order book and today's fills with Quant Terminal on this computer, and places your orders from it if you turn that on.";
 			}
 			else if (State == State.Configure || State == State.Active)
 			{
@@ -113,6 +123,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 	{
 		private readonly int port;
 		private readonly QtFeeds feeds = new QtFeeds();
+		private readonly QtOrders orders;
 		private TcpListener listener;
 		private Thread acceptThread;
 		private volatile bool running;
@@ -122,7 +133,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private const int MaxBusy = 64;
 		private int busy;
 
-		public QtBridgeServer(int port) { this.port = port; }
+		public QtBridgeServer(int port) { this.port = port; orders = new QtOrders(feeds); }
 
 		public void Start()
 		{
@@ -211,6 +222,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 					string[] first = lines[0].Split(' ');
 					if (first.Length < 3) { Send(stream, 400, Error("Bad request")); return; }
 					string host = null;
+					string key = null;
 					bool fromBrowser = false;
 					for (int i = 1; i < lines.Length; i++)
 					{
@@ -220,14 +232,13 @@ namespace NinjaTrader.NinjaScript.AddOns
 						string value = lines[i].Substring(colon + 1).Trim().ToLowerInvariant();
 						if (name == "host") host = value;
 						if (name == "origin") fromBrowser = true;
+						if (name == "x-qt-orders") key = value;
 					}
 					// Only answer requests addressed to this computer by its own name, so a web page
 					// can't reach the service through a look-alike domain (DNS rebinding), and refuse
 					// requests a web page sends (they carry an Origin header; Quant Terminal's don't).
 					if (host != "127.0.0.1:" + port && host != "localhost:" + port) { Send(stream, 403, Error("Requests must be addressed to 127.0.0.1:" + port)); return; }
 					if (fromBrowser) { Send(stream, 403, Error("Web pages can't read this service")); return; }
-					if (first[0] != "GET") { Send(stream, 405, Error("Only GET requests")); return; }
-
 					string target = first[1];
 					string path = target;
 					Dictionary<string, string> query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -237,13 +248,15 @@ namespace NinjaTrader.NinjaScript.AddOns
 						path = target.Substring(0, qi);
 						ParseQuery(target.Substring(qi + 1), query);
 					}
-					if (path != "/health" && Interlocked.CompareExchange(ref busy, 0, 0) > MaxBusy)
+					bool acts = path == "/order" || path == "/cancel" || path == "/flatten";
+					if (first[0] != (acts ? "POST" : "GET")) { Send(stream, 405, Error("Only " + (acts ? "POST" : "GET") + " requests")); return; }
+					if (path != "/health" && !acts && path != "/orders" && Interlocked.CompareExchange(ref busy, 0, 0) > MaxBusy)
 					{
 						Send(stream, 503, Error("NinjaTrader is busy loading charts. Trying again in a moment."));
 						return;
 					}
 					int status;
-					string body = Route(path, query, out status);
+					string body = Route(path, query, key, out status);
 					Send(stream, status, body);
 				}
 				catch (Exception e)
@@ -253,7 +266,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			}
 		}
 
-		private string Route(string path, Dictionary<string, string> q, out int status)
+		private string Route(string path, Dictionary<string, string> q, string key, out int status)
 		{
 			status = 200;
 			try
@@ -265,6 +278,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 				if (path == "/quote") return feeds.Quote(q);
 				if (path == "/depth") return feeds.Depth(q);
 				if (path == "/fills") return QtAccounts.Fills(q);
+				if (path == "/accounts") return QtAccounts.List();
+				if (path == "/orders") return orders.State(q, key);
+				if (path == "/order") return orders.Place(q, key);
+				if (path == "/cancel") return orders.Cancel(q, key);
+				if (path == "/flatten") return orders.Flatten(q, key);
 				status = 404;
 				return Error("Unknown path " + path);
 			}
@@ -283,7 +301,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 		private static string Error(string message) { return "{\"error\":" + QtJson.Str(message) + "}"; }
 
-		// The request line and headers, up to the blank line. GET requests have no body.
+		// The request line and headers, up to the blank line. No request here has a body.
 		private static string ReadHead(Stream s)
 		{
 			List<byte> buf = new List<byte>(512);
@@ -316,7 +334,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		{
 			byte[] payload = Encoding.UTF8.GetBytes(body);
 			string reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 403 ? "Forbidden"
-				: status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 502 ? "Bad Gateway"
+				: status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : status == 409 ? "Conflict" : status == 502 ? "Bad Gateway"
 				: status == 503 ? "Service Unavailable" : status == 504 ? "Gateway Timeout" : "Error";
 			string head = "HTTP/1.1 " + status + " " + reason + "\r\n"
 				+ "Content-Type: application/json; charset=utf-8\r\n"
@@ -409,7 +427,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				+ "," + depth.ToJsonFields(levels) + "," + quote.ToJsonFields() + "}";
 		}
 
-		private QtQuoteFeed QuoteFor(Instrument instrument)
+		internal QtQuoteFeed QuoteFor(Instrument instrument)
 		{
 			lock (gate)
 			{
@@ -424,7 +442,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			}
 		}
 
-		private Instrument ResolveInstrument(Dictionary<string, string> q)
+		internal Instrument ResolveInstrument(Dictionary<string, string> q)
 		{
 			string name = Get(q, "instrument", "").Trim();
 			if (name.Length > 0)
@@ -683,6 +701,10 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private double last = double.NaN, bid = double.NaN, ask = double.NaN;
 		private long lastSize, bidSize, askSize;
 		private long lastTime;
+		private DateTime heard = DateTime.MinValue; // when any price last came in, on this computer's clock
+
+		public double Last { get { lock (gate) return last; } }
+		public double AgeSeconds() { lock (gate) return (DateTime.UtcNow - heard).TotalSeconds; }
 
 		public QtQuoteFeed(Instrument instrument)
 		{
@@ -694,6 +716,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		{
 			lock (gate)
 			{
+				if (e.MarketDataType == MarketDataType.Last || e.MarketDataType == MarketDataType.Bid || e.MarketDataType == MarketDataType.Ask) heard = DateTime.UtcNow;
 				if (e.MarketDataType == MarketDataType.Last) { last = e.Price; lastSize = e.Volume; lastTime = QtTime.ToUnix(e.Time); }
 				else if (e.MarketDataType == MarketDataType.Bid) { bid = e.Price; bidSize = e.Volume; }
 				else if (e.MarketDataType == MarketDataType.Ask) { ask = e.Price; askSize = e.Volume; }
@@ -777,7 +800,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		}
 	}
 
-	// ---------- your fills, read-only ----------
+	// ---------- your fills ----------
 	// The executions NinjaTrader holds for this session (Control Center > Executions), on every
 	// account. Read when Quant Terminal asks, every few seconds; nothing is subscribed to or changed.
 	internal static class QtAccounts
@@ -825,10 +848,452 @@ namespace NinjaTrader.NinjaScript.AddOns
 			return sb.Append("]}").ToString();
 		}
 
+		// The accounts' names, to pick from when you turn orders on.
+		public static string List()
+		{
+			StringBuilder sb = new StringBuilder("{\"accounts\":[");
+			bool first = true;
+			lock (Account.All)
+			{
+				foreach (Account a in Account.All)
+				{
+					if (string.IsNullOrEmpty(a.Name) || a.Name == "Backtest") continue;
+					if (!first) sb.Append(',');
+					first = false;
+					sb.Append("{\"name\":").Append(QtJson.Str(a.Name)).Append(",\"sim\":").Append(IsSimulation(a.Name) ? "true" : "false").Append('}');
+				}
+			}
+			return sb.Append("]}").ToString();
+		}
+
 		// NinjaTrader's own practice accounts: Sim101 and the like, and the Playback one. Any other
 		// name counts as a real account.
 		private static readonly Regex Practice = new Regex("^(Sim|Playback)[0-9]+$");
 		public static bool IsSimulation(string name) { return Practice.IsMatch(name); }
+	}
+
+	// ---------- your orders ----------
+	// Off until you turn it on in Quant Terminal, at this computer (Settings > Placing orders). That
+	// writes QuantTerminalOrders.txt in the NinjaTrader 8 folder: a key made for it, and the accounts
+	// you picked with the most contracts each may hold. No file, no orders. It's read again whenever it
+	// changes, so turning it off works at once.
+	internal sealed class QtSwitch
+	{
+		public sealed class Entry { public string Name; public bool Live; public int Max; }
+
+		public string Key = "";
+		private string computer = "";
+		public bool Paused;
+		public readonly List<Entry> Accounts = new List<Entry>();
+
+		private static readonly object gate = new object();
+		private static DateTime stamp;
+		private static QtSwitch current;
+
+		public static string FilePath() { return Path.Combine(NinjaTrader.Core.Globals.UserDataDir, "QuantTerminalOrders.txt"); }
+
+		// null: orders are off
+		public static QtSwitch Load()
+		{
+			lock (gate)
+			{
+				string file = FilePath();
+				if (!File.Exists(file)) { current = null; stamp = DateTime.MinValue; return null; }
+				DateTime at = File.GetLastWriteTimeUtc(file);
+				if (current != null && at == stamp) return current;
+				current = null;
+				QtSwitch s = new QtSwitch();
+				foreach (string raw in File.ReadAllLines(file, Encoding.UTF8))
+				{
+					string line = raw.Trim();
+					if (line.StartsWith("key=")) s.Key = line.Substring(4).Trim();
+					else if (line.StartsWith("computer=")) s.computer = line.Substring(9).Trim();
+					else if (line == "paused=1") s.Paused = true;
+					else if (line.StartsWith("account="))
+					{
+						// account=<most contracts>|<live or sim>|<name>
+						string[] part = line.Substring(8).Split(new char[] { '|' }, 3);
+						int max;
+						if (part.Length != 3 || !int.TryParse(part[0], NumberStyles.None, CultureInfo.InvariantCulture, out max) || max < 1 || max > 100) continue;
+						Entry e = new Entry();
+						e.Max = max;
+						e.Live = part[1] == "live";
+						e.Name = part[2];
+						s.Accounts.Add(e);
+					}
+				}
+				if (s.Key.Length < 32) return null; // half written, or not ours
+				// Turned on for the computer it was turned on at. OneDrive can carry this folder to another
+				// one; orders stay off there.
+				if (!SameComputer(s.computer, Environment.MachineName)) return null;
+				current = s;
+				stamp = at;
+				return s;
+			}
+		}
+
+		// Windows keeps a computer's name to 15 letters here, and longer elsewhere.
+		private static bool SameComputer(string a, string b)
+		{
+			if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+			return string.Equals(a.Substring(0, Math.Min(15, a.Length)), b.Substring(0, Math.Min(15, b.Length)), StringComparison.OrdinalIgnoreCase);
+		}
+
+		// Compared in full whatever differs, so the time taken says nothing about the key.
+		public bool Opens(string key)
+		{
+			if (key == null || key.Length != Key.Length) return false;
+			int diff = 0;
+			for (int i = 0; i < key.Length; i++) diff |= key[i] ^ Key[i];
+			return diff == 0;
+		}
+	}
+
+	internal sealed class QtOrders
+	{
+		private const int FreshSeconds = 10;       // no price for this long: no new orders
+		private const int LateMilliseconds = 3000; // a request this old isn't acted on
+		private const int GapMilliseconds = 400;   // between two orders on one account
+		private const int MostPerMinute = 20;
+
+		private sealed class Sent { public string Id; public string Account; public Order Order; public DateTime When; }
+
+		private readonly QtFeeds feeds;
+		private readonly object gate = new object(); // one order at a time, so each sees the one before
+		private readonly Dictionary<string, Sent> sent = new Dictionary<string, Sent>();
+		private readonly Dictionary<Order, string> refs = new Dictionary<Order, string>();
+		private int nextRef;
+
+		public QtOrders(QtFeeds feeds) { this.feeds = feeds; }
+
+		private static QtSwitch Allowed(string key)
+		{
+			QtSwitch s = QtSwitch.Load();
+			if (s == null) throw new QtBridgeException(403, "Placing orders is off");
+			if (!s.Opens(key)) throw new QtBridgeException(403, "Wrong key");
+			return s;
+		}
+
+		private static QtSwitch.Entry Entry(QtSwitch s, string name)
+		{
+			foreach (QtSwitch.Entry e in s.Accounts) if (e.Name == name) return e;
+			throw new QtBridgeException(403, "Orders aren't turned on for that account");
+		}
+
+		private static Account Find(string name)
+		{
+			lock (Account.All)
+			{
+				foreach (Account a in Account.All) if (a.Name == name) return a;
+			}
+			return null;
+		}
+		private static Account Named(string name)
+		{
+			Account a = Find(name);
+			if (a == null) throw new QtBridgeException(409, "NinjaTrader doesn't have that account right now. Is its connection on?");
+			return a;
+		}
+		private static bool Connected(Account a)
+		{
+			return a.Connection != null && a.Connection.Status == ConnectionStatus.Connected;
+		}
+
+		private static List<Order> Working(Account a)
+		{
+			List<Order> list = new List<Order>();
+			lock (a.Orders)
+			{
+				foreach (Order o in a.Orders) if (o != null && !Order.IsTerminalState(o.OrderState)) list.Add(o);
+			}
+			return list;
+		}
+		private static List<Position> Open(Account a)
+		{
+			List<Position> list = new List<Position>();
+			lock (a.Positions)
+			{
+				foreach (Position p in a.Positions) if (p != null && p.MarketPosition != MarketPosition.Flat && p.Quantity != 0) list.Add(p);
+			}
+			return list;
+		}
+		private static int Signed(Position p) { return p.MarketPosition == MarketPosition.Short ? -Math.Abs(p.Quantity) : Math.Abs(p.Quantity); }
+		private static bool IsBuy(Order o) { return o.OrderAction == OrderAction.Buy || o.OrderAction == OrderAction.BuyToCover; }
+
+		// What's resting on one side of a market. Orders that cancel each other (a stop and its target)
+		// count once: only one of them can fill.
+		private static int Resting(List<Order> orders, Instrument instrument, bool buys)
+		{
+			int total = 0;
+			Dictionary<string, int> pairs = new Dictionary<string, int>();
+			foreach (Order o in orders)
+			{
+				if (o.Instrument == null || o.Instrument.FullName != instrument.FullName || IsBuy(o) != buys) continue;
+				int left = Math.Max(0, o.Quantity - o.Filled);
+				if (string.IsNullOrEmpty(o.Oco)) { total += left; continue; }
+				int had;
+				pairs.TryGetValue(o.Oco, out had);
+				pairs[o.Oco] = Math.Max(had, left);
+			}
+			foreach (int n in pairs.Values) total += n;
+			return total;
+		}
+
+		private static double Price(Dictionary<string, string> q, string name)
+		{
+			string raw;
+			double v;
+			if (!q.TryGetValue(name, out raw) || !double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out v) || double.IsNaN(v) || double.IsInfinity(v) || v <= 0)
+				throw new QtBridgeException(400, "Give a " + name);
+			return v;
+		}
+		private static string Text(Dictionary<string, string> q, string name)
+		{
+			string raw;
+			return q.TryGetValue(name, out raw) ? raw : "";
+		}
+
+		public string Place(Dictionary<string, string> q, string key)
+		{
+			QtSwitch s = Allowed(key);
+			if (s.Paused) throw new QtBridgeException(409, "New orders are paused");
+			QtSwitch.Entry entry = Entry(s, Text(q, "account"));
+			bool sim = QtAccounts.IsSimulation(entry.Name);
+			if (!sim && !entry.Live) throw new QtBridgeException(403, "That is a real account, and it's only turned on for simulation");
+
+			string id = Text(q, "id");
+			if (id.Length < 8 || id.Length > 64) throw new QtBridgeException(400, "Give an id");
+			long at;
+			long now = QtTime.UnixMilliseconds();
+			if (!long.TryParse(Text(q, "at"), NumberStyles.Integer, CultureInfo.InvariantCulture, out at) || Math.Abs(now - at) > LateMilliseconds)
+				throw new QtBridgeException(409, "That order came too late, so it wasn't sent");
+			int qty;
+			if (!int.TryParse(Text(q, "qty"), NumberStyles.None, CultureInfo.InvariantCulture, out qty) || qty < 1) throw new QtBridgeException(400, "Give a number of contracts");
+			string sideText = Text(q, "side");
+			if (sideText != "B" && sideText != "S") throw new QtBridgeException(400, "side must be B or S");
+			bool buy = sideText == "B";
+			string type = Text(q, "type");
+			if (type != "market" && type != "limit" && type != "stop") throw new QtBridgeException(400, "type must be market, limit or stop");
+			string atm = Text(q, "atm");
+			if (atm.Length > 0 && !Templates().Contains(atm)) throw new QtBridgeException(400, "NinjaTrader has no ATM strategy called that");
+
+			Instrument instrument = feeds.ResolveInstrument(q);
+			double tick = instrument.MasterInstrument.TickSize;
+			double seen = Price(q, "seen");
+
+			lock (gate)
+			{
+				Sent old;
+				if (sent.TryGetValue(id, out old)) throw new QtBridgeException(409, "That order was already sent once"); // never twice
+				Account account = Named(entry.Name);
+				if (!Connected(account)) throw new QtBridgeException(409, "That account isn't connected in NinjaTrader");
+				QtQuoteFeed quote = feeds.QuoteFor(instrument);
+				double last = quote.Last;
+				if (double.IsNaN(last) || quote.AgeSeconds() > FreshSeconds) throw new QtBridgeException(409, "NinjaTrader has no live price for " + instrument.FullName + " right now, so nothing was sent");
+				if (Math.Abs(seen - last) > last * 0.001) throw new QtBridgeException(409, "The price moved: your chart showed " + QtJson.Num(seen) + " and it's " + QtJson.Num(last) + ". Nothing was sent");
+				double limit = 0, stop = 0;
+				if (type != "market")
+				{
+					double price = Math.Round(Price(q, "price") / tick) * tick;
+					if (Math.Abs(price - last) > last * 0.03) throw new QtBridgeException(400, "That price is more than 3% away from the market. Nothing was sent");
+					if (type == "limit") limit = price;
+					else
+					{
+						if (buy ? price <= last : price >= last) throw new QtBridgeException(400, buy ? "A buy stop goes above the price. Nothing was sent" : "A sell stop goes below the price. Nothing was sent");
+						stop = price;
+					}
+				}
+
+				DateTime utc = DateTime.UtcNow;
+				int recent = 0;
+				foreach (Sent x in sent.Values)
+				{
+					if (x.Account != entry.Name) continue;
+					double ago = (utc - x.When).TotalMilliseconds;
+					if (ago < GapMilliseconds) throw new QtBridgeException(409, "Too quick after the last one. Nothing was sent");
+					if (ago < 60000) recent++;
+				}
+				if (recent >= MostPerMinute) throw new QtBridgeException(409, "More than " + MostPerMinute + " orders in a minute. Nothing was sent");
+
+				// The most contracts this account may hold in one market, on either side, with whatever is
+				// resting counted as if it filled.
+				int position = 0;
+				foreach (Position p in Open(account)) if (p.Instrument != null && p.Instrument.FullName == instrument.FullName) position += Signed(p);
+				int signed = buy ? position : -position;
+				if (signed + Resting(Working(account), instrument, buy) + qty > entry.Max)
+					throw new QtBridgeException(409, "That would go over your limit of " + entry.Max + " on this account. Nothing was sent");
+
+				OrderType orderType = type == "market" ? OrderType.Market : type == "limit" ? OrderType.Limit : OrderType.StopMarket;
+				// an ATM strategy only takes an order named "Entry"
+				Order order = account.CreateOrder(instrument, buy ? OrderAction.Buy : OrderAction.Sell, orderType, OrderEntry.Manual, TimeInForce.Day,
+					qty, limit, stop, string.Empty, atm.Length > 0 ? "Entry" : "Quant Terminal", NinjaTrader.Core.Globals.MaxDate, null);
+				if (order == null) throw new QtBridgeException(409, "NinjaTrader didn't make the order. Nothing was sent");
+				// written down before it goes, so whatever happens next it can't go a second time
+				Sent rec = new Sent();
+				rec.Id = id;
+				rec.Account = entry.Name;
+				rec.Order = order;
+				rec.When = utc;
+				Forget(utc);
+				sent[id] = rec;
+				QuantTerminalBridge.Log("Quant Terminal order: " + (buy ? "buy " : "sell ") + qty + " " + instrument.FullName + " " + type + " on " + entry.Name + (atm.Length > 0 ? " with " + atm : ""));
+				if (atm.Length > 0) StartAtm(atm, order);
+				else account.Submit(new Order[] { order });
+				return "{\"sent\":true,\"order\":" + SentJson(rec) + "}";
+			}
+		}
+
+		// NinjaTrader starts ATM strategies from its window thread.
+		private static void StartAtm(string template, Order order)
+		{
+			System.Windows.Threading.Dispatcher d = System.Windows.Application.Current == null ? null : System.Windows.Application.Current.Dispatcher;
+			if (d == null || d.CheckAccess()) NinjaTrader.NinjaScript.AtmStrategy.StartAtmStrategy(template, order);
+			else d.Invoke(new Action(delegate () { NinjaTrader.NinjaScript.AtmStrategy.StartAtmStrategy(template, order); }));
+		}
+
+		public string Cancel(Dictionary<string, string> q, string key)
+		{
+			QtSwitch s = Allowed(key);
+			Account account = Named(Entry(s, Text(q, "account")).Name);
+			string reference = Text(q, "ref");
+			foreach (Order o in Working(account))
+			{
+				if (Ref(o) != reference) continue;
+				QuantTerminalBridge.Log("Quant Terminal: cancel " + o.Name + " on " + account.Name);
+				account.Cancel(new Order[] { o });
+				return "{\"asked\":1}";
+			}
+			throw new QtBridgeException(404, "That order isn't working any more");
+		}
+
+		// Cancels every order and closes the position, in one market or in all of them. It works while new
+		// orders are paused, and with no live price.
+		public string Flatten(Dictionary<string, string> q, string key)
+		{
+			QtSwitch s = Allowed(key);
+			Account account = Named(Entry(s, Text(q, "account")).Name);
+			string only = Text(q, "all") == "1" ? null : feeds.ResolveInstrument(q).FullName;
+			Dictionary<string, Instrument> found = new Dictionary<string, Instrument>();
+			foreach (Position p in Open(account)) if (p.Instrument != null) found[p.Instrument.FullName] = p.Instrument;
+			foreach (Order o in Working(account)) if (o.Instrument != null) found[o.Instrument.FullName] = o.Instrument;
+			List<Instrument> list = new List<Instrument>();
+			foreach (Instrument i in found.Values) if (only == null || i.FullName == only) list.Add(i);
+			QuantTerminalBridge.Log("Quant Terminal: flatten " + (only ?? "everything") + " on " + account.Name);
+			if (list.Count > 0) account.Flatten(list);
+			return "{\"asked\":" + list.Count + "}";
+		}
+
+		public string State(Dictionary<string, string> q, string key)
+		{
+			QtSwitch s = Allowed(key);
+			StringBuilder sb = new StringBuilder("{\"on\":true,\"paused\":").Append(s.Paused ? "true" : "false");
+			if (Text(q, "root").Length > 0 || Text(q, "instrument").Length > 0)
+			{
+				Instrument instrument = feeds.ResolveInstrument(q);
+				QtQuoteFeed quote = feeds.QuoteFor(instrument);
+				sb.Append(",\"quote\":{\"instrument\":").Append(QtJson.Str(instrument.FullName)).Append(",\"tick\":").Append(QtJson.Num(instrument.MasterInstrument.TickSize))
+					.Append(",\"live\":").Append(!double.IsNaN(quote.Last) && quote.AgeSeconds() <= FreshSeconds ? "true" : "false").Append(',').Append(quote.ToJsonFields()).Append('}');
+			}
+			sb.Append(",\"atms\":[");
+			bool first = true;
+			foreach (string t in Templates()) { if (!first) sb.Append(','); first = false; sb.Append(QtJson.Str(t)); }
+			sb.Append("],\"accounts\":[");
+			first = true;
+			foreach (QtSwitch.Entry e in s.Accounts)
+			{
+				Account a = Find(e.Name);
+				if (!first) sb.Append(',');
+				first = false;
+				sb.Append("{\"name\":").Append(QtJson.Str(e.Name)).Append(",\"sim\":").Append(QtAccounts.IsSimulation(e.Name) ? "true" : "false")
+					.Append(",\"max\":").Append(e.Max).Append(",\"connected\":").Append(a != null && Connected(a) ? "true" : "false").Append(",\"positions\":[");
+				if (a != null)
+				{
+					bool one = true;
+					foreach (Position p in Open(a))
+					{
+						if (p.Instrument == null) continue;
+						if (!one) sb.Append(',');
+						one = false;
+						double pnl = double.NaN;
+						try { pnl = p.GetUnrealizedProfitLoss(PerformanceUnit.Currency); } catch { }
+						sb.Append("{\"instrument\":").Append(QtJson.Str(p.Instrument.FullName)).Append(",\"qty\":").Append(Signed(p))
+							.Append(",\"avg\":").Append(QtJson.Num(p.AveragePrice)).Append(",\"pnl\":").Append(QtJson.Num(pnl)).Append('}');
+					}
+				}
+				sb.Append("],\"orders\":[");
+				if (a != null)
+				{
+					bool one = true;
+					foreach (Order o in Working(a))
+					{
+						if (o.Instrument == null) continue;
+						if (!one) sb.Append(',');
+						one = false;
+						sb.Append("{\"ref\":").Append(QtJson.Str(Ref(o))).Append(",\"instrument\":").Append(QtJson.Str(o.Instrument.FullName))
+							.Append(",\"side\":").Append(IsBuy(o) ? "\"B\"" : "\"S\"").Append(",\"type\":").Append(QtJson.Str(o.OrderType.ToString()))
+							.Append(",\"qty\":").Append(o.Quantity).Append(",\"filled\":").Append(o.Filled)
+							.Append(",\"limit\":").Append(QtJson.Num(o.LimitPrice)).Append(",\"stop\":").Append(QtJson.Num(o.StopPrice))
+							.Append(",\"state\":").Append(QtJson.Str(o.OrderState.ToString())).Append(",\"name\":").Append(QtJson.Str(o.Name)).Append('}');
+					}
+				}
+				sb.Append("]}");
+			}
+			sb.Append("],\"sent\":[");
+			first = true;
+			lock (gate)
+			{
+				Forget(DateTime.UtcNow);
+				foreach (Sent x in sent.Values) { if (!first) sb.Append(','); first = false; sb.Append(SentJson(x)); }
+			}
+			return sb.Append("]}").ToString();
+		}
+
+		private static string SentJson(Sent x)
+		{
+			return "{\"id\":" + QtJson.Str(x.Id) + ",\"account\":" + QtJson.Str(x.Account) + ",\"state\":" + QtJson.Str(x.Order.OrderState.ToString())
+				+ ",\"filled\":" + x.Order.Filled + ",\"avg\":" + QtJson.Num(x.Order.AverageFillPrice) + "}";
+		}
+
+		// What was sent is remembered for an hour, so its id can't be used again while it could matter.
+		private void Forget(DateTime utc)
+		{
+			List<string> gone = new List<string>();
+			foreach (KeyValuePair<string, Sent> x in sent) if ((utc - x.Value.When).TotalHours > 1) gone.Add(x.Key);
+			foreach (string id in gone) sent.Remove(id);
+		}
+
+		// A short name for an order, for cancelling it. NinjaTrader's own OrderId can change.
+		private string Ref(Order o)
+		{
+			lock (refs)
+			{
+				string r;
+				if (refs.TryGetValue(o, out r)) return r;
+				if (refs.Count > 500)
+				{
+					List<Order> done = new List<Order>();
+					foreach (Order x in refs.Keys) if (Order.IsTerminalState(x.OrderState)) done.Add(x);
+					foreach (Order x in done) refs.Remove(x);
+				}
+				r = "o" + (++nextRef).ToString(CultureInfo.InvariantCulture);
+				refs[o] = r;
+				return r;
+			}
+		}
+
+		// Your ATM strategies (the ones Chart Trader lists), by name.
+		private static List<string> Templates()
+		{
+			List<string> names = new List<string>();
+			try
+			{
+				string dir = Path.Combine(NinjaTrader.Core.Globals.UserDataDir, "templates", "AtmStrategy");
+				if (Directory.Exists(dir)) foreach (string f in Directory.GetFiles(dir, "*.xml")) names.Add(Path.GetFileNameWithoutExtension(f));
+				names.Sort(StringComparer.OrdinalIgnoreCase);
+			}
+			catch { }
+			return names;
+		}
 	}
 
 	// ---------- helpers ----------
@@ -843,6 +1308,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		}
 
 		public static long Unix(DateTime utc) { return (long)(utc - Epoch).TotalSeconds; }
+		public static long UnixMilliseconds() { return (long)(DateTime.UtcNow - Epoch).TotalMilliseconds; }
 
 		// A time in NinjaTrader's time zone (Tools > Options > General) as UTC seconds.
 		public static long ToUnix(DateTime local)

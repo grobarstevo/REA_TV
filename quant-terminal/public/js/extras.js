@@ -5,7 +5,7 @@
 // One layer per chart (ChartExtras) and one keeper for the page (initExtras), so 8 charts ask once.
 import { api, fmtPrice, esc, ticker } from "./api.js";
 import { keyEvents, newsSettings, dueWarning, countdown } from "../lib/news.js";
-import { chartFamily, signed } from "../lib/trades.js";
+import { chartFamily, familyOf, rootOf, signed, money } from "../lib/trades.js";
 import { contractOf, toTick } from "../lib/contracts.js";
 import { isIntraday } from "../lib/series.js";
 
@@ -47,6 +47,7 @@ export class ChartExtras {
     try {
       if (store?.events?.length && isIntraday(this.pane.cfg.tf)) this.drawNews(ctx, size, store.events);
       this.drawAlerts(ctx, size, store?.alerts || []);
+      if (store?.desk) this.drawDesk(ctx, size, store.desk);
       this.hits = [];
       if (store?.trades?.length) this.drawTrades(ctx, size, store.trades);
       if (this.hold) this.drawLevel(ctx, size, this.hold.price, ALERT, "");
@@ -116,6 +117,15 @@ export class ChartExtras {
   }
   drawAlerts(ctx, size, alerts) {
     for (const a of alerts) if (a.symbol === this.pane.cfg.symbol) this.drawLevel(ctx, size, a.price, ALERT, `Alert ${fmtPrice(a.price)}`);
+  }
+
+  // The order ticket's account: what it holds and what's working in this market, as levels
+  drawDesk(ctx, size, desk) {
+    if (this.pane.replay || this.pane.clip) return;
+    const fam = chartFamily(this.pane.cfg.symbol);
+    const mine = (x) => fam && familyOf(rootOf(x.instrument)) === fam;
+    for (const p of desk.positions.filter(mine)) this.drawLevel(ctx, size, p.avg, p.qty > 0 ? WIN : LOSS, `${p.qty > 0 ? "Long" : "Short"} ${Math.abs(p.qty)} ${rootOf(p.instrument)}  ${money(p.pnl)}`);
+    for (const o of desk.orders.filter(mine)) this.drawLevel(ctx, size, o.stop || o.limit, NEWS, `${o.side === "B" ? "Buy" : "Sell"} ${o.qty - o.filled} ${o.stop ? "stop" : "limit"} ${fmtPrice(o.stop || o.limit)}`);
   }
 
   // Which candle a moment falls in, as a place on the time axis.

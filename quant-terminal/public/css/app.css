@@ -1484,3 +1484,34 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
   .rp-note { display: none; }
   .news-pill { top: 34px; }
 }
+
+/* the order ticket (public/js/orders.js) */
+body:not(.orders-on) .orders-only { display: none !important; }
+.tk-kind { padding: 7px 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; background: var(--hover); color: var(--muted); }
+.tk-kind.real { background: var(--down); color: #fff; }
+.ticket.is-real .tk-go { outline: 2px solid var(--down); outline-offset: 5px; border-radius: 6px; }
+.ticket .field { margin-bottom: 10px; }
+.tk-market { display: flex; justify-content: space-between; font-size: 15px; margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+.tk-types { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-bottom: 10px; }
+.tk-types button { padding: 8px 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.tk-types button.active { background: var(--accent); color: #fff; }
+.tk-row { display: grid; grid-template-columns: 1fr 38px 92px 38px; gap: 6px; align-items: center; margin-bottom: 10px; }
+.tk-row[hidden] { display: none; }
+.tk-row .btn { padding: 0; height: 36px; font-size: 17px; }
+.tk-row .in { height: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+.tk-go { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 8px; }
+.tk-go button { min-height: 52px; padding: 6px; border: 0; border-radius: 6px; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.tk-buy { background: var(--up); }
+.tk-sell { background: var(--down); }
+.tk-go button:disabled { opacity: 0.35; cursor: default; }
+.tk-go button.armed { box-shadow: 0 0 0 3px #f7a600; }
+.tk-why { min-height: 18px; margin: 4px 0; font-size: 12px; color: var(--muted); }
+.tk-last { font-size: 13px; }
+.tk-last.warn { padding: 8px; border: 1px solid #f7a600; border-radius: 6px; }
+.tk-flat { display: grid; gap: 8px; }
+.tk-flat .btn { min-height: 42px; }
+.tk-more { display: flex; flex-wrap: wrap; gap: 8px; }
+.ticket .check-row[hidden], .modal-body .check-row[hidden] { display: none; }
+.os-list { max-height: 180px; overflow: auto; }
+.os-row { display: grid; grid-template-columns: 20px 1fr 74px; gap: 8px; align-items: center; padding: 4px 0; }
+.os-warn { padding: 2px 12px; border-left: 3px solid var(--down); background: var(--hover); }

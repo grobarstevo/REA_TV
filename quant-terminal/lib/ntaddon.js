@@ -80,9 +80,12 @@ export async function syncAddon({
 
   const stale = targets.filter((f) => read(f) !== code);
   if (stale.length) {
-    // the one replaced, to put back if NinjaTrader can't load the new one
+    // The one replaced, to put back if NinjaTrader can't load the new one. A newer update can come
+    // while one is still being tried (s.phase): that one has never been seen running, so the one
+    // kept from before it stays the one to go back to.
     fs.mkdirSync(store.DATA_DIR, { recursive: true });
-    fs.writeFileSync(backupFile(), read(stale[0]));
+    const old = read(stale[0]);
+    if (!s.phase || h?.version === versionOf(old) || !fs.existsSync(backupFile())) fs.writeFileSync(backupFile(), old);
     for (const f of stale) put(f, code);
     save({ version: want, phase: "copied", at: now() });
     return "copied";
