@@ -40,7 +40,7 @@ The table below is from 4 Dec 2026, kept as it was:
 
 ## Looks, 23 Dec 2026
 
-Waiting for the user's yes to release. Three things the charts lacked beside TradingView:
+Three things the charts lacked beside TradingView:
 
 - **Labels.** One layer places every label on a chart (`public/lib/labels.js` decides, `public/js/labels.js` draws): the newest signals in full and off the candles, older ones as arrows, prices against the scale, nothing on anything else. No calculation or alert changed.
 - **Indicator names.** Short names, folded away behind "9 indicators". Two of the same are told apart by the setting that differs ("UT Bot · ATR period 300"). All settings are in the tooltip and the settings box.
