@@ -5,6 +5,7 @@
 //   PORT=4000 node server.js  pick a port
 
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -15,6 +16,7 @@ import * as data from "./lib/providers.js";
 import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
+import { assets } from "./lib/assets.js";
 import * as sync from "./lib/sync.js";
 import * as deleted from "./lib/deleted.js";
 import { remoteHosts, remotePublic } from "./lib/remote.js";
@@ -183,7 +185,8 @@ const CSP = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancest
 // streamed as it is.
 const STATIC_MAX = 5e6;
 const staticMemo = new Map(); // file -> { tag, raw, gz }
-function serveStatic(res, baseDir, rel) {
+const appFiles = assets(PUBLIC); // the page's files, kept on the phone between visits (lib/assets.js)
+function serveStatic(res, baseDir, rel, keep = null) {
   const file = path.normalize(path.join(baseDir, rel));
   if (!file.startsWith(baseDir + path.sep)) return send(res, 403, "Forbidden");
   fs.stat(file, (err, st) => {
@@ -197,9 +200,7 @@ function serveStatic(res, baseDir, rel) {
       "Content-Type": type,
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
       ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
-      "Cache-Control": rel.startsWith("vendor/")
-        ? "public, max-age=86400"
-        : "no-cache",
+      "Cache-Control": keep?.(st) ? "public, max-age=31536000, immutable" : "no-cache",
       ETag: tag,
     };
     if (String(res.req?.headers?.["if-none-match"] || "").split(/\s*,\s*/).includes(tag)) {
@@ -463,11 +464,30 @@ function viaHttps(req) {
   return req.headers["x-forwarded-proto"] === "https" || !!req.headers["tailscale-funnel-request"] || remoteHosts().includes(host);
 }
 
+// The page itself, asked for at every opening: which version of its files to use is in it.
+function servePage(res) {
+  let html;
+  try {
+    html = appFiles.page(fs.readFileSync(path.join(PUBLIC, "index.html"), "utf8"));
+  } catch {
+    return serveStatic(res, PUBLIC, "index.html"); // a file being replaced this very moment: the page as it is
+  }
+  const tag = `W/"${crypto.createHash("sha256").update(html).digest("base64url").slice(0, 22)}"`;
+  const headers = { "Content-Type": MIME[".html"], "Content-Security-Policy": CSP, "Cache-Control": "no-cache", ETag: tag };
+  if (String(res.req?.headers?.["if-none-match"] || "").split(/\s*,\s*/).includes(tag)) {
+    res.writeHead(304, { ...SAFE, ...headers });
+    return res.end();
+  }
+  send(res, 200, html, headers);
+}
+
 async function route(req, res, url, p, q, user) {
   const isOwner = !!user && !user.guest;
   if (!p.startsWith("/api/")) {
     if (p === "/" || p === "/index.html")
-      return serveStatic(res, PUBLIC, "index.html");
+      return servePage(res);
+    const kept = appFiles.find(p);
+    if (kept) return serveStatic(res, PUBLIC, kept.rel, kept.keep);
     if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
     return serveStatic(res, PUBLIC, p.slice(1));
   }

@@ -1615,6 +1615,17 @@ body.phone .del-box summary { padding: 14px 16px; font-size: 15px; }
 body.phone .del-row b { font-size: 15px; }
 body.phone .del-row span { font-size: 13px; }
 body.phone .del-row .btn { min-height: 44px; }
+/* Today's trades, to read at arm's length */
+body.phone .trades-panel .card { padding: 14px 16px; }
+body.phone .trade-card .top { font-size: 18px; }
+body.phone .trade-card .sub { margin-top: 4px; font-size: 15px; line-height: 1.45; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-variant-numeric: tabular-nums; }
+body.phone .trade-card .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
+body.phone .trade-card .sim-tag { font-size: 12px; }
+body.phone .trade-sum > b { font-size: 26px; }
+body.phone .trade-sum span { font-size: 15px; }
+body.phone .trades-panel h4 { font-size: 15px; }
+body.phone .trades-panel .hint-text, body.phone .trade-set .field, body.phone .trade-set .check-row { font-size: 15px; line-height: 1.45; }
+body.phone .trade-set .check-row { min-height: 40px; }
 
 /* sheets */
 #phoneSheet { position: fixed; inset: 0; z-index: 45; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.5); }
