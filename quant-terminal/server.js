@@ -16,6 +16,7 @@ import * as feeds from "./lib/feeds.js";
 import * as imports from "./lib/imports.js";
 import * as alerts from "./lib/alerts.js";
 import * as sync from "./lib/sync.js";
+import * as deleted from "./lib/deleted.js";
 import { remoteHosts, remotePublic } from "./lib/remote.js";
 import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
@@ -740,8 +741,11 @@ async function route(req, res, url, p, q, user) {
       const file = people.fileOf("state");
       if (req.method === "GET") return send(res, 200, store.read(file, {}));
       if (req.method === "PUT") {
-        const next = { ...store.read(file, {}), ...(await readBody(req, 5e6)) }; // yours may be bigger
+        const patch = await readBody(req, 5e6); // yours may be bigger
+        const was = store.read(file, {});
+        const next = { ...was, ...patch };
         delete next.pickedUp;
+        deleted.note(was, next);
         store.write(file, next);
         return send(res, 200, { ok: true });
       }
@@ -762,12 +766,20 @@ async function route(req, res, url, p, q, user) {
       }
       if (req.method === "PUT") {
         const patch = await readBody(req, 20e6);
-        const next = { ...store.read("state", {}), ...patch };
+        const was = store.read("state", {});
+        const next = { ...was, ...patch };
         delete next.pickedUp;
+        deleted.note(was, next);
         store.write("state", next);
         workspaceChanged();
         return send(res, 200, { ok: true });
       }
+    }
+    // views and drawings deleted lately, each person's own (lib/deleted.js)
+    if (p === "/api/deleted" && req.method === "GET") return send(res, 200, deleted.all());
+    if (p.startsWith("/api/deleted/") && req.method === "DELETE") {
+      deleted.forget(p.slice("/api/deleted/".length));
+      return send(res, 200, { ok: true });
     }
     if (p === "/api/sync") {
       if (req.method === "GET") return send(res, 200, sync.status());

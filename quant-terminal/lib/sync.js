@@ -15,6 +15,8 @@ import path from "node:path";
 import { DATA_DIR } from "./store.js";
 import * as store from "./store.js";
 import { withLatestRuns } from "./alert-merge.js";
+import * as deleted from "./deleted.js";
+import * as people from "./people.js";
 
 const CONFIG = path.join(DATA_DIR, "sync.json");
 export const FILE = "quant-terminal-workspace.json";
@@ -134,6 +136,7 @@ export function pickUp() {
   if (!remote) return null;
   const local = store.read("state", {});
   if (!(Number(remote.savedAt) > Number(local.savedAt || 0))) return null;
+  deleted.note(local, remote.state, people.OWNER);
   store.write("state", remote.state);
   if (Array.isArray(remote.alerts)) store.write("alerts", withLatestRuns(remote.alerts, store.read("alerts", [])));
   if (remote.notify && typeof remote.notify === "object") store.write("notify", remote.notify);

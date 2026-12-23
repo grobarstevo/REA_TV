@@ -14,6 +14,7 @@ import { initDesk, openOrderSetup } from "./orders.js";
 import { initExtras } from "./extras.js";
 import { openTradeReplay } from "./replay.js";
 import { initPhone, onPhone } from "./phone.js";
+import { deletedBox } from "./deleted.js";
 import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
 import { privateUrl, answers, candidates, lanPermission, whyPublic } from "./links.js";
@@ -850,7 +851,7 @@ class App {
         <button class="btn primary owner-only" data-save title="Save your views, watchlists, drawings and alerts, and sync them to your cloud folder">Save</button>
       </div>
       <p class="hint-text pad">A view is a set of charts with their layout, timeframes and indicators. Changes to the open view stay with it.<span class="guest-only"> Your changes save by themselves.</span></p>`;
-    el.replaceChildren(box);
+    el.replaceChildren(box, deletedBox(this, ["view", "drawings"]));
     box.onclick = async (e) => {
       const t = e.target.closest("button");
       if (!t) return;
@@ -1425,7 +1426,7 @@ class App {
       </div>
       <label class="dp-keep"><input type="checkbox" data-keep ${this.settings.stayInDrawMode ? "checked" : ""}> Keep the tool after each drawing</label>
       <p class="hint-text pad">Esc goes back to the cursor. Hold Shift for 45° lines, Ctrl to snap to a candle's open, high, low or close.</p>`;
-    el.replaceChildren(box);
+    el.replaceChildren(box, deletedBox(this, ["drawings"]));
     box.onclick = (e) => {
       const b = e.target.closest("button");
       if (!b) return;

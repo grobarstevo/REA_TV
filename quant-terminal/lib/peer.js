@@ -27,6 +27,7 @@ import path from "node:path";
 import { DATA_DIR, mayHaveChanged } from "./store.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
+import * as deleted from "./deleted.js";
 import { remotePublic, remoteHosts } from "./remote.js";
 import { withLatestRuns } from "./alert-merge.js";
 
@@ -160,6 +161,7 @@ export function adopt(doc) {
     store.write("alerts", merged);
     return true;
   }
+  deleted.note(store.read("state", {}), doc.state, people.OWNER);
   store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) });
   if (Array.isArray(doc.alerts)) store.write("alerts", withLatestRuns(doc.alerts, alertsHere));
   if (doc.notify && typeof doc.notify === "object") store.write("notify", doc.notify);
@@ -171,6 +173,7 @@ export function adopt(doc) {
 // overwrites the PC's views, alerts or passwords. Until then it sends nothing.
 const joined = () => !!peerConfig() && links().joined === peerConfig().peer;
 function join(doc) {
+  deleted.note(store.read("state", {}), doc.state, people.OWNER);
   store.write("state", { ...doc.state, savedAt: Number(doc.savedAt) || 0 });
   store.write("alerts", Array.isArray(doc.alerts) ? doc.alerts : []);
   store.write("notify", doc.notify && typeof doc.notify === "object" ? doc.notify : {});
