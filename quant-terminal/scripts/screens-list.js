@@ -27,6 +27,20 @@ const noOverlap = async (page) => {
   const r = await page.js(`(() => { const out = []; for (const p of window.app.panes) { if (getComputedStyle(p.el).visibility === "hidden") continue; const b = p.labels.placed.filter((x) => x.mode === "full"); for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) { const m = b[i].box, n = b[j].box; if (m.x < n.x + n.w && n.x < m.x + m.w && m.y < n.y + n.h && n.y < m.y + m.h) out.push(p.cfg.tf + ": " + b[i].c.text + " / " + b[j].c.text); } } return out; })()`);
   ok(!r.length, `labels on top of each other: ${r.slice(0, 5).join("; ")}`);
 };
+// A trade's replay: the chart is really there, and both the entry and the exit are tagged on it
+async function replayed(page, wait, shot, name) {
+  await page.press("[data-replay]:not([disabled])");
+  await page.until(`document.querySelector(".rp-stage canvas")`, 8000, "the replay's chart");
+  await wait(700);
+  ok(await page.js(`getComputedStyle(document.querySelector(".rp-stage .pane")).visibility === "visible"`), "the replay's chart is hidden");
+  await page.press('[data-r="exit"]');
+  await wait(400);
+  ok(await page.js(`(() => { const e = document.elementFromPoint(...(() => { const r = document.querySelector('[data-r="play"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()); return !!e?.closest('[data-r="play"]'); })()`), "the Play button is out of view");
+  await fits(page);
+  await shot(name);
+  await page.press(".modal-head [data-close]");
+  await wait(200);
+}
 // signed in, with orders turned on for the demo bridge's made-up accounts
 async function withOrders({ url, page, wait }) {
   await page.go(url);
@@ -140,6 +154,9 @@ export const SCENES = [
       const tiny = await page.js(`(() => { const out = []; const w = document.createTreeWalker(document.querySelector(".trades-panel"), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const e = w.currentNode.parentElement; if (w.currentNode.data.trim() && e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < (e.closest(".sim-tag") ? 12 : 14)) out.push(w.currentNode.data.trim().slice(0, 30)); } return out; })()`);
       ok(!tiny.length, `too small to read in Today's trades: ${tiny.join(" | ")}`);
       await shot("phone-trades");
+      ok(!(await page.js(`document.querySelector("[data-marks]").checked`)) && !(await page.js(`window.app.extras.trades.length`)), "trades on the charts before anyone ticked it");
+      await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a trade with its replay ready");
+      await replayed(page, wait, shot, "phone-trade-replay");
       await page.press(TAB("menu"));
       await fits(page);
       await shot("phone-menu");
@@ -327,6 +344,14 @@ export const SCENES = [
       await wait(1800);
       await page.press(TAB("chart"));
       await wait(1500);
+      await noOverlap(page);
+      const line = `window.app.active.labels.placed.some((p) => /^Long 1 NQ/.test(p.c.text))`;
+      ok(!(await page.js(line)), "the open position on the chart before anyone ticked it");
+      await page.press(TAB("book"));
+      await page.js(`document.querySelector("[data-marks]").scrollIntoView({ block: "center" })`);
+      await page.press("[data-marks]");
+      await page.press(TAB("chart"));
+      await page.until(line, 6000, "the open position on the chart once it's ticked");
       await noOverlap(page);
       await shot("phone-position-line");
       await page.press(TAB("book"));

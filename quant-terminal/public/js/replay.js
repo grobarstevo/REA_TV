@@ -1,6 +1,8 @@
 // The replay of one of today's trades (Today's trades > Replay, or a tap on the trade on a chart):
 // your own chart, with the indicators you have on that market, played from the lead-up to the entry
-// until a little after the exit. Save it as a video or a picture before the day's are erased.
+// until a little after the exit. It stops for a moment where you got in and where you got out, and
+// both are tagged on the chart with the price and the time (extras.js, drawReplayed). Save it as a
+// video or a picture before the day's are erased.
 //
 // The candles come from the server's clip (lib/trades.js): 1-minute ones for the day before, so the
 // indicators have their history, and fine ones (5 seconds or so) from the lead-up on, so the
@@ -9,12 +11,14 @@
 import { api, download, esc, fmtPrice } from "./api.js";
 import { ChartPane } from "./chart.js";
 import { bucketStart, parseTf } from "../lib/series.js";
-import { anchorOf, offsetIn } from "../lib/sessions.js";
-import { chartFamily, signed, money } from "../lib/trades.js";
-import { lasted } from "./trades.js";
+import { anchorOf } from "../lib/sessions.js";
+import { chartFamily, legsOf, replayTf, signed, money } from "../lib/trades.js";
+import { timeText } from "./extras.js";
+import { lasted, zoneOf } from "./trades.js";
 
 const TFS = ["1m", "2m", "3m", "5m", "15m"];
 const FPS = 20;
+const REST = 1200; // how long it stops at the entry and at the exit, in ms
 const unpack = ([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume });
 
 // The clip as frames at one timeframe: { full: every bar, frames: [{ i: which bar is forming, bar:
@@ -41,11 +45,19 @@ export function framesOf(clip, tf, anchor = null) {
   return { full, frames, step };
 }
 
-// Your chart's set-up for this market: the open chart if it's on it, else another in this view.
-function setupFor(app, family) {
-  const on = (p) => chartFamily(p.cfg.symbol) === family;
+// Your chart's set-up for this market: the open chart if it's on it, else another in this view. On a
+// finer timeframe when the trade would only be a candle or two of that chart's.
+function setupFor(app, t) {
+  const on = (p) => chartFamily(p.cfg.symbol) === t.family;
   const p = (app.active && on(app.active) && app.active) || app.panes.find(on);
-  return { tf: TFS.includes(p?.cfg.tf) ? p.cfg.tf : "5m", indicators: structuredClone((p || app.active)?.cfg.indicators || []) };
+  const mine = structuredClone((p || app.active)?.cfg.indicators || []);
+  // the indicators you have at a timeframe, if a chart of yours is on it
+  const at = (tf) => {
+    const twin = app.panes.find((x) => x.cfg.tf === tf && on(x));
+    return twin && p?.cfg.tf !== tf ? structuredClone(twin.cfg.indicators) : structuredClone(mine);
+  };
+  const tf = replayTf(TFS, TFS.includes(p?.cfg.tf) ? p.cfg.tf : "5m", (x) => parseTf(x).seconds, (t.exitTime || t.entryTime) - t.entryTime);
+  return { tf, at };
 }
 
 class ClipPane extends ChartPane {
@@ -96,13 +108,21 @@ class ClipPane extends ChartPane {
     this.fresh = false;
     this.render(first);
     if (first) {
-      const n = this.shown.length;
-      this.chart.timeScale().setVisibleLogicalRange({ from: n - (this.el.clientWidth < 600 ? 45 : 80), to: n + 10 });
+      const n = this.shown.length,
+        small = this.el.clientWidth < 600;
+      // wide enough that the entry is still on the chart when the exit comes
+      const played = this.full.length - n + 8;
+      this.chart.timeScale().setVisibleLogicalRange({ from: n - Math.max(small ? 45 : 80, Math.min(played, small ? 140 : 320)), to: n + 10 });
     }
   }
   // Whether everything its indicators read has arrived (daily bars, the SMT market)
   get waiting() {
     return Object.values(this.mtfLoading || {}).some(Boolean) || !!this.pairLoading;
+  }
+  // Where it stops for a moment: at the entry and at the exit
+  get stops() {
+    const t = this.clip.trade;
+    return [t.entryTime, t.exitTime].filter(Boolean).map((ms) => this.frameAt(ms));
   }
   // The frame a moment falls in
   frameAt(ms) {
@@ -112,12 +132,6 @@ class ClipPane extends ChartPane {
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const NY = "America/New_York";
-const clockAt = (t) => {
-  const d = new Date((t + offsetIn(NY, t)) * 1000);
-  const h = d.getUTCHours();
-  return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} NY`;
-};
 const fileName = (t, ext) => {
   const d = new Date(t.entryTime);
   const two = (n) => String(n).padStart(2, "0");
@@ -137,6 +151,7 @@ function paint(canvas, pane, { css }) {
   ctx.fillRect(0, 0, W, H);
   ctx.drawImage(pane.chart.takeScreenshot(true), 0, head, W, H - head);
   ctx.textBaseline = "middle";
+  const { entry, exit } = legsOf(t, f.t * 1000);
   ctx.font = '700 22px -apple-system, "Segoe UI", Roboto, sans-serif';
   ctx.textAlign = "left";
   ctx.fillStyle = css("--text");
@@ -149,7 +164,8 @@ function paint(canvas, pane, { css }) {
   x += ctx.measureText(side).width + 22;
   ctx.font = '500 20px -apple-system, "Segoe UI", Roboto, sans-serif';
   ctx.fillStyle = css("--muted");
-  ctx.fillText(`${fmtPrice(t.entry)}${ended ? ` → ${fmtPrice(t.exit)}` : ""}   ${clockAt(f.t)}`, x, head / 2);
+  const when = (ms) => timeText(ms, pane.zone);
+  ctx.fillText(!entry ? when(f.t * 1000) : `In ${fmtPrice(entry.price)} at ${when(entry.from)}${ended ? `   Out ${fmtPrice(exit.price)} at ${when(exit.to)}` : `   Now ${when(f.t * 1000)}`}`, x, head / 2);
   if (ended) {
     ctx.font = '700 22px -apple-system, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = "right";
@@ -191,9 +207,8 @@ async function makeVideo(app, clip, cfg, progress, stopped) {
     const ended = new Promise((r) => (rec.onstop = r));
     const n = pane.frames.length;
     const stride = Math.max(1, Math.ceil(n / 360)); // about 18 seconds, however long the trade was
-    const t = clip.trade;
     // it rests a moment on the entry and on the exit
-    const rests = new Set([pane.frameAt(t.entryTime), t.exitTime ? pane.frameAt(t.exitTime) : -1]);
+    const rests = new Set(pane.stops);
     draw();
     rec.start(1000);
     try {
@@ -206,7 +221,7 @@ async function makeVideo(app, clip, cfg, progress, stopped) {
         await wait(Math.max(4, due - performance.now()));
         draw();
         progress(k / n);
-        const rest = k === n - 1 ? 1500 : rests.has(k) ? 800 : 0;
+        const rest = k === n - 1 ? 1500 : rests.has(k) ? REST : 0;
         // the picture is drawn again while it rests, or the recorder would skip the pause
         for (let i = 0; i < rest / 50; i++) {
           await wait(50);
@@ -231,16 +246,19 @@ export async function openTradeReplay(app, id) {
     return app.toast(e.message, "err");
   }
   const t = clip.trade;
-  const mine = setupFor(app, t.family);
-  const cfg = { tf: mine.tf, indicators: mine.indicators };
+  const mine = setupFor(app, t);
+  const cfg = { tf: mine.tf, indicators: mine.at(mine.tf) };
   const long = t.dir > 0;
+  const zone = zoneOf(app.settings);
+  const { entry, exit } = legsOf(t);
+  const leg = (name, key, cls, l, ms) => `<button type="button" class="rp-leg ${cls}" data-r="${key}" title="Go to the ${name.toLowerCase()}"><span class="leg-tag ${cls}">${name}</span><b>${fmtPrice(l.price)}</b><span>${timeText(ms, zone)}</span><small>${l.act} ${l.qty}${l.fills > 1 ? `, avg of ${l.fills} fills` : ""}</small></button>`;
   const card = app.modal(
-    `${t.root} ${long ? "long" : "short"} ${t.qty} · ${new Date(t.entryTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`,
-    `<div class="rp-facts"><span>${fmtPrice(t.entry)} → ${fmtPrice(t.exit)}</span><b class="${t.points >= 0 ? "up" : "down"}">${signed(t.points)} pts${t.pnl != null ? ` · ${money(t.pnl)}` : ""}</b><span class="muted">${lasted(t.exitTime - t.entryTime)}${t.accounts > 1 ? ` · on ${t.accounts} accounts` : ""}</span></div>
+    `${t.root} ${long ? "long" : "short"} ${t.qty}`,
+    `<div class="rp-legs">${leg("Entry", "entry", "in", entry, entry.from)}${exit ? leg("Exit", "exit", t.points >= 0 ? "win" : "loss", exit, exit.to) : ""}</div>
+    <div class="rp-facts"><b class="${t.points >= 0 ? "up" : "down"}">${signed(t.points)} pts${t.pnl != null ? ` · ${money(t.pnl)}` : ""}</b><span class="muted">${lasted(t.exitTime - t.entryTime)}${t.accounts > 1 ? ` · on ${t.accounts} accounts` : ""}</span></div>
     <div class="rp-stage"><div class="pane"></div></div>
-    <input type="range" class="rp-seek" min="0" step="1" value="0" aria-label="Where in the replay">
+    <div class="rp-track"><input type="range" class="rp-seek" min="0" step="1" value="0" aria-label="Where in the replay"><i class="in"></i><i class="${t.points >= 0 ? "win" : "loss"}"></i></div>
     <div class="rp-bar">
-      <button class="btn" data-r="entry" title="Back to just before the entry">Entry</button>
       <button class="btn primary" data-r="play" title="Play or pause (Space)">▶ Play</button>
       <select class="in" data-r="speed" title="Speed">${[0.5, 1, 2, 4].map((v) => `<option value="${v}" ${v === 1 ? "selected" : ""}>${v}x</option>`).join("")}</select>
       <select class="in" data-r="tf" title="Timeframe">${TFS.map((x) => `<option ${x === cfg.tf ? "selected" : ""}>${x}</option>`).join("")}</select>
@@ -263,25 +281,41 @@ export async function openTradeReplay(app, id) {
     k = Math.max(0, Math.min(pane.frames.length - 1, k));
     pane.show(k);
     seek.value = k;
-    clock.textContent = clockAt(pane.frames[k].t);
+    clock.textContent = new Date(pane.frames[k].t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: zone || undefined, timeZoneName: "short" });
+  };
+  // marks on the slider: where the entry and the exit are
+  const marks = card.querySelectorAll(".rp-track i");
+  const mark = () => {
+    seek.max = pane.frames.length - 1;
+    marks.forEach((m, i) => {
+      const k = pane.stops[i];
+      m.hidden = k == null;
+      m.style.setProperty("--at", k == null ? 0 : k / Math.max(1, pane.frames.length - 1));
+    });
   };
   const pause = () => {
     clearTimeout(timer);
     timer = null;
     $r("play").textContent = "▶ Play";
   };
-  // 1x plays the whole of it in about 25 seconds
+  // 1x plays the whole of it in about 25 seconds, and stops for a moment at the entry and the exit
   const play = () => {
     if (pane.k >= pane.frames.length - 1) at(0);
     $r("play").textContent = "❚❚ Pause";
-    const t0 = performance.now(),
-      k0 = pane.k,
-      speed = Number($r("speed").value) || 1;
+    let t0 = performance.now(),
+      k0 = pane.k;
+    const speed = Number($r("speed").value) || 1,
+      stops = pane.stops;
     const go = () => {
       if (gone) return;
-      const k = k0 + Math.floor(((performance.now() - t0) / 1000) * (pane.frames.length / 25) * speed);
-      if (k !== pane.k) at(k);
-      if (k >= pane.frames.length - 1) return pause();
+      const k = k0 + Math.floor((Math.max(0, performance.now() - t0) / 1000) * (pane.frames.length / 25) * speed);
+      const stop = stops.find((s) => s > pane.k && s <= k);
+      if (stop != null) {
+        at(stop);
+        k0 = stop;
+        t0 = performance.now() + REST / Math.max(1, speed);
+      } else if (k > pane.k) at(k);
+      if (pane.k >= pane.frames.length - 1) return pause();
       timer = setTimeout(go, 1000 / 30);
     };
     go();
@@ -291,12 +325,10 @@ export async function openTradeReplay(app, id) {
   const redo = () => {
     const ms = (pane.frames[Math.max(0, pane.k)]?.t || 0) * 1000 - 1;
     pane.cfg.tf = $r("tf").value;
-    // the indicators you have at that timeframe, if a chart of yours is on it
-    const twin = app.panes.find((p) => p.cfg.tf === pane.cfg.tf && chartFamily(p.cfg.symbol) === t.family);
-    pane.cfg.indicators = $r("inds").checked ? structuredClone(twin?.cfg.indicators || mine.indicators) : [];
+    pane.cfg.indicators = $r("inds").checked ? mine.at(pane.cfg.tf) : [];
     pane.mtf = {};
     pane.build();
-    seek.max = pane.frames.length - 1;
+    mark();
     at(pane.frameAt(ms));
   };
   app.modalGone = () => {
@@ -307,7 +339,7 @@ export async function openTradeReplay(app, id) {
   };
   await wait(30); // the box has its size
   if (gone) return;
-  seek.max = pane.frames.length - 1;
+  mark();
   if (!pane.frames.length) {
     pane.showMsg("No candles were kept for this trade.");
     return;
@@ -319,10 +351,9 @@ export async function openTradeReplay(app, id) {
   };
   $r("play").onclick = toggle;
   $r("speed").onchange = () => timer && (pause(), play());
-  $r("entry").onclick = () => {
-    pause();
-    at(pane.frameAt(t.entryTime) - Math.ceil(60 / pane.fineStep));
-  };
+  // the moment you got in, and the moment you got out
+  $r("entry").onclick = () => (pause(), at(pane.stops[0]));
+  if (exit) $r("exit").onclick = () => (pause(), at(pane.stops[1]));
   $r("tf").onchange = $r("inds").onchange = () => {
     pause();
     redo();

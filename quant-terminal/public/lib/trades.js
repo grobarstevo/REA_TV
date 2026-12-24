@@ -125,6 +125,23 @@ export function tradeFor(group, account = "") {
   };
 }
 
+// A trade's entry and its exit, as far as it had got by `upTo` (ms): { act: "Bought" | "Sold", qty,
+// price (the average of its fills), fills, from, to }, or null while there's none yet.
+export function legsOf(t, upTo = Infinity) {
+  const leg = (list, act) => {
+    const f = (list || []).filter((x) => x.t <= upTo);
+    return f.length ? { act, qty: f.reduce((s, x) => s + x.q, 0), price: clean(avg(f)), fills: f.length, from: f[0].t, to: f.at(-1).t } : null;
+  };
+  return { entry: leg(t.entries, t.dir > 0 ? "Bought" : "Sold"), exit: leg(t.exits, t.dir > 0 ? "Sold" : "Bought") };
+}
+
+// The replay's timeframe: your chart's, or a finer one when the trade would only be a candle or two
+// of it, so the entry and the exit stand apart. `list`: from fine to coarse.
+export function replayTf(list, mine, seconds, ms) {
+  const upTo = list.slice(0, list.indexOf(mine) + 1);
+  return upTo.findLast((tf) => ms / 1000 / seconds(tf) >= 4) || upTo[0] || mine;
+}
+
 // "+27.75 pts" and "+$555.00"
 export const signed = (v, d = 2) => (v == null ? "" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: d })}`);
 export const money = (v) => (v == null ? "" : `${v >= 0 ? "+" : "−"}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);

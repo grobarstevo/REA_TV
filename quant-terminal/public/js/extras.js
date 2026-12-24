@@ -1,11 +1,12 @@
 // What the app adds on top of a chart, apart from indicators and drawings:
 // - lines at big US releases (CPI, FOMC, NFP...), with a countdown and a warning before each;
-// - your trades of the day from NinjaTrader: entries, exits and what each made;
+// - your trades of the day from NinjaTrader, only once you tick it (Today's trades > Show my trades
+//   on the charts): entries, exits and what each made, and what the order ticket's account holds;
 // - your price alerts as lines, and on a phone or tablet, press and hold a price to set one.
 // One layer per chart (ChartExtras) and one keeper for the page (initExtras), so 8 charts ask once.
 import { api, fmtPrice, esc, ticker } from "./api.js";
 import { keyEvents, newsSettings, dueWarning, countdown } from "../lib/news.js";
-import { chartFamily, familyOf, rootOf, signed, money } from "../lib/trades.js";
+import { chartFamily, familyOf, legsOf, rootOf, signed, money } from "../lib/trades.js";
 import { contractOf, toTick } from "../lib/contracts.js";
 import { isIntraday } from "../lib/series.js";
 
@@ -14,6 +15,12 @@ const NEWS = "#f7a600",
   ALERT = "#2962ff",
   WIN = "#089981",
   LOSS = "#f23645";
+export const ENTRY = "#2962ff"; // your entry in a replay: blue, as no indicator's Buy or Sell is
+
+// Your trades and your open position are drawn on the charts only when you ask for it.
+export const showsTrades = (settings) => settings?.tradeMarks === true;
+// A moment as the chart's own time axis shows it, to the second: "9:42:07 AM"
+export const timeText = (ms, zone = "") => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: zone || undefined });
 
 // ---------- the layer on each chart ----------
 export class ChartExtras {
@@ -47,9 +54,10 @@ export class ChartExtras {
     try {
       if (store?.events?.length && isIntraday(this.pane.cfg.tf)) this.drawNews(ctx, size, store.events);
       this.drawAlerts(ctx, size, store?.alerts || []);
-      if (store?.desk) this.drawDesk(ctx, size, store.desk);
+      if (store?.desk && showsTrades(this.pane.app.settings)) this.drawDesk(ctx, size, store.desk);
       this.hits = [];
-      if (store?.trades?.length) this.drawTrades(ctx, size, store.trades);
+      if (this.pane.clip) this.drawReplayed(ctx, size, this.pane.clip.trade);
+      else if (store?.trades?.length) this.drawTrades(ctx, size, store.trades);
       if (this.hold) this.drawLevel(ctx, size, this.hold.price, ALERT, "");
     } catch {
       /* off screen */
@@ -187,13 +195,74 @@ export class ChartExtras {
       this.hits.push({ id: t.id, x1: a.x - 9, x2: a.x + 9, y1: a.y - 12, y2: a.y + 12 });
     }
   }
+  // The trade a replay is about: a line down the chart where you got in and where you got out, an
+  // arrow at every fill's price, a tag on each with the price and the time, and the trade itself as a
+  // box from your price to where it stands. Only what had happened by the moment it has got to.
+  drawReplayed(ctx, size, t) {
+    const { entry, exit } = legsOf(t, this.now());
+    if (!entry) return;
+    const done = !!exit && exit.fills === t.exits.length && !t.open;
+    const last = this.pane.shown.at(-1);
+    const xOf = (ms) => this.barX(ms),
+      yOf = (p) => this.series.priceToCoordinate(p);
+    const x1 = xOf(entry.from),
+      x2 = done ? xOf(exit.to) : this.pane.logicalToX(this.pane.shown.length - 1);
+    const y1 = yOf(entry.price);
+    if (x1 == null || y1 == null) return;
+    const now = done ? exit.price : last.close;
+    const y2 = yOf(now);
+    const color = (now - entry.price) * t.dir >= 0 ? WIN : LOSS;
+    if (x2 != null && y2 != null) {
+      ctx.globalAlpha = 0.2;
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.max(1, Math.abs(x2 - x1)), Math.abs(y2 - y1));
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2;
+      this.line(ctx, x1, y1, x2, y1, ENTRY);
+      if (done) this.line(ctx, x1, y2, x2, y2, color);
+    }
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    this.line(ctx, x1, 0, x1, size.height, ENTRY);
+    if (done && x2 != null) this.line(ctx, x2, 0, x2, size.height, color);
+    ctx.setLineDash([]);
+    const until = this.now();
+    for (const f of t.entries) if (f.t <= until) this.arrow(ctx, { x: xOf(f.t), y: yOf(f.p) }, t.dir, ENTRY, 1.6);
+    for (const f of t.exits) if (f.t <= until) this.arrow(ctx, { x: xOf(f.t), y: yOf(f.p) }, -t.dir, color, 1.6);
+    const small = size.width < 420;
+    const say = (l, name, ms, more = "") => {
+      const part = name === "MY EXIT" && l.qty < t.qty ? ` of ${t.qty}` : "";
+      const time = timeText(ms, this.pane.zone);
+      if (small) return `${name} ${fmtPrice(l.price)}\n${time}${more || (part ? ` · ${l.qty}${part}` : "")}`;
+      return `${name}: ${l.act} ${l.qty}${part}\n${fmtPrice(l.price)}${l.fills > 1 ? " average" : ""}\n${time}${more}`;
+    };
+    // a buy is tagged under the candles and a sell over them, so the two never share a place
+    this.tag(ctx, size, say(entry, "MY ENTRY", entry.from), { x: x1, y: y1 }, t.dir, ENTRY, 1);
+    if (exit) this.tag(ctx, size, say(exit, "MY EXIT", exit.to, done ? ` · ${signed(t.points)} pts` : ""), { x: xOf(exit.to), y: yOf(done ? exit.price : t.exits.findLast((f) => f.t <= until).p) }, -t.dir, color, 2);
+  }
+  line(ctx, x1, y1, x2, y2, color) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  // dir 1: under the candles there, -1: over them
+  tag(ctx, size, text, p, dir, color, order) {
+    if (p.x == null || p.y == null || !this.pane.labels) return;
+    const px = size.width < 420 ? 11 : 12,
+      h = text.split("\n").length * (px + 2) + 6;
+    const reach = this.pane.candleReach?.(p.x - 60, p.x + 60);
+    const y = dir > 0 ? Math.max(p.y + 18, reach?.bottom ?? 0) + 12 : Math.min(p.y - 18, reach?.top ?? size.height) - 12 - h;
+    this.pane.labels.add(ctx, { kind: "trade", must: true, side: dir, x: p.x, y, py: p.y + dir * 16, order, size: px, weight: 700, text, color: "#fff", background: color });
+  }
   // An arrow whose tip is at the exact fill price: under it pointing up for a buy, over it for a sell.
-  arrow(ctx, p, dir, color) {
+  arrow(ctx, p, dir, color, big = 1) {
     if (p.x == null || p.y == null) return;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x - 5.5, p.y + dir * 10);
-    ctx.lineTo(p.x + 5.5, p.y + dir * 10);
+    ctx.lineTo(p.x - 5.5 * big, p.y + dir * 10 * big);
+    ctx.lineTo(p.x + 5.5 * big, p.y + dir * 10 * big);
     ctx.closePath();
     ctx.fillStyle = color;
     ctx.fill();
@@ -436,8 +505,13 @@ export function initExtras(app) {
     app.panels?.onTrades?.();
   };
   X.applyTrades = () => {
-    X.trades = app.settings.tradeMarks === false ? [] : X.day?.trades || [];
+    X.trades = showsTrades(app.settings) ? X.day?.trades || [] : [];
     redraw();
+  };
+  X.showTrades = (on) => {
+    app.settings.tradeMarks = !!on;
+    app.persist();
+    X.applyTrades();
   };
   setTimeout(X.loadTrades, 1000);
   return X;

@@ -5,6 +5,7 @@
 import { api, esc, fmtPrice } from "./api.js";
 import { money } from "../lib/trades.js";
 import { contractOf, toTick } from "../lib/contracts.js";
+import { showsTrades } from "./extras.js";
 
 const newId = () => [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -231,6 +232,7 @@ export function renderTicket(side, app) {
     <div class="tk-open" data-open></div>
     <div class="pad tk-flat"><button type="button" class="btn danger" data-flat></button><button type="button" class="btn" data-flatall>Flatten everything</button></div>
     <div class="pad tk-more"><button type="button" class="btn small" data-pause></button><button type="button" class="btn small" data-lock>Lock on this device</button>
+      <label class="check-row"><input type="checkbox" data-marks> Show my position, orders and trades on the charts</label>
       <label class="check-row" data-askrow><input type="checkbox" data-ask> Ask before each real-money order</label></div>`;
   const $ = (s) => el.querySelector(s);
   const acc = () => D.state?.accounts?.find((a) => a.name === D.account) || null;
@@ -300,6 +302,7 @@ export function renderTicket(side, app) {
     text($("[data-pause]"), st?.paused ? "Allow new orders again" : "Pause new orders");
     $("[data-askrow]").hidden = !st?.accounts?.some((x) => !x.sim);
     $("[data-ask]").checked = ask();
+    $("[data-marks]").checked = showsTrades(app.settings);
   };
   D.ui = { update, side };
   const setQty = (n) => {
@@ -362,6 +365,7 @@ export function renderTicket(side, app) {
   $("[data-qtybox]").onchange = (e) => setQty(Number(e.target.value));
   $("[data-orderprice]").onchange = (e) => setPrice(Number(String(e.target.value).replace(/,/g, "")));
   $("[data-ask]").onchange = (e) => local.set("ask", e.target.checked);
+  $("[data-marks]").onchange = (e) => app.extras.showTrades(e.target.checked);
   update();
   D.refresh();
 }

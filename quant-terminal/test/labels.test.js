@@ -123,3 +123,17 @@ test("an indicator's labels go through the chart's layer, and are drawn once", (
   pane.labels.draw(ctx, SIZE);
   assert.equal(texts.length, 2, "nothing left over from the frame before");
 });
+
+test("a replayed trade's entry and exit are always shown, before everything else, and never on each other", () => {
+  const mine = (x, y, side, order) => ({ kind: "trade", must: true, x, y, py: y, side, order, w: 130, h: 48 });
+  const crowd = Array.from({ length: 30 }, (_, i) => sig(i, 200 + i * 10, 180 + (i % 5) * 8, i % 2 ? 1 : -1));
+  const levels = Array.from({ length: 6 }, (_, i) => ({ kind: "level", x: 540, y: 150 + i * 20, w: 90, h: 16, rank: 5 + i }));
+  for (const [x, y] of [[300, 200], [2, 1], [558, 379], [540, 190]]) {
+    const out = place([...crowd, ...levels, mine(x, y, 1, 1), mine(x, y, -1, 2)], SIZE);
+    const tags = out.filter((p) => p.c.must);
+    assert.deepEqual(tags.map((p) => p.mode), ["full", "full"]);
+    assert.ok(tags.every(({ box: b }) => b.x >= 0 && b.y >= 0 && b.x + b.w <= SIZE.width && b.y + b.h <= SIZE.height), "on the chart");
+    assert.ok(!overlaps(tags[0].box, tags[1].box, 0));
+    assert.ok(clean(out.filter((p) => p.c.kind !== "level")));
+  }
+});

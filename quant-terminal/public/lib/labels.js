@@ -10,6 +10,8 @@
 //                  when it would end up far from its own price; zoom in and it's back.
 //   kind "trade"   a trade's result, beside its exit: moved a little when something's there, and left
 //                  out when there's no room near it (its arrows and line stay; point at it to read it).
+//                  Those with `must` (the entry and the exit in a trade's replay) go first and are
+//                  never left out.
 //   kind "note"    the rest (BOS, MSB, EQH...). Shown when there's room; its line stays either way.
 //
 // A candidate: { kind, x, y, w, h, side: -1 above its point | 1 below | 0 centred, order (newer is
@@ -49,6 +51,16 @@ export function place(cands, size, { reserved = [], candles = () => null, focusX
   const seen = cands.filter((c) => c.x > -c.w && c.x < size.width + c.w && c.y > -40 && c.y < size.height + 40);
   const of = (kind) => seen.filter((c) => c.kind === kind);
 
+  // The entry and the exit of the trade being replayed come before everything else, and are always
+  // shown: at their place, or along from it and further out, and only then back over the candles.
+  for (const c of of("trade").filter((x) => x.must).sort((a, b) => a.order - b.order)) {
+    const at = ([dx, dy]) => ({ x: Math.max(2, Math.min(size.width - c.w - 2, c.x - c.w / 2 + dx)), y: Math.max(2, Math.min(size.height - c.h - 2, c.y + dy)), w: c.w, h: c.h });
+    const spots = [];
+    for (let dy = 0; dy <= 180; dy += 12) for (let dx = 0; dx <= 120; dx += 12) for (const x of dx ? [-dx, dx] : [0]) for (const y of dy ? [-dy, dy] : [0]) spots.push([x, y]);
+    const cost = ([dx, dy]) => Math.hypot(dx, dy) + (dy * (c.side || 0) < 0 ? 200 : 0);
+    put(c, "full", spots.sort((a, b) => cost(a) - cost(b)).map(at).find((b) => free(b, 1)) || at([0, 0]));
+  }
+
   // Prices at the right: the more important first, each as near its own price as there's room.
   // One whose price is off the top or bottom isn't shown (the price scale isn't there either).
   const minor = (c) => (c.rank ?? 9) >= MINOR;
@@ -79,7 +91,7 @@ export function place(cands, size, { reserved = [], candles = () => null, focusX
   }
 
   // Trade results, newest first
-  for (const c of of("trade").sort((a, b) => pointed(b) - pointed(a) || (b.order || 0) - (a.order || 0))) {
+  for (const c of of("trade").filter((x) => !x.must).sort((a, b) => pointed(b) - pointed(a) || (b.order || 0) - (a.order || 0))) {
     const at = (dx, dy) => ({ x: c.x - c.w / 2 + dx, y: c.y + dy, w: c.w, h: c.h });
     const side = c.w / 2 + 9,
       level = (c.py ?? c.y) - c.h / 2 - c.y; // beside the exit instead of over or under it

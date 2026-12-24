@@ -14,4 +14,6 @@
 - **Looks (Dec 23, Claude)**: PR #3, branch `claude/phone-screens-clean-charts-dr3c1k`: label layer, short indicator names, phone screens (AUDIT.md, PHONE.md). Released on the user's yes, Dec 23. Next: the user tries it on the phone. Not tried on a real phone.
 - **Audit findings (Dec 23, Claude)**: all seven released with PR #4 (1c347b4). The new public address is steps only (CLOUD.md 7), the user's to do.
 - **Audit of the last day's changes (Dec 23 evening, Claude)**: four faults fixed (AUDIT.md, top): the ticket when NinjaTrader closes, Flatten across contract months (add-on 1.3.1), orders turned on while a page is open, a glide on a closed chart. CI now compiles the add-on (`ninjatrader/compile-check`). 658 tests pass.
+- **Trades off by default, clear entry and exit (Dec 23 night, Claude)**: `showsTrades` and `drawReplayed` in `public/js/extras.js`, `legsOf` and `replayTf` in `public/lib/trades.js`, `public/js/replay.js`, `public/js/trades.js`. Fixes the blank replay on phones.
+- **Hold**: on Dec 23 the user asked for no GitHub updates until Jan 1, 2027. Push only on the user's own yes.
 - **Also waiting on the user**: does the phone go to PRI (tap PUB for the reason); `pc.js`, `cloud.js status`, `laptop.js status` outputs (never the link code).

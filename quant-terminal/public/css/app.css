@@ -1484,8 +1484,27 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .trade-set { display: grid; gap: 8px; }
 .trade-set .check-row { margin: 0; }
 .sim-tag { padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
+/* a trade's entry and exit: blue where you got in, green or red where you got out (as on the replay's chart) */
+.leg-tag { justify-self: start; padding: 1px 7px; border-radius: 4px; background: var(--hover); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; }
+.leg-tag.in, .rp-track i.in { background: #2962ff; }
+.leg-tag.win, .rp-track i.win { background: #089981; }
+.leg-tag.loss, .rp-track i.loss { background: #f23645; }
+.trade-card .legs { display: grid; grid-template-columns: auto auto auto 1fr; gap: 5px 9px; align-items: center; margin: 8px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.trade-card .legs b { font-size: 13px; text-align: right; }
+.trade-card .legs .leg-wait { grid-column: 2 / -1; }
+.trade-show { padding-top: 4px; padding-bottom: 8px; margin: 0; }
+.rp-legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.rp-leg { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 3px 10px; min-height: 40px; padding: 7px 10px; border: 1px solid var(--border); border-left: 4px solid #2962ff; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; text-align: left; cursor: pointer; }
+.rp-leg:hover { background: var(--hover); }
+.rp-leg.win { border-left-color: #089981; }
+.rp-leg.loss { border-left-color: #f23645; }
+.rp-leg b { font-size: 16px; }
+.rp-leg small { color: var(--muted); font-size: 12px; }
+.rp-track { position: relative; }
+.rp-track i { position: absolute; top: 5px; left: calc(8px + (100% - 16px) * var(--at)); width: 3px; height: 24px; margin-left: -1.5px; border-radius: 2px; pointer-events: none; }
+.rp-track i[hidden] { display: none; }
 .rp-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-bottom: 8px; }
-.rp-stage { height: clamp(200px, calc(78vh - 235px), 560px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.rp-stage { height: clamp(200px, calc(78vh - 280px), 560px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .rp-stage .pane, .replay-offscreen { position: relative; width: 100%; height: 100%; }
 .replay-offscreen { position: fixed; left: -4000px; top: 0; width: 1280px; height: 664px; pointer-events: none; }
 .rp-stage .legend, .replay-offscreen .legend { display: none; }
@@ -1493,7 +1512,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .rp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rp-clock { margin-left: auto; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
-  .rp-stage { height: 46vh; }
+  .rp-stage { height: clamp(180px, calc(92vh - 385px), 44vh); } /* the Play button stays in view on a small phone */
   .rp-note { display: none; }
   .news-pill { top: 34px; }
 }
@@ -1554,6 +1573,7 @@ body.phone input, body.phone select, body.phone textarea { font-size: 16px !impo
 body.phone .grid { display: block; position: relative; background: var(--bg); }
 body.phone .pane { position: absolute; inset: 0; visibility: hidden; }
 body.phone .pane.active { visibility: visible; }
+body.phone .rp-stage .pane { position: relative; visibility: visible; } /* a trade's replay: its own chart, in its box */
 body.phone .pane.active::after, body.phone .pane-grip, body.phone .pane-split { display: none; }
 
 #phoneTop { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 8px 4px 10px; background: var(--bg); border-bottom: 1px solid var(--border); }
@@ -1619,6 +1639,10 @@ body.phone .del-row .btn { min-height: 44px; }
 body.phone .trades-panel .card { padding: 14px 16px; }
 body.phone .trade-card .top { font-size: 18px; }
 body.phone .trade-card .sub { margin-top: 4px; font-size: 15px; line-height: 1.45; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-variant-numeric: tabular-nums; }
+body.phone .trade-card .legs { gap: 8px 9px; font-size: 14px; }
+body.phone .trade-card .legs b { font-size: 16px; }
+body.phone .trade-card .leg-tag { font-size: 14px; line-height: 20px; }
+body.phone .trade-show { min-height: 44px; padding-left: 16px; font-size: 15px; }
 body.phone .trade-card .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
 body.phone .trade-card .sim-tag { font-size: 12px; }
 body.phone .trade-sum > b { font-size: 26px; }

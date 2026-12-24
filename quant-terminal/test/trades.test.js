@@ -239,3 +239,19 @@ test("only you, and only on a private link", async () => {
   assert.equal((await call("/api/trades", { method: "PUT", cookie: sam, body: { on: false } })).status, 403);
   assert.equal((await call("/api/peer/nt/fills", { headers: { "x-qt-copy": "cloud" } })).status, 403, "the cloud copy never gets them");
 });
+
+test("a trade's entry and exit: what you did, the average price, and when, up to a moment", async () => {
+  const { legsOf, replayTf } = await import("../public/lib/trades.js");
+  const t = { dir: -1, entries: [{ t: 1000, p: 100, q: 1 }, { t: 2000, p: 103, q: 2 }], exits: [{ t: 5000, p: 90, q: 1 }, { t: 9000, p: 96, q: 2 }] };
+  assert.deepEqual(legsOf(t), {
+    entry: { act: "Sold", qty: 3, price: 102, fills: 2, from: 1000, to: 2000 },
+    exit: { act: "Bought", qty: 3, price: 94, fills: 2, from: 5000, to: 9000 },
+  });
+  assert.deepEqual(legsOf(t, 999), { entry: null, exit: null });
+  assert.deepEqual([legsOf(t, 1500).entry.qty, legsOf(t, 5000).exit.price], [1, 90], "only what had happened by then");
+  assert.equal(legsOf({ ...t, dir: 1 }).entry.act, "Bought");
+  // the replay's timeframe: yours, or finer when the trade would be a candle or two of it
+  const TFS = ["1m", "2m", "3m", "5m", "15m"], sec = (tf) => parseInt(tf, 10) * 60, min = 60e3;
+  assert.deepEqual([90, 60, 20, 17, 3, 0.2].map((m) => replayTf(TFS, "15m", sec, m * min)), ["15m", "15m", "5m", "3m", "1m", "1m"]);
+  assert.equal(replayTf(TFS, "2m", sec, 90 * min), "2m", "never coarser than your chart");
+});

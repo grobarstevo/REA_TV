@@ -38,6 +38,15 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Trades off the charts, and a clearer replay, 23 Dec 2026 (night)
+
+1. **Your trades stay off the charts** unless you tick **Show my trades on the charts** (Today's trades, or the order ticket). The tick covers past trades, the open position and working orders.
+2. **Entry and exit in Today's trades**: a line each, with the price, the time to the second and the size.
+3. **The replay** tags MY ENTRY (blue) and MY EXIT (green or red) on the chart with the price and the time, stops for a moment at each, marks both on the slider, and goes to either at a press. The saved picture and video show the same. A trade that would be only a candle or two of your chart opens on a finer timeframe. All times are now in the chart's own time zone (the replay's clock was New York time, the list your own).
+4. **Fixed: on a phone the replay's chart was blank**, since the new phone screens. The audit below missed it; a screen check now covers it.
+
+662 tests and all 13 screen checks pass. Tried on made-up trades only.
+
 ## Audit of the last day's changes, 23 Dec 2026 (evening)
 
 Everything added since the full audit below, read again and tried in a real browser: the order ticket, trades and replays, news, the live data alarm, phone alerts tried again, deleted items, the files the phone keeps, holiday hours, labels, and the phone screens. **658 tests, all passing** here (Linux). All 13 of the app's own screen checks pass.

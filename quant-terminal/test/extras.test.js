@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 
 globalThis.window ||= {};
 window.LightweightCharts ||= { PriceScaleMode: {}, LineStyle: {} };
-const { ChartExtras, holdAlert, priceAlerts } = await import("../public/js/extras.js");
+const { ChartExtras, holdAlert, priceAlerts, showsTrades, timeText } = await import("../public/js/extras.js");
 const { framesOf, videoType } = await import("../public/js/replay.js");
 const { emptyNote, lasted } = await import("../public/js/trades.js");
 
@@ -82,4 +82,29 @@ test("what the panel says with nothing to list", () => {
   assert.match(emptyNote({ status: "ok" }), /No trades yet/);
   assert.equal(emptyNote({ error: "Only on private links" }), "Only on private links");
   assert.deepEqual([lasted(45e3), lasted(245e3), lasted(3900e3)], ["45s", "4m 5s", "1h 5m"]);
+});
+
+test("your trades and your open position stay off the charts until you tick it", () => {
+  assert.deepEqual([undefined, {}, { tradeMarks: false }, { tradeMarks: true }].map(showsTrades), [false, false, false, true]);
+  const desk = { positions: [{ instrument: "NQ 03-27", qty: 1, avg: 120, pnl: 5 }], orders: [{ instrument: "NQ 03-27", side: "S", qty: 1, filled: 0, stop: 110 }] };
+  const app = (settings) => ({ app: { settings, extras: { events: [], alerts: [], trades: [], desk } } });
+  assert.deepEqual(layer(app({})).texts, []);
+  assert.deepEqual(layer(app({ tradeMarks: true })).texts, ["Long 1 NQ  +$5.00", "Sell 1 stop 110.00"]);
+});
+
+test("in a trade's replay, the entry and the exit are tagged with what you did, the price and the time", () => {
+  const tags = (until) => {
+    const said = [];
+    layer({ clip: { trade }, replay: { until }, zone: "UTC", labels: { add: (ctx, c) => said.push(c) }, candleReach: () => ({ top: 180, bottom: 210 }) });
+    return said;
+  };
+  assert.deepEqual(tags(599e3), [], "nothing before you were in");
+  const [entry, none] = tags(700e3);
+  assert.equal(none, undefined);
+  assert.equal(entry.text, `MY ENTRY 100.00\n${timeText(600e3, "UTC")}`, "short on a narrow chart");
+  assert.ok(entry.y > 210, "a buy's tag is under the candles");
+  const exit = tags(1200e3)[1];
+  assert.match(exit.text, /^MY EXIT 110\.00\n.* · \+10 pts$/);
+  assert.ok(exit.y + 32 < 180, "a sell's is over them");
+  assert.ok([entry, exit].every((c) => c.must));
 });
