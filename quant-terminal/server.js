@@ -1012,6 +1012,8 @@ async function route(req, res, url, p, q, user) {
     // PC; with the PC off, the laptop's page says so and does it there (here=1). An update from a
     // file, the machines' ticks and Tailscale's connection: on your own private links only.
     if (p === "/api/tailscale" && req.method === "POST" && !peer.isStandby()) return send(res, 200, await tailscale.reconnect());
+    // how it is now (null where it doesn't matter): a page's note about it goes once it's connected
+    if (p === "/api/tailscale" && req.method === "GET" && !peer.isStandby()) return send(res, 200, peer.role() ? await tailscale.state({ fresh: true }) : null);
     const what = UPDATE_PAGE[`${req.method} ${p}`];
     if (what) {
       if (peer.isStandby() && !["status", "update", "undo", "auto"].includes(what)) return send(res, 409, { error: "Open this on your PC's or laptop's own link (PRI): the public link can't do that." });
@@ -1320,6 +1322,7 @@ if (isMain) {
     cloudGoing: updater.cloudGoing,
     cloudLast: () => autoupdate.settings().cloud || null,
     tailscale: () => tailscale.state(),
+    sees: tailscale.sees,
     pcLink,
     notify: tellSoon,
   });

@@ -22,6 +22,7 @@ import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks
 
 const $ = (s, el = document) => el.querySelector(s);
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
+const TS_AGAIN_MS = 25000; // Tailscale looked off: looked at again before saying so (tailscaleNote)
 const GONE_MS = 30000; // no answer for this long: the computer behind the page is off (leaveGone)
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 // The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
@@ -2713,15 +2714,45 @@ class App {
       for (const old of passing.slice(0, -2)) old.remove();
     }
     if (ms) setTimeout(() => el.remove(), ms);
+    return el;
   }
 
-  // The button on that note about Tailscale (checkForUpdate): its own Connect, on this computer
+  // Tailscale switched off on the computer this runs on: nothing else says why the phone can't open
+  // the private link, and updates can't reach the other machines. Looked at again after TS_AGAIN_MS
+  // before it says so (a computer that has just started or woken up needs a moment), and the note
+  // goes by itself once Tailscale is connected, however that happened. ts: how it was just now;
+  // now: say it at once.
+  async tailscaleNote(ts, { now = false } = {}) {
+    let note = null;
+    let wait = now ? 0 : TS_AGAIN_MS;
+    while (ts && ts.state !== "connected") {
+      if (wait) {
+        await new Promise((r) => setTimeout(r, wait));
+        if (note && !note.isConnected) return; // you closed it, or pressed its button
+        ts = await api.get("/api/tailscale").catch(() => ts);
+        if (!ts || ts.state === "connected") break;
+      }
+      wait = note ? 15000 : TS_AGAIN_MS;
+      if (note || ts.state === "starting") continue;
+      const can = ts.state === "off" || ts.state === "unknown";
+      note = this.toast(`${ts.text} Until it's connected, your phone can't open this computer's private link (PRI).`, "err", 0, {
+        label: can ? "Reconnect" : "Updates…",
+        run: can ? () => this.reconnectTailscale() : () => location.assign("/update.html"),
+      });
+      wait = 15000;
+    }
+    if (!note?.isConnected) return;
+    note.remove();
+    this.toast("Tailscale is connected again.");
+  }
+
+  // The button on that note: its own Connect, on this computer
   async reconnectTailscale() {
     this.toast("Connecting Tailscale…", "", 6000);
     try {
       const ts = await api.post("/api/tailscale", {});
       if (ts.state === "connected") this.toast("Tailscale is connected again.");
-      else this.toast(ts.text, "err", 0);
+      else this.tailscaleNote(ts, { now: true });
     } catch (e) {
       this.toast(e.message, "err", 0);
     }
@@ -2738,16 +2769,7 @@ class App {
     } catch {
       return;
     }
-    // Tailscale switched off on the computer this runs on: nothing else says why the phone can't
-    // open the private link, and updates can't reach the other machines
-    const ts = st?.via === "cloud" ? null : st?.tailscale;
-    if (ts && !["connected", "starting"].includes(ts.state)) {
-      const can = ts.state === "off" || ts.state === "unknown";
-      this.toast(`${ts.text} Until it's connected, your phone can't open this computer's private link (PRI).`, "err", 0, {
-        label: can ? "Reconnect" : "Updates…",
-        run: can ? () => this.reconnectTailscale() : () => location.assign("/update.html"),
-      });
-    }
+    if (st?.via !== "cloud") this.tailscaleNote(st?.tailscale).catch(() => {});
     const n = Number(st?.behind) || 0;
     if (!st?.ok || n < 1) return;
     const by = st.auto?.on && st.canUpdate && !st.testsFailed ? " It installs by itself next time futures are closed, or update now." : "";

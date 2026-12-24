@@ -89,11 +89,13 @@ function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = nu
     cloudFollow: async () => (r.followed++, (r.cloud = r.mine), { ok: true }),
     cloudLast: () => r.cloudLast,
     tailscale: async () => ({ state: r.ts, text: r.ts === "connected" ? "" : "Tailscale is off." }),
+    sees: async (host) => (assert.equal(host, "laptop"), r.seen ?? null),
     notify: async (t) => r.notes.push(t),
     now: () => r.clock,
     settle: 1,
     fetch: async (url, o) => {
-      if (!r.on || r.ts !== "connected") throw new Error("off");
+      if (!r.on || r.ts !== "connected") throw Object.assign(new Error("off"), { cause: { code: r.code } });
+      if (r.answers) return new Response(r.answers.body || "", { status: r.answers.status });
       assert.equal(o.headers["x-qt-peer"], "tok");
       const p = url.replace("http://laptop", "");
       if (p === "/api/peer/ping") return Response.json({ role: "laptop", build: r.laptop, ...(direct ? { direct: 1, previous: r.previous, passing: r.passing === true } : {}) });
@@ -146,7 +148,8 @@ test("off, a machine waits, and gets the version when it's back", async () => {
   const row = await r.row("laptop");
   assert.equal(row.state, "waiting");
   assert.equal(row.short, OLD.slice(0, 7), "the version it last said");
-  assert.match(row.text, /It's off/);
+  assert.equal(row.text, "It's off or asleep, or its Tailscale is disconnected.");
+  assert.equal(row.fix, undefined);
   assert.equal((await r.row("cloud")).state, "waiting");
   assert.deepEqual(await r.k.bringAll(), { go: [], waiting: ["laptop", "cloud"] });
   await r.k.look();
@@ -160,6 +163,45 @@ test("off, a machine waits, and gets the version when it's back", async () => {
   assert.equal(r.cloud, NEW, "the cloud copy within a few");
   assert.equal(r.followed, 1);
   assert.equal(r.sent.length, 1);
+});
+
+test("a laptop that's on but can't be asked is never called off: the list says what's wrong", async () => {
+  const r = rig();
+  const says = async (how) => {
+    Object.assign(r, { on: true, answers: null, seen: null, code: undefined }, how);
+    const row = await r.row("laptop");
+    assert.equal(row.state, "waiting");
+    return row;
+  };
+  const closed = await says({ answers: { status: 502 } }); // what Tailscale there answers with nothing behind it
+  assert.match(closed.text, /It's on and its Tailscale is connected, but Quant Terminal there doesn't answer/);
+  assert.equal(closed.fix, true);
+  assert.equal((await says({ on: false, seen: "on", code: "ECONNREFUSED" })).text, closed.text, "Tailscale says it's on");
+  assert.match((await says({ on: false, seen: "on", code: "ENOTFOUND" })).text, /can't look up its address/);
+  for (const answers of [{ status: 403, body: '{"error":"Not from your other Quant Terminal"}' }, { status: 200, body: '{"role":null}' }]) assert.match((await says({ answers })).text, /It's on, but it isn't linked to this PC/);
+  assert.match((await says({ answers: { status: 500 } })).text, /It's on, but answers with an error \(500\)/);
+  assert.match((await says({ on: false, seen: "gone", code: "ENOTFOUND" })).text, /no computer called "laptop" now/);
+  for (const seen of ["off", null]) {
+    const off = await says({ on: false, seen });
+    assert.equal(off.text, "It's off or asleep, or its Tailscale is disconnected.");
+    assert.equal(off.fix, undefined);
+  }
+  // it's reached again: brought along at the next look
+  Object.assign(r, { on: true, answers: { status: 502 } });
+  await r.k.look();
+  assert.equal(r.laptop, OLD);
+  r.answers = null;
+  await r.k.look();
+  assert.equal(r.laptop, NEW);
+});
+
+test("what Tailscale says about the laptop: its own full name only", () => {
+  const peers = { a: { DNSName: "Laptop.tail1.ts.net.", Online: true }, b: { DNSName: "laptop-2.tail1.ts.net.", Online: false }, c: { DNSName: "old.tail1.ts.net." } };
+  assert.equal(T.peerState(peers, "laptop.tail1.ts.net"), "on");
+  assert.equal(T.peerState(peers, "laptop-2.tail1.ts.net"), "off");
+  assert.equal(T.peerState(peers, "old.tail1.ts.net"), null);
+  assert.equal(T.peerState(peers, "other.tail1.ts.net"), "gone");
+  for (const none of [null, {}]) assert.equal(T.peerState(none, "laptop.tail1.ts.net"), null, "no list: it can't tell");
 });
 
 test("Tailscale off on the PC: both wait, the list says why, and they follow once it's back", async () => {

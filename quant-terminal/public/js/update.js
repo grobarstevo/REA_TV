@@ -76,6 +76,12 @@
 
   // ---------- Tailscale's connection ----------
   let hasOthers = false; // your PC, which has other machines to bring along
+  // While the page says it isn't connected, it looks again: the card goes once it is.
+  setInterval(async () => {
+    if ($("cutCard").hidden || working || document.hidden) return;
+    const ts = await api("/api/tailscale").catch(() => null);
+    if (ts?.state === "connected" && !$("cutCard").hidden && !working) load();
+  }, 10000);
   function showCut(ts) {
     const cut = !!ts && ts.state !== "connected" && via() !== "cloud";
     $("cutCard").hidden = !cut;
@@ -112,8 +118,8 @@
     $("machines").innerHTML = machines
       .map((m) => {
         const next = working && m.want && m.state === "behind";
-        const [text, kind] = next ? ["Next", "wait"] : m.want || m.state === "same" || m.state === "working" ? LABEL[m.state] || ["", "off"] : ["Left as it is", "off"];
-        const why = m.id === "pc" ? "Goes first: the others get the version it runs." : `${m.text || ""}${m.state === "waiting" && m.want ? " It gets this version when it's back." : ""}`.trim();
+        const [text, kind] = next ? ["Next", "wait"] : m.fix ? ["Can't reach it", "bad"] : m.want || m.state === "same" || m.state === "working" ? LABEL[m.state] || ["", "off"] : ["Left as it is", "off"];
+        const why = m.id === "pc" ? "Goes first: the others get the version it runs." : `${m.text || ""}${m.state === "waiting" && m.want ? " It gets this version by itself once the PC reaches it." : ""}`.trim();
         return `<label class="machine${still ? " still notick" : m.id === "pc" ? " still" : ""}">
           ${still ? "" : `<input type="checkbox" data-id="${m.id}"${m.want ? " checked" : ""}${m.id === "pc" ? " disabled" : ""}>`}
           <span class="who">${esc(m.name)}<span class="ver">${m.short ? esc(m.short) : "version not known yet"}</span></span>
@@ -167,7 +173,7 @@
     const left = ticked("behind", "working");
     const more = [
       failed.length ? `${cap(both(failed))} didn't take it: the reason is in the list.` : "",
-      waiting.length ? `${cap(both(waiting))} ${verb(waiting, "gets", "get")} it when ${verb(waiting, "it's", "they're")} back${ts && ts.state !== "connected" ? " in reach (Tailscale isn't connected here)" : ""}.` : "",
+      waiting.length ? `${cap(both(waiting))} ${verb(waiting, "gets", "get")} it once the PC reaches ${verb(waiting, "it", "them")}${ts && ts.state !== "connected" ? " (Tailscale isn't connected here)" : waiting.some((m) => m.fix) ? ": what to do is in the list" : ""}.` : "",
       left.length ? `${cap(both(left))} ${verb(left, "is", "are")} taking longer than usual. It carries on by itself: check again in a few minutes.` : "",
       ticked("byhand").length ? "Your laptop needs it once by hand (see the list)." : "",
     ].filter(Boolean);
@@ -242,7 +248,7 @@
     if (st.reason) return say(st.reason, "bad");
     if (!st.behind && !viaCloud && st.machines) {
       if (go.length) return say(`${cap(both(go))} ${verb(go, "runs", "run")} another version than your PC. Update now brings ${verb(go, "it", "them")} to that one (${verb(go, "it restarts", "they restart")} for a moment).`, "wait");
-      if (waiting.length) return say(`Your PC is up to date. ${cap(both(waiting))} ${verb(waiting, "gets", "get")} this version when ${verb(waiting, "it's", "they're")} back.`, "wait");
+      if (waiting.length) return say(`Your PC is up to date. ${cap(both(waiting))} ${verb(waiting, "gets", "get")} this version once the PC reaches ${verb(waiting, "it", "them")}${waiting.some((m) => m.fix) ? ": what to do is in the list" : ""}.`, "wait");
       if (ticked("working").length) return say(`Your PC is up to date, and is bringing ${both(ticked("working"))} along.`, "wait");
       if (ticked("newer").length) return say(`${cap(both(ticked("newer")))} runs a newer version than your PC: see the list.`, "wait");
       if (ticked("byhand", "other").length) return say("Your PC is up to date. Your laptop isn't yet: see the list.", "wait");

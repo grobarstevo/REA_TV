@@ -38,6 +38,17 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Tailscale blamed when it was fine, 24 Dec 2026
+
+Reported: the laptop shown as having its Tailscale off while it was connected, and still not updated. Two messages were wrong:
+
+1. **The list of machines** (Settings > Updates on the PC) said "It's off, or its Tailscale is" whenever the PC's question to the laptop didn't get a proper answer: with Quant Terminal closed there, no longer linked, or renamed too. It now asks Tailscale whether the laptop is connected, and says which it is and what to do ("Can't reach it"). "Off" is only said when Tailscale says so too, or can't tell (`unreached` in `lib/machines.js`, `sees` in `lib/tailscale.js`).
+2. **The note as the app opens** went by one look and stayed after Tailscale was back. It now looks twice, 25 seconds apart, before it says anything, and goes by itself within about 15 seconds of Tailscale connecting; so does the card on the Updates page.
+
+Updates don't switch Tailscale off: nothing in the app has a command for that, and a whole test run only asked it for its version and state.
+
+**Checked**: the laptop on but not answering, not linked, renamed, really off, and answering again (it then gets the version by itself), on stand-in machines behind a stand-in for Tailscale; the note in a browser in seven cases. Not tested: a real Tailscale.
+
 ## An open page moves by itself, and the laptop's empty charts, 24 Dec 2026
 
 - **A page left open stayed on a computer that had gone off**, with stopped charts and BRIDGE OFF, until it was refreshed; only opening the app moved on. Now it goes to the other private link, else the public one, after 30 seconds of no answer. It stays put for an update's restart, when the device itself is offline, and when a change isn't saved yet (it offers a button). After one missed answer the page also forgot which copy it was on, so PRI vanished from the button: fixed.

@@ -142,7 +142,7 @@ test("updates from a file, the machines' ticks and Tailscale's Reconnect: never 
     assert.equal((await call(method, p, { body, cookie: ana, headers: tailnet("100.64.0.3") })).status, 403, `${method} ${p} by a friend`);
     assert.equal((await call(method, p, { body, headers: tailnet("100.64.0.4") })).status, 401, `${method} ${p} signed out`);
   }
-  assert.equal((await call("GET", "/api/machines", { cookie: ana, headers: tailnet("100.64.0.3") })).status, 403);
+  for (const p of ["/api/machines", "/api/tailscale"]) assert.equal((await call("GET", p, { cookie: ana, headers: tailnet("100.64.0.3") })).status, 403);
   // you, on your own private link: it gets to the route, and what's wrong is said in its own words
   const mine = await call("POST", "/api/update/file/install", { body: {}, cookie, headers: tailnet("100.64.0.2") });
   assert.equal(mine.status, 400);

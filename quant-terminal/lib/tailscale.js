@@ -74,17 +74,30 @@ async function command() {
   return null;
 }
 const KEEP_MS = 20000;
-let last = { at: 0, value: null };
+let last = { at: 0, value: null, peers: null };
 let looking = null;
 export function state({ fresh = false } = {}) {
   if (!fresh && last.value && Date.now() - last.at < KEEP_MS) return Promise.resolve(last.value);
   looking ??= (async () => {
     const cmd = await command();
-    const { state, text } = cmd ? readStatus(await exec(cmd, ["status", "--json"], 15000)) : MISSING;
-    last = { at: Date.now(), value: { state, text } };
+    const { state, text, data } = cmd ? readStatus(await exec(cmd, ["status", "--json"], 15000)) : MISSING;
+    last = { at: Date.now(), value: { state, text }, peers: data?.Peer || null };
     return last.value;
   })().finally(() => (looking = null));
   return looking;
+}
+
+// What Tailscale here says about another of your computers (laptop.tail1234.ts.net): "on" when its
+// Tailscale is connected, "off" when it isn't, "gone" when there's none by that name (renamed, or
+// taken out), null when Tailscale here can't tell.
+export function peerState(peers, host) {
+  if (!host || !Object.keys(peers || {}).length) return null; // (just connected: its list isn't there yet)
+  const it = Object.values(peers).find((p) => String(p?.DNSName || "").replace(/\.$/, "").toLowerCase() === host.toLowerCase());
+  return !it ? "gone" : typeof it.Online === "boolean" ? (it.Online ? "on" : "off") : null;
+}
+export async function sees(host) {
+  const { state: now } = await state();
+  return now === "connected" ? peerState(last.peers, host) : null;
 }
 
 // "Reconnect" on the Updates page: Tailscale's own Connect. Plain `up` with nothing else, which

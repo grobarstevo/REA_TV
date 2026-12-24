@@ -167,6 +167,7 @@ export function machineKeeper({
   cloudGoing = () => false, // whether the cloud copy is being brought along this moment
   cloudLast = () => null, // how that last went: { sha, ok, at, text }
   tailscale = async () => ({ state: "connected", text: "" }),
+  sees = async () => null, // what Tailscale here says about the laptop (lib/tailscale.js sees)
   notify = async () => {},
   fetch = globalThis.fetch,
   now = () => Date.now(),
@@ -183,17 +184,32 @@ export function machineKeeper({
       signal: AbortSignal.timeout(timeout),
     });
   // Is the laptop on, and what does it run? { on, sha, direct (takes versions from the PC), previous }
+  // Not on: what it answered instead (status), or what went wrong on the way (code): see unreached.
   async function laptop() {
     try {
       const r = await ask("/api/peer/ping");
-      if (!r.ok) return { on: false };
+      if (!r.ok) return { on: false, status: r.status };
       const j = await r.json();
-      if (j.role !== "laptop") return { on: false };
+      if (j.role !== "laptop") return { on: false, status: 403 };
       if (j.build) noteSeen("laptop", j.build);
       return { on: true, sha: j.build || null, direct: j.direct === 1, previous: j.previous || null, passing: j.passing === true };
-    } catch {
-      return { on: false };
+    } catch (e) {
+      return { on: false, code: String(e?.cause?.code || e?.name || "") };
     }
+  }
+  // Why the laptop can't be asked, as { text, fix } (fix: it's on, and something there or here needs
+  // you). An answer of any kind means it's on, so "off" is only said when Tailscale says so too, or
+  // can't tell.
+  async function unreached({ status = 0, code = "" }) {
+    if (status === 403) return { fix: true, text: "It's on, but it isn't linked to this PC (any more). Link it again: Settings > Private links, here on the PC." };
+    if (status && ![502, 503, 504].includes(status)) return { fix: true, text: `It's on, but answers with an error (${status}). Restart Quant Terminal on the laptop.` };
+    const host = new URL(laptopUrl()).hostname;
+    const seen = await sees(host).catch(() => null);
+    if (seen === "gone") return { fix: true, text: `Your Tailscale has no computer called "${host.split(".")[0]}" now: the laptop was renamed there, or taken out. Link it again: Settings > Private links, here on the PC.` };
+    if (seen === "on" && code === "ENOTFOUND") return { fix: true, text: "It's on, but this PC can't look up its address. Here on the PC, click Tailscale's icon by the clock > Preferences, and tick Use Tailscale DNS settings." };
+    if (status || seen === "on")
+      return { fix: true, text: "It's on and its Tailscale is connected, but Quant Terminal there doesn't answer. Open Quant Terminal on the laptop. If it's open already, link the laptop again: Settings > Private links, here on the PC." };
+    return { fix: false, text: "It's off or asleep, or its Tailscale is disconnected." };
   }
 
   // Bring the laptop to this PC's version. force: you pressed Update, or it's just back.
@@ -261,6 +277,7 @@ export function machineKeeper({
   //   behind    on, and can be brought along    working   being brought along now
   //   failed    didn't take it (text says why)  byhand    can't take it from here yet (text says what to do)
   //   newer     the laptop is ahead     other     it runs something this PC can't move
+  // fix: the laptop is on, and text says what to do there or here before the PC can reach it.
   async function list() {
     const me = await current();
     const ts = role() ? await tailscale() : null;
@@ -272,12 +289,12 @@ export function machineKeeper({
     if (c) noteSeen("cloud", c);
     const seen = doc().seen || {};
     const cut = ts && ts.state !== "connected";
-    const row = async (id, name, on, sha, { busy, last, byhand = "" }) => {
+    const row = async (id, name, on, sha, { busy, last, byhand = "", off = null }) => {
       const how = sha ? await compare(sha) : "older";
       const r = { id, name, short: short(sha), want: want[id], on };
       if (busy) return { ...r, state: "working", text: busy };
-      if (how === "same") return { ...r, state: "same", text: on ? "" : "Off now." };
-      if (!on) return { ...r, state: "waiting", text: cut ? "Out of reach while Tailscale is disconnected here." : `It's off${id === "laptop" ? ", or its Tailscale is" : ""}.` };
+      if (how === "same") return { ...r, state: "same", text: on ? "" : off?.fix ? off.text : "Off now.", ...(off?.fix ? { fix: true } : {}) };
+      if (!on) return { ...r, state: "waiting", text: cut ? "Out of reach while Tailscale is disconnected here." : off?.text || "It's off.", ...(off?.fix ? { fix: true } : {}) };
       if (id === "laptop" && how === "newer" && !(l.previous === me?.sha && wentBackFrom() === l.sha))
         return { ...r, state: "newer", text: l.passing ? "Updated while the PC was off. The PC gets it from the laptop within a few minutes." : "Runs a newer version than the PC. The PC takes it with the next update from GitHub." };
       if (id === "laptop" && how === "unknown") return { ...r, state: "other", text: "Runs a version the PC doesn't have. Update the PC first; if that doesn't help, tell Claude." };
@@ -289,7 +306,8 @@ export function machineKeeper({
     };
     if (l) {
       const byhand = l.on && !l.direct && !(await onGitHub()) ? "It needs this version once by hand: run the update file there. (Or it takes it from GitHub by itself once it's there.) After that, this PC brings it along." : "";
-      out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: going && step, last: doc().laptop, byhand }));
+      const off = l.on || cut ? null : await unreached(l);
+      out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: going && step, last: doc().laptop, byhand, off }));
     }
     out.push(await row("cloud", "Cloud copy (public link)", c !== undefined, c || seen.cloud, { busy: cloudGoing() ? "getting it (a minute or two)" : "", last: cloudLast() }));
     return { list: out, tailscale: ts, running: ran };
