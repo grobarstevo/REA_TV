@@ -820,6 +820,7 @@ async function route(req, res, url, p, q, user) {
       if (fromInternet(req)) return send(res, 403, { error: "Only from your own devices: at the PC, on the home Wi-Fi, or over your own Tailscale." });
       if (peer.role() !== "primary") return send(res, 409, { error: "Set up the cloud copy first (node scripts/cloud.js), then link the laptop." });
       const c = peer.peerConfig();
+      machines.forgetLaptopKey(); // it may be another laptop you're linking
       return send(res, 200, { code: `QTLINK-${Buffer.from(JSON.stringify({ p: c.peer, t: c.token })).toString("base64url")}`, laptop: peer.links().laptop || null });
     }
     // The always-on cloud copy and the PC (lib/peer.js).
@@ -830,7 +831,7 @@ async function route(req, res, url, p, q, user) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
       if (p === "/api/peer/ping")
-        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.role() === "laptop" ? { direct: 1, previous: update.previous() } : {}), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.role() === "laptop" ? { direct: 1, previous: update.previous(), passing: machines.passing() } : {}), ...(peer.role() === "primary" ? { direct: 1, auto: autoupdate.settings().on !== false, wanted: machines.wanted().laptop } : {}), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
       // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
       if (p === "/api/peer/workspace" && req.method === "GET") {
@@ -862,10 +863,21 @@ async function route(req, res, url, p, q, user) {
         if (!["update", "undo", "auto"].includes(action)) return send(res, 400, { error: "Unknown update action" });
         return await updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
       }
-      // your PC bringing the laptop its version (lib/machines.js): the PC's public key, which the
-      // laptop asks for once, and on the laptop a version signed with it. Never from the internet.
+      // your PC bringing the laptop its version (lib/machines.js): each one's public key, which the
+      // other asks for once, and on the laptop a version signed with it. Never from the internet.
       if (p === "/api/peer/key" && req.method === "GET")
-        return peer.role() === "primary" ? send(res, 200, { key: machines.publicKey() }) : send(res, 404, { error: "Only your PC has that" });
+        return peer.role() === "primary" || peer.role() === "laptop" ? send(res, 200, { key: machines.publicKey() }) : send(res, 404, { error: "Only your PC and your laptop have one" });
+      // the laptop's Updates page, asking the PC, signed with the laptop's key (laptopViaPc)
+      if (p === "/api/peer/from-laptop" && req.method === "POST") {
+        if (peer.role() !== "primary" || fromInternet(req)) return send(res, 403, { error: "Only your laptop asks your PC this, over your own private links." });
+        let ask;
+        try {
+          ask = await machines.fromLaptop(await readBody(req, 60e6), linkTo("laptop"));
+        } catch (e) {
+          return send(res, e.status || 400, { error: e.message, cant: true });
+        }
+        return await updateAsk(res, ask, req.socket.localPort);
+      }
       if (p === "/api/peer/install" && req.method === "POST") {
         if (peer.role() !== "laptop" || fromInternet(req)) return send(res, 403, { error: "Only your laptop takes versions from your PC, over your own private links." });
         const done = await machines.takeFromPc(await readBody(req, 60e6), pcLink());
@@ -994,37 +1006,29 @@ async function route(req, res, url, p, q, user) {
       fs.rmSync(path.join(CUSTOM, file), { force: true });
       return send(res, 200, { ok: true });
     }
-    // Settings > Updates, on your PC's own links: your machines and which of them it brings along
-    // (lib/machines.js), an update from a file, and Tailscale's connection. Not on the cloud copy.
-    if (p === "/api/machines" || p === "/api/tailscale" || p.startsWith("/api/update/file")) {
-      if (peer.isStandby()) return send(res, 409, { error: "Open this on your PC's own link (PRI): the public link can't do that." });
-      if (p === "/api/machines") {
-        if (req.method === "POST") machines.setWanted((await readBody(req)).with);
-        return send(res, 200, keeper ? await keeper.list() : { list: [], tailscale: null });
-      }
-      if (p === "/api/tailscale" && req.method === "POST") return send(res, 200, await tailscale.reconnect());
-      if (p === "/api/update/file" && req.method === "POST") return send(res, 200, await update.stageFile((await readBody(req, 40e6)).text));
-      if (p === "/api/update/file" && req.method === "DELETE") {
-        await update.dropFile();
-        return send(res, 200, { ok: true });
-      }
-      if (p === "/api/update/file/install" && req.method === "POST") return await updateDo(res, "file", { skipTests: q.skipTests === "1" }, req.socket.localPort);
-    }
-    // Settings > Updates, the same on any device and either link: what's new on GitHub, update to
-    // it, or go back a version. The PC (a git copy) does it and restarts (scripts/restart.js), then
-    // brings the cloud copy to the same version; on the cloud copy the page's requests go to the PC.
-    const updateAction = { "GET /api/update": "status", "POST /api/update": "update", "POST /api/update/undo": "undo", "POST /api/update/auto": "auto" }[`${req.method} ${p}`];
-    if (updateAction) {
-      const body = updateAction === "auto" ? { on: (await readBody(req)).on } : updateAction === "update" ? { skipTests: q.skipTests === "1" } : {};
+    // Settings > Updates, the same from any of your devices: what's new, update to it, or go back a
+    // version. The PC (a git copy) does it and restarts (scripts/restart.js), then brings your other
+    // machines to the same version (lib/machines.js). The cloud copy's page and the laptop's ask the
+    // PC; with the PC off, the laptop's page says so and does it there (here=1). An update from a
+    // file, the machines' ticks and Tailscale's connection: on your own private links only.
+    if (p === "/api/tailscale" && req.method === "POST" && !peer.isStandby()) return send(res, 200, await tailscale.reconnect());
+    const what = UPDATE_PAGE[`${req.method} ${p}`];
+    if (what) {
+      if (peer.isStandby() && !["status", "update", "undo", "auto"].includes(what)) return send(res, 409, { error: "Open this on your PC's or laptop's own link (PRI): the public link can't do that." });
+      const ask = { what };
       // ?startup=1: the app asking as it opens (app.js checkForUpdate); a recent answer will do
-      const recent = q.startup === "1";
-      if (peer.isStandby()) return updateViaPc(res, updateAction, body, { recent });
-      if (updateAction === "status") {
-        const st = await updateStatus({ recent });
-        // from a file: on this computer's own links only
-        return send(res, 200, fromInternet(req) ? st : { ...st, canFile: true, file: await update.fileStatus() });
+      if (what === "status") ask.recent = q.startup === "1";
+      if (what === "auto") ask.on = (await readBody(req)).on;
+      if (what === "with") ask.with = (await readBody(req)).with;
+      if (what === "file") ask.text = (await readBody(req, 40e6)).text;
+      if (what === "update" || what === "install") ask.skipTests = q.skipTests === "1";
+      if (peer.isStandby()) {
+        const { what: action, recent, ...body } = ask;
+        return updateViaPc(res, action, body, { recent });
       }
-      return await updateDo(res, updateAction, body, req.socket.localPort);
+      const far = fromInternet(req);
+      if (peer.role() === "laptop" && q.here !== "1") return await laptopViaPc(res, ask, far);
+      return await updateAsk(res, ask, req.socket.localPort, { far });
     }
     if (p === "/api/shutdown" && req.method === "POST") {
       // Lets the installer stop a running copy before updating it, on any OS.
@@ -1046,8 +1050,72 @@ async function route(req, res, url, p, q, user) {
 // your other machines (lib/machines.js).
 let updater = null;
 let keeper = null;
-// on the laptop: where your PC is, to ask it for its key
-const pcLink = () => ({ pcUrl: peer.links().pc || null, token: peer.peerConfig()?.token || "" });
+// where the other one of the PC and the laptop is (cloudUrl: never taken for either)
+const linkTo = (name) => ({ url: peer.links()[name] || null, token: peer.peerConfig()?.token || "", cloudUrl: peer.peerConfig()?.peer });
+const pcLink = () => linkTo("pc");
+
+// What the Updates page can ask for (updateAsk).
+const UPDATE_PAGE = {
+  "GET /api/update": "status",
+  "POST /api/update": "update",
+  "POST /api/update/undo": "undo",
+  "POST /api/update/auto": "auto",
+  "GET /api/machines": "list",
+  "POST /api/machines": "with",
+  "POST /api/update/file": "file",
+  "DELETE /api/update/file": "drop",
+  "POST /api/update/file/install": "install",
+};
+// Done here: on the PC (for its own page, or the laptop's), or on a copy of its own. far: over the
+// public link, where nothing about files is offered.
+async function updateAsk(res, ask, port, { far = false } = {}) {
+  const machinesNow = async () => (keeper ? keeper.list() : { list: [], tailscale: null });
+  if (ask.what === "status") {
+    const st = await updateStatus({ recent: ask.recent === true });
+    return send(res, 200, far ? st : { ...st, canFile: true, file: await update.fileStatus() });
+  }
+  if (ask.what === "list") return send(res, 200, await machinesNow());
+  if (ask.what === "with") {
+    machines.setWanted(ask.with);
+    return send(res, 200, await machinesNow());
+  }
+  if (ask.what === "file") return send(res, 200, await update.stageFile(ask.text));
+  if (ask.what === "drop") {
+    await update.dropFile();
+    return send(res, 200, { ok: true });
+  }
+  if (ask.what === "install") return await updateDo(res, "file", { skipTests: ask.skipTests === true }, port);
+  if (["update", "undo", "auto"].includes(ask.what)) return await updateDo(res, ask.what, { skipTests: ask.skipTests === true, on: ask.on }, port);
+  return send(res, 400, { error: "Unknown update action" });
+}
+// On the laptop: the PC does it, asked over its private link with the laptop's own signature. With
+// the PC off (or on a version from before this) the page is told, and offers to do it here instead.
+async function laptopViaPc(res, ask, far) {
+  const status = ask.what === "status";
+  const here = await commitNow();
+  const link = pcLink();
+  const alone = async (why) => {
+    if (!status) return send(res, 503, { error: `${why} Nothing was changed. Press Check again: the update can then go on this laptop by itself.` });
+    const st = await updateStatus({ recent: ask.recent });
+    return send(res, 200, { ...st, ...(far ? {} : { canFile: true, file: await update.fileStatus() }), alone: why });
+  };
+  const pc = await machines.pcAnswers(link);
+  if (!pc) return alone("Your PC is off or out of reach.");
+  if (pc.direct !== 1) return alone("Your PC runs a version from before this.");
+  let r;
+  try {
+    r = await machines.askPc(ask, link, { list: 30000, with: 30000, file: 2 * 60000, status: 150000 }[ask.what] || 15 * 60000);
+  } catch {
+    return alone("Your PC stopped answering.");
+  }
+  if (r.status !== 200) return r.body?.cant ? alone(r.body.error) : send(res, r.status, { error: r.body?.error || `Your PC said ${r.status}.` });
+  const body = { ...r.body, via: "laptop" };
+  // about this laptop, not the PC: the version it runs, and its Tailscale
+  if (status) body.here = here;
+  if (status || ask.what === "list" || ask.what === "with") body.tailscale = await tailscale.state();
+  if (far) for (const k of ["canFile", "file"]) delete body[k];
+  return send(res, 200, body);
+}
 
 // What the Updates page shows. On the PC, also the cloud copy's version, so the page gives one
 // answer for both: { on: false } when it isn't answering. The app asks too as it opens (recent):
@@ -1090,6 +1158,8 @@ async function updateDo(res, action, { skipTests = false, on } = {}, port) {
   }
   const done = action === "undo" ? await update.undo() : await update.apply(undefined, { skipTests, file: action === "file" });
   if (action === "file") await update.dropFile();
+  // on the laptop, by itself while the PC is off: the PC gets it when it's back
+  if (peer.role() === "laptop" && action !== "undo") machines.passLater(done.sha);
   send(res, 200, { ok: true, ...done, restarting: true });
   update.restart(port); // and once it's up again, the cloud copy and the laptop follow
 }
@@ -1233,6 +1303,12 @@ if (isMain) {
     cloudBuild: peer.peerBuild,
     cloudWanted: () => machines.wanted().cloud,
     laptopFollow: () => keeper.followLaptop(),
+    leaveToPc: async () => {
+      if (peer.role() !== "laptop") return false;
+      if ((await machines.pcAnswers(pcLink()))?.direct === 1) return true;
+      const pc = machines.pcSaid();
+      return !pc.auto || !pc.wanted;
+    },
   });
   keeper = machines.machineKeeper({
     role: peer.role,
@@ -1244,6 +1320,7 @@ if (isMain) {
     cloudGoing: updater.cloudGoing,
     cloudLast: () => autoupdate.settings().cloud || null,
     tailscale: () => tailscale.state(),
+    pcLink,
     notify: tellSoon,
   });
   updater.start();

@@ -15,7 +15,8 @@
 //   updates and the catching up in those hours; a version you install yourself is still brought along.
 //
 // - So does your laptop, straight from the PC (lib/machines.js), in the same hours and after each
-//   update. Untick either on the Updates page and the PC leaves it alone.
+//   update. Untick either on the Updates page and the PC leaves it alone. The laptop only updates
+//   itself while the PC is off (and not when it's unticked, or the PC's switch is off).
 //
 // Only on a git copy that isn't the cloud copy (that one has no git; the PC brings it its updates).
 import { spawn } from "node:child_process";
@@ -104,6 +105,7 @@ export function autoUpdater({
   deploy = deployCloud,
   cloudWanted = () => true, // the cloud copy's tick on the Updates page
   laptopFollow = async () => null, // lib/machines.js followLaptop
+  leaveToPc = async () => false, // on the laptop: the PC is on and brings it its versions
 } = {}) {
   const say = (text, kind = "info") => {
     remember({ last: { at: now().toISOString(), text, kind } });
@@ -159,7 +161,7 @@ export function autoUpdater({
     running = true;
     try {
       if (peerRole() === "standby" || !quietNow(now()) || !settings().on) return null;
-      {
+      if (!(await leaveToPc())) {
         const st = await check();
         const skip = settings().skip;
         if (st.ok && st.canUpdate && st.latest?.sha && st.latest.sha !== skip) {

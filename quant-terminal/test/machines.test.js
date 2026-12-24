@@ -38,7 +38,7 @@ test("the laptop takes a version signed by the PC, exactly as it was sent, and n
   const took = [];
   const receive = async (v) => (took.push(v), { to: "bbbbbbb", sha: v.sha });
   let asked = 0;
-  const link = { pcUrl: "http://pc", token: "t", fetch: async (url, o) => (asked++, assert.equal(url, "http://pc/api/peer/key"), assert.equal(o.headers["x-qt-peer"], "t"), Response.json({ key: M.publicKey() })) };
+  const link = { url: "http://pc", cloudUrl: "http://cloud", token: "t", fetch: async (url, o) => (asked++, assert.equal(url, "http://pc/api/peer/key"), assert.equal(o.headers["x-qt-peer"], "t"), Response.json({ key: M.publicKey() })) };
   const good = body(NEW, OLD, bundle, M.sign(NEW, OLD, bundle));
   await M.takeFromPc(good, link, receive);
   assert.equal(took[0].sha, NEW);
@@ -66,13 +66,13 @@ test("without the PC's key yet, the laptop takes nothing, and a key of another k
   const receive = async () => assert.fail("took it");
   const rsa = crypto.generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } }).publicKey;
   for (const fetch of [async () => { throw new Error("off"); }, async () => new Response("{}", { status: 404 }), async () => Response.json({ key: rsa }), async () => Response.json({ key: "nonsense" })])
-    await assert.rejects(M.takeFromPc(b, { pcUrl: "http://pc", token: "t", fetch }, receive), (e) => e.status === 409 && /ask your PC for its key/.test(e.message));
-  await assert.rejects(M.takeFromPc(b, { pcUrl: null, token: "t" }, receive), /ask your PC for its key/);
+    await assert.rejects(M.takeFromPc(b, { url: "http://pc", token: "t", fetch }, receive), (e) => e.status === 409 && /ask your PC for its key/.test(e.message));
+  await assert.rejects(M.takeFromPc(b, { url: null, token: "t" }, receive), /ask your PC for its key/);
 });
 
 // ---------- the PC's side ----------
 // A PC with a stand-in laptop and cloud copy. order: which version is older than which.
-function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = null, cloud = OLD, running, github = false, takes = true, refuses = null, ts = "connected" } = {}) {
+function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = null, cloud = OLD, running, github = false, takes = true, refuses = null, ts = "connected", undone = null } = {}) {
   const order = [OLD, NEW, NEWER];
   const r = { mine, laptop, on, previous, cloud, running, ts, sent: [], notes: [], followed: 0, clock: Date.parse("2026-12-24T18:00:00Z"), refuses, cloudLast: null };
   r.k = M.machineKeeper({
@@ -84,6 +84,7 @@ function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = nu
     compare: async (s) => (s === r.mine ? "same" : !order.includes(s) ? "unknown" : order.indexOf(s) < order.indexOf(r.mine) ? "older" : "newer"),
     bundleFor: async (have) => ({ sha: r.mine, bundle: Buffer.from(`${have}..${r.mine}`) }),
     onGitHub: async () => github,
+    wentBackFrom: () => undone,
     cloudBuild: async () => r.cloud,
     cloudFollow: async () => (r.followed++, (r.cloud = r.mine), { ok: true }),
     cloudLast: () => r.cloudLast,
@@ -95,7 +96,7 @@ function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = nu
       if (!r.on || r.ts !== "connected") throw new Error("off");
       assert.equal(o.headers["x-qt-peer"], "tok");
       const p = url.replace("http://laptop", "");
-      if (p === "/api/peer/ping") return Response.json({ role: "laptop", build: r.laptop, ...(direct ? { direct: 1, previous: r.previous } : {}) });
+      if (p === "/api/peer/ping") return Response.json({ role: "laptop", build: r.laptop, ...(direct ? { direct: 1, previous: r.previous, passing: r.passing === true } : {}) });
       const b = JSON.parse(o.body);
       r.sent.push({ p, ...b });
       if (r.refuses) return Response.json({ error: r.refuses.error }, { status: r.refuses.status });
@@ -206,7 +207,7 @@ test("a laptop that refuses says why, once, and isn't asked again by itself for 
 });
 
 test("Go back on the PC takes the laptop back too, if it came from that version", async () => {
-  const r = rig({ mine: OLD, laptop: NEW, previous: OLD });
+  const r = rig({ mine: OLD, laptop: NEW, previous: OLD, undone: NEW });
   assert.equal((await r.row("laptop")).state, "behind");
   assert.equal((await r.k.followLaptop()).ok, true);
   assert.deepEqual(r.sent.map((s) => [s.p, s.action]), [["/api/peer/update", "undo"]]);
@@ -216,11 +217,11 @@ test("Go back on the PC takes the laptop back too, if it came from that version"
 test("a laptop that's newer, or on a version this PC never saw, isn't touched, and the list says so", async () => {
   let r = rig({ laptop: NEWER });
   assert.equal(await r.k.followLaptop(true), null);
-  assert.equal((await r.row("laptop")).state, "other");
-  assert.match((await r.row("laptop")).text, /newer version than this PC/);
+  assert.equal((await r.row("laptop")).state, "newer");
+  assert.match((await r.row("laptop")).text, /newer version than the PC/);
   r = rig({ laptop: STRANGE });
   assert.equal(await r.k.followLaptop(true), null);
-  assert.match((await r.row("laptop")).text, /this PC doesn't have/);
+  assert.match((await r.row("laptop")).text, /the PC doesn't have/);
 });
 
 test("a laptop from before this needs the version once by hand, or from GitHub when it's there", async () => {
@@ -246,10 +247,107 @@ test("Tailscale's 'confirm it's you' for the cloud copy comes with the line to r
   assert.equal((await r.row("cloud")).state, "behind", "how an older version went says nothing about this one");
 });
 
-test("only the PC brings machines along, and a new link forgets the old PC's key", async () => {
+test("only the PC brings machines along", async () => {
   const k = M.machineKeeper({ role: () => "laptop", laptopUrl: () => "http://x", current: async () => ({ sha: NEW, short: "b" }), fetch: async () => assert.fail("asked") });
   assert.equal(await k.followLaptop(true), null);
   await k.look();
   assert.deepEqual((await k.list()).list.map((x) => x.id), ["pc"]);
-  assert.match(fs.readFileSync(new URL("../scripts/laptop.js", import.meta.url), "utf8"), /forgetPcKey\(\);\n {2}await ping/);
+});
+
+// ---------- the laptop asking the PC, and passing a version on ----------
+test("the PC does what the laptop signed, and nothing else", async () => {
+  // (both sides' keys are this one copy's here)
+  const link = { url: "http://laptop", token: "t", cloudUrl: "http://cloud", fetch: async (u) => (assert.equal(u, "http://laptop/api/peer/key"), Response.json({ key: M.publicKey() })) };
+  let sent;
+  await M.askPc({ what: "with", with: { cloud: false } }, { url: "http://pc", token: "t", fetch: async (u, o) => (assert.equal(u, "http://pc/api/peer/from-laptop"), (sent = JSON.parse(o.body)), Response.json({ ok: true })) });
+  assert.deepEqual(await M.fromLaptop(sent, link), { what: "with", with: { cloud: false } });
+  const no = (b) => assert.rejects(M.fromLaptop(b, link), (e) => e.status === 403 && /doesn't know this laptop's signature/.test(e.message));
+  await no({ ...sent, payload: sent.payload.replace("false", "true") });
+  await no({ payload: sent.payload });
+  await no({ payload: { what: "with" }, signature: sent.signature });
+  await no(null);
+  // a version signed for the laptop is not a request to the PC
+  await no({ payload: "x", signature: M.sign(NEW, OLD, Buffer.from("x")) });
+});
+
+test("neither takes the cloud copy for the other, whatever address it's given", async () => {
+  const link = { url: "http://cloud", token: "t", cloudUrl: "http://cloud", fetch: async () => assert.fail("asked the cloud copy") };
+  assert.equal(await M.pcKey(link), null);
+  await assert.rejects(M.fromLaptop({ payload: "{}", signature: "" }, link), /couldn't ask this laptop for its key/);
+});
+
+test("a laptop that updated itself while the PC was off isn't sent back", async () => {
+  const r = rig({ mine: OLD, laptop: NEW, previous: OLD, undone: null });
+  assert.equal(await r.k.followLaptop(true), null);
+  assert.equal(r.sent.length, 0);
+  assert.equal((await r.row("laptop")).state, "newer");
+  r.passing = true;
+  assert.match((await r.row("laptop")).text, /gets it from the laptop within a few minutes/);
+});
+
+// The laptop's side: a PC that's off, or on some version.
+function lap({ pc = OLD, mine = NEW, direct = 1, answers = {} } = {}) {
+  const r = { pc, mine, direct, asked: [], notes: [], answers };
+  r.k = M.machineKeeper({
+    role: () => "laptop",
+    current: async () => ({ sha: r.mine, short: r.mine.slice(0, 7) }),
+    running: async () => ({ sha: r.ran || r.mine }),
+    compare: async (s) => (s === r.mine ? "same" : s === OLD ? "older" : s === NEWER ? "newer" : "unknown"),
+    bundleFor: async (have) => ({ sha: r.mine, bundle: Buffer.from(`${have}..${r.mine}`) }),
+    pcLink: () => ({ url: "http://pc", token: "t" }),
+    notify: async (t) => r.notes.push(t),
+    fetch: async (url, o) => {
+      if (!r.pc) throw new Error("off");
+      if (url.endsWith("/ping")) return Response.json({ role: "primary", build: r.pc, direct: r.direct, auto: true, wanted: true });
+      const ask = JSON.parse(JSON.parse(o.body).payload);
+      r.asked.push(ask);
+      const a = r.answers[ask.what] || { status: 200, body: { canUpdate: true } };
+      return Response.json(a.body, { status: a.status });
+    },
+  });
+  return r;
+}
+test("installed on the laptop with the PC off: the PC gets it when it's back, once", async () => {
+  const r = lap({ pc: null });
+  await r.k.look();
+  assert.equal(r.asked.length, 0, "nothing to pass on");
+  M.passLater(NEW);
+  await r.k.look();
+  assert.equal(M.passing(), true, "the PC is still off");
+  r.pc = OLD;
+  r.ran = OLD;
+  await r.k.look();
+  assert.equal(r.asked.length, 0, "not before this laptop runs it");
+  r.ran = NEW;
+  await r.k.look();
+  assert.deepEqual(r.asked.map((a) => a.what), ["file", "install"]);
+  const { sha, bundle } = (await import("../lib/update.js")).readFile(r.asked[0].text);
+  assert.deepEqual([sha, bundle.toString()], [NEW, `${OLD}..${NEW}`]);
+  assert.equal(M.passing(), false);
+  await r.k.look();
+  assert.equal(r.asked.length, 2);
+  assert.deepEqual(r.notes, []);
+});
+
+test("a PC that refuses it says why once; one that's ahead, or a laptop that went back, passes nothing on", async () => {
+  let r = lap({ answers: { install: { status: 400, body: { error: "The new version failed its own tests." } } } });
+  M.passLater(NEW);
+  assert.deepEqual(await r.k.passOn(), { ok: false, text: "The new version failed its own tests." });
+  assert.match(r.notes[0], /Your PC didn't take version bbbbbbb from your laptop: The new version failed/);
+  assert.equal(M.passing(), false);
+  r = lap({ answers: { install: { status: 409, body: { error: "An update is already running. Give it a minute." } } } });
+  M.passLater(NEW);
+  assert.equal(await r.k.passOn(), null);
+  assert.equal(M.passing(), true, "tried again in a minute");
+  for (const [pc, mine] of [[NEWER, NEW], [NEW, NEW], [OLD, OLD]]) {
+    r = lap({ pc, mine });
+    M.passLater(NEW);
+    await r.k.passOn();
+    assert.equal(r.asked.length, 0);
+    assert.equal(M.passing(), false);
+  }
+  r = lap({ direct: 0 });
+  M.passLater(NEW);
+  await r.k.passOn();
+  assert.equal(M.passing(), true, "a PC on a version from before this: when it's newer, or it takes it from GitHub");
 });

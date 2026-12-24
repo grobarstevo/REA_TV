@@ -11,11 +11,18 @@
 // A machine that's off or can't be reached waits: while one does, the PC looks for it once a minute
 // (the cloud copy every 5, as its answers are Google data), and brings it along when it's back.
 //
+// It doesn't matter which page you start from. The laptop's Updates page asks the PC to do it, as the
+// cloud copy's does, and shows the PC's list. With the PC off, the laptop installs it on itself and
+// passes the version on once the PC is back (passOn): the PC tests it, installs it and brings the
+// cloud copy along.
+//
 // What the laptop trusts: the key your copies share (peer.json) is on the cloud copy too, a server
 // on the internet, so on its own it isn't enough to put a version on the laptop. The PC signs each
 // one with a key that never leaves it (data/update-key.json); the laptop asks the PC itself for the
 // matching public key once, over the PC's own private link, and from then on takes versions with
-// that signature only. (Unlinking the laptop forgets it.)
+// that signature only. (Unlinking the laptop forgets it.) The other way it's the same: what the
+// laptop asks of the PC (a file to install, the ticks) carries the laptop's own signature. Neither
+// takes the cloud copy's address for the other's, whatever the cloud copy says.
 import crypto from "node:crypto";
 import path from "node:path";
 import * as store from "./store.js";
@@ -61,22 +68,61 @@ export function signedBy(key, { sha, have, bundle, signature }) {
   }
 }
 
-// ---------- on the laptop ----------
-// The PC's public key, asked of the PC itself (its private link) once, then kept.
-export async function pcKey({ pcUrl, token, fetch = globalThis.fetch }) {
-  const kept = doc().pcKey;
+// A request the laptop makes of the PC, as text, so what's signed is exactly what's read.
+const letter = (payload) => Buffer.from(`quant-terminal from the laptop\n${payload}`);
+
+// The other one's public key (name: "pcKey" or "laptopKey" here), asked of it on its own private
+// link once, then kept.
+async function theirKey(name, { url, token, cloudUrl, fetch = globalThis.fetch }) {
+  const kept = doc()[name];
   if (kept) return kept;
-  if (!pcUrl) return null;
+  if (!url || url === cloudUrl) return null;
   try {
-    const r = await fetch(`${pcUrl}/api/peer/key`, { headers: { "x-qt": "1", "x-qt-peer": token, "x-qt-copy": "laptop" }, signal: AbortSignal.timeout(8000) });
+    const r = await fetch(`${url}/api/peer/key`, { headers: { "x-qt": "1", "x-qt-peer": token, "x-qt-copy": name === "pcKey" ? "laptop" : "pc" }, signal: AbortSignal.timeout(8000) });
     const key = r.ok ? (await r.json()).key : null;
     if (typeof key !== "string" || crypto.createPublicKey(key).asymmetricKeyType !== "ed25519") return null;
-    save({ pcKey: key });
+    save({ [name]: key });
     return key;
   } catch {
-    return null; // an older PC, or it's off: asked again later
+    return null; // an older version there, or it's off: asked again later
   }
 }
+
+// ---------- on the laptop ----------
+export const pcKey = (link) => theirKey("pcKey", link);
+// Is the PC on, and does it take requests from the laptop? Its ping, or null.
+export async function pcAnswers({ url, token, fetch = globalThis.fetch }) {
+  if (!url) return null;
+  try {
+    const r = await fetch(`${url}/api/peer/ping`, { headers: { "x-qt": "1", "x-qt-peer": token, "x-qt-copy": "laptop" }, signal: AbortSignal.timeout(5000) });
+    const j = r.ok ? await r.json() : null;
+    if (j?.role !== "primary") return null;
+    if (j.direct === 1) {
+      const said = { auto: j.auto !== false, wanted: j.wanted !== false };
+      if (JSON.stringify(doc().pcSaid) !== JSON.stringify(said)) save({ pcSaid: said });
+    }
+    return j;
+  } catch {
+    return null;
+  }
+}
+// Your PC's switch for updates by themselves, and the laptop's tick there, as it last said them.
+export const pcSaid = () => doc().pcSaid || { auto: true, wanted: true };
+// Ask the PC for something the Updates page can do there: { status, body }. Throws if it's off.
+export async function askPc(what, { url, token, fetch = globalThis.fetch }, timeout = 30000) {
+  const payload = JSON.stringify(what);
+  const signature = crypto.sign(null, letter(payload), keys().private).toString("base64");
+  const r = await fetch(`${url}/api/peer/from-laptop`, {
+    method: "POST",
+    headers: { "x-qt": "1", "x-qt-peer": token, "x-qt-copy": "laptop", "Content-Type": "application/json" },
+    body: JSON.stringify({ payload, signature }),
+    signal: AbortSignal.timeout(timeout),
+  });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+// Installed on the laptop by you while the PC was off: the PC gets it when it's back (passOn).
+export const passLater = (sha) => save({ pass: { sha } });
+export const passing = () => !!doc().pass;
 // A version from the PC: signed by it, then in it goes. Returns what update.receive does.
 export async function takeFromPc(body, link, receive = update.receive) {
   const { sha, have, signature } = body || {};
@@ -88,6 +134,22 @@ export async function takeFromPc(body, link, receive = update.receive) {
 }
 
 // ---------- on the PC ----------
+// What the laptop asks (askPc), once it's plain that it's the laptop asking.
+export async function fromLaptop(body, link) {
+  const key = await theirKey("laptopKey", link);
+  if (!key) throw fail("Your PC couldn't ask this laptop for its key yet. Try again in a minute.", 409);
+  let ok = false;
+  try {
+    ok = typeof body?.payload === "string" && crypto.verify(null, letter(body.payload), key, Buffer.from(String(body.signature || ""), "base64"));
+  } catch {
+    /* not a signature */
+  }
+  if (!ok) throw fail("Your PC doesn't know this laptop's signature. (Set the laptop up anew? Link it again: Settings > Private links, on the PC.)", 403);
+  return JSON.parse(body.payload);
+}
+// Before a laptop is linked (anew): the PC asks it for its key again.
+export const forgetLaptopKey = () => doc().laptopKey && save({ laptopKey: undefined });
+
 // Everything it uses can be swapped in tests.
 export function machineKeeper({
   role = () => null,
@@ -98,6 +160,8 @@ export function machineKeeper({
   compare = (sha) => update.compare(sha),
   bundleFor = (have) => update.bundleFor(have),
   onGitHub = () => update.onGitHub(),
+  wentBackFrom = () => update.undone(), // the version you pressed Go back on here
+  pcLink = () => ({}), // on the laptop: { url, token, cloudUrl } of the PC
   cloudBuild = async () => undefined, // as in lib/autoupdate.js
   cloudFollow = async () => null,
   cloudGoing = () => false, // whether the cloud copy is being brought along this moment
@@ -126,7 +190,7 @@ export function machineKeeper({
       const j = await r.json();
       if (j.role !== "laptop") return { on: false };
       if (j.build) noteSeen("laptop", j.build);
-      return { on: true, sha: j.build || null, direct: j.direct === 1, previous: j.previous || null };
+      return { on: true, sha: j.build || null, direct: j.direct === 1, previous: j.previous || null, passing: j.passing === true };
     } catch {
       return { on: false };
     }
@@ -159,7 +223,8 @@ export function machineKeeper({
     };
     const how = await compare(l.sha);
     // you pressed Go back here: the laptop goes back too, if that's the version it came from
-    const back = how === "newer" && l.previous === me.sha;
+    // (not a laptop that updated itself while this PC was off: that one is ahead)
+    const back = how === "newer" && l.previous === me.sha && wentBackFrom() === l.sha;
     if (!back && how !== "older") return null; // the list says what it runs
     let r;
     try {
@@ -195,12 +260,13 @@ export function machineKeeper({
   //   same      runs this PC's version          waiting   off or out of reach: it gets it when it's back
   //   behind    on, and can be brought along    working   being brought along now
   //   failed    didn't take it (text says why)  byhand    can't take it from here yet (text says what to do)
-  //   other     runs something this PC can't move
+  //   newer     the laptop is ahead     other     it runs something this PC can't move
   async function list() {
     const me = await current();
     const ts = role() ? await tailscale() : null;
-    const out = [{ id: "pc", name: "This PC", short: me?.short || "", state: "same", text: "", want: true }];
-    if (role() !== "primary") return { list: out, tailscale: ts };
+    const out = [{ id: "pc", name: "PC", short: me?.short || "", state: "same", text: "", want: true }];
+    const ran = (await running())?.sha || null; // (after an update, the page waits until it's the new one)
+    if (role() !== "primary") return { list: out, tailscale: ts, running: ran };
     const want = wanted();
     const [l, c] = await Promise.all([laptopUrl() ? laptop() : null, cloudBuild()]);
     if (c) noteSeen("cloud", c);
@@ -212,8 +278,9 @@ export function machineKeeper({
       if (busy) return { ...r, state: "working", text: busy };
       if (how === "same") return { ...r, state: "same", text: on ? "" : "Off now." };
       if (!on) return { ...r, state: "waiting", text: cut ? "Out of reach while Tailscale is disconnected here." : `It's off${id === "laptop" ? ", or its Tailscale is" : ""}.` };
-      if (id === "laptop" && (how === "unknown" || (how === "newer" && l.previous !== me?.sha)))
-        return { ...r, state: "other", text: how === "newer" ? "Runs a newer version than this PC. Update this PC to match it." : "Runs a version this PC doesn't have. Update this PC first; if that doesn't help, tell Claude." };
+      if (id === "laptop" && how === "newer" && !(l.previous === me?.sha && wentBackFrom() === l.sha))
+        return { ...r, state: "newer", text: l.passing ? "Updated while the PC was off. The PC gets it from the laptop within a few minutes." : "Runs a newer version than the PC. The PC takes it with the next update from GitHub." };
+      if (id === "laptop" && how === "unknown") return { ...r, state: "other", text: "Runs a version the PC doesn't have. Update the PC first; if that doesn't help, tell Claude." };
       if (byhand) return { ...r, state: "byhand", text: byhand };
       if (id === "cloud" && cut) return { ...r, state: "waiting", text: "Out of reach while Tailscale is disconnected here." };
       if (last && !last.ok && last.sha === me?.sha)
@@ -225,7 +292,38 @@ export function machineKeeper({
       out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: going && step, last: doc().laptop, byhand }));
     }
     out.push(await row("cloud", "Cloud copy (public link)", c !== undefined, c || seen.cloud, { busy: cloudGoing() ? "getting it (a minute or two)" : "", last: cloudLast() }));
-    return { list: out, tailscale: ts };
+    return { list: out, tailscale: ts, running: ran };
+  }
+
+  // On the laptop: the version you installed here while the PC was off, to the PC now that it's back.
+  async function passOn() {
+    const pass = doc().pass;
+    if (!pass) return null;
+    const me = await current();
+    const ran = await running();
+    if (!me || (ran?.sha && ran.sha !== me.sha)) return null; // not started on it yet
+    const done = (text = "") => {
+      save({ pass: undefined });
+      return { ok: !text, text };
+    };
+    if (me.sha !== pass.sha) return done(); // it didn't start here, you went back, or the PC moved it on
+    const link = { fetch, ...pcLink() };
+    const pc = await pcAnswers(link);
+    if (!pc || pc.direct !== 1 || !pc.build) return null; // off, or on a version from before this
+    if ((await compare(pc.build)) !== "older") return done();
+    let r;
+    try {
+      r = await askPc({ what: "file", text: update.fileText(await bundleFor(pc.build)) }, link, 2 * 60000);
+      if (r.status === 200 && r.body.canUpdate) r = await askPc({ what: "install" }, link, 15 * 60000);
+      else if (r.status === 200) r = { status: 409, body: { error: r.body.reason } };
+    } catch {
+      return null; // it went off again: next time
+    }
+    if (r.status === 200) return done();
+    if (/already running/i.test(r.body.error || "")) return null;
+    const text = r.body.error || `it answered ${r.status}.`;
+    await notify(`Your PC didn't take version ${me.short} from your laptop: ${text}`).catch(() => {});
+    return done(text);
   }
 
   // Bring every ticked machine along now ("Update now" with nothing newer to install here).
@@ -241,6 +339,7 @@ export function machineKeeper({
   // One look at the machines that were off, or out of reach, when this PC's version changed.
   let was = { laptop: null, cloud: null, cut: false, n: 0 };
   async function look() {
+    if (role() === "laptop") return void (await passOn());
     if (role() !== "primary") return;
     const me = await current();
     if (!me) return;
@@ -276,6 +375,7 @@ export function machineKeeper({
     followLaptop,
     bringAll,
     look,
+    passOn,
     start() {
       const loop = () => {
         timer = setTimeout(() => look().catch(() => {}).finally(loop), WATCH_MS);

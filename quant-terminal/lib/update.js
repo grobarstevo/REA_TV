@@ -472,6 +472,9 @@ export function readFile(text) {
   return { sha, bundle: Buffer.from(b64, "base64") };
 }
 
+// The same, made here from a bundle: how the laptop hands your PC a version (lib/machines.js).
+export const fileText = ({ sha, bundle }) => `const SHA = "${sha}";\nconst BUNDLE = "${bundle.toString("base64")}";\n`;
+
 // Take a version's changes from a bundle into this copy's git (nothing here changes yet) under a
 // name of its own, so git keeps them. The bundle has to hold exactly the version it says.
 async function takeBundle(root, { sha, bundle }, ref) {
@@ -531,6 +534,8 @@ export async function fileStatus(root = ROOT) {
 
 // The version Go back would put back, or null.
 export const previous = () => (store.read("update", {}) || {}).previous || null;
+// The version you went back from here (Go back), or null.
+export const undone = () => (store.read("update", {}) || {}).undone || null;
 
 // How another of your machines' version stands to this one's: "same", "older" (it can be brought
 // here), "newer", or "unknown" (this computer has never seen it, or they've gone separate ways).

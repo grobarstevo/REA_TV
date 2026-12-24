@@ -262,6 +262,26 @@ test("files pulled by hand that don't load: it keeps running and says why, once"
   assert.equal(r.notes.length, 1);
 });
 
+test("the laptop leaves updating to the PC while it's on", async () => {
+  let pcOn = true;
+  let applied = 0;
+  const u = A.autoUpdater({
+    now: () => at(MON_510PM),
+    check: async () => ({ ok: true, canUpdate: true, latest: { sha: "c".repeat(40), short: "ccccccc" } }),
+    apply: async () => (applied++, { sha: "c".repeat(40), tests: 1, commits: [] }),
+    current: async () => ({ sha: "b".repeat(40), short: "bbbbbbb" }),
+    restart: () => {},
+    peerRole: () => "laptop",
+    notify: async () => {},
+    leaveToPc: async () => pcOn,
+  });
+  assert.equal(await u.tick(), null);
+  assert.equal(applied, 0);
+  pcOn = false;
+  assert.equal(await u.tick(), "updated");
+  assert.equal(applied, 1);
+});
+
 // ---------- the ticks on the Updates page ----------
 test("the cloud copy unticked is left alone, one copy goes at a time, and never a version not started here yet", async () => {
   let wanted = false;

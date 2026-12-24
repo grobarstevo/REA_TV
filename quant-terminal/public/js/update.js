@@ -1,8 +1,9 @@
 // Settings > Updates, the same on every device and link: what's running, what's new on GitHub, and
 // a button to update to it (or go back one version). Your PC does it (it has the git copy), then
 // brings the machines you ticked to the same version: the laptop and the cloud copy (the public
-// link). Opened on the cloud copy, the page's requests go to the PC. After either, this page waits
-// for the new version to answer here, and for each machine, before saying it's done.
+// link). Opened on the laptop or the cloud copy, the page's requests go to the PC. After either, this
+// page waits for the new version to answer here, and for each machine, before saying it's done. With
+// the PC off, the laptop's page does it on the laptop, which passes it to the PC when that's back.
 //
 // On your private links there's more: an update from a file instead of GitHub, the ticks, and
 // Reconnect for when Tailscale is off on the PC (then nothing else can be reached). Also the switch
@@ -75,8 +76,8 @@
 
   // ---------- Tailscale's connection ----------
   let hasOthers = false; // your PC, which has other machines to bring along
-  function showCut(ts, viaCloud) {
-    const cut = !!ts && ts.state !== "connected" && !viaCloud;
+  function showCut(ts) {
+    const cut = !!ts && ts.state !== "connected" && via() !== "cloud";
     $("cutCard").hidden = !cut;
     if (!cut) return;
     $("cutWhy").textContent = `${ts.text} Until it's connected, your phone can't open this computer's private link (PRI), and ${hasOthers ? "updates can't reach your other machines" : "your PC can't bring it updates"}.`;
@@ -97,7 +98,8 @@
   };
 
   // ---------- your machines ----------
-  const LABEL = { same: ["Up to date", "good"], behind: ["Older version", "wait"], working: ["Updating…", "wait"], waiting: ["Waiting", "wait"], failed: ["Didn't take it", "bad"], byhand: ["Once by hand", "wait"], other: ["Another version", "bad"] };
+  const via = () => last?.via; // "cloud", "laptop", or nothing on the PC (or a computer of its own)
+  const LABEL = { same: ["Up to date", "good"], behind: ["Older version", "wait"], working: ["Updating…", "wait"], waiting: ["Waiting", "wait"], failed: ["Didn't take it", "bad"], byhand: ["Once by hand", "wait"], newer: ["Newer version", "wait"], other: ["Another version", "bad"] };
   const nameOf = (m) => (m.id === "laptop" ? "laptop" : m.id === "cloud" ? "cloud copy" : "PC");
   const both = (list) => list.map((m) => `your ${nameOf(m)}`).join(" and ");
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -114,7 +116,7 @@
         const why = m.id === "pc" ? "Goes first: the others get the version it runs." : `${m.text || ""}${m.state === "waiting" && m.want ? " It gets this version when it's back." : ""}`.trim();
         return `<label class="machine${still ? " still notick" : m.id === "pc" ? " still" : ""}">
           ${still ? "" : `<input type="checkbox" data-id="${m.id}"${m.want ? " checked" : ""}${m.id === "pc" ? " disabled" : ""}>`}
-          <span class="who">${esc(m.id === "pc" && last?.via === "cloud" ? "Your PC" : m.name)}<span class="ver">${m.short ? esc(m.short) : "version not known yet"}</span></span>
+          <span class="who">${esc(m.name)}<span class="ver">${m.short ? esc(m.short) : "version not known yet"}</span></span>
           <span class="state ${kind}">${text}</span>
           ${why ? `<span class="why">${esc(why)}</span>` : ""}
         </label>`;
@@ -139,7 +141,8 @@
 
   // Watches the ticked machines until each has this version, or says why not. (A failed line from
   // before a new try stands for a few seconds: it's not counted at first.) Resolves [text, kind].
-  async function settle(done, tail = "") {
+  // sha: on the laptop's page, the version the PC is restarting on: waits for that first.
+  async function settle(done, tail = "", sha = "") {
     const t0 = Date.now();
     const until = t0 + 9 * 60000;
     let ts = null;
@@ -148,6 +151,11 @@
       if (r) {
         showMachines(r.list);
         showCut((ts = r.tailscale));
+        if (sha && r.running && r.running !== sha) {
+          if (!sha.startsWith(machines[0]?.short || "-")) return [`The new version (${sha.slice(0, 7)}) didn't start on your PC, so it went back to ${machines[0]?.short || "the one before"} and that's running. Nothing was lost.`, "bad"];
+          await sleep(2000);
+          continue; // not restarted yet
+        }
         const open = ticked("behind", "working", ...(Date.now() - t0 < 12000 ? ["failed"] : []));
         if (!open.length) break;
         say(`${done} Now ${both(open)}: the list shows how far…`);
@@ -185,12 +193,12 @@
     }
     last = st;
     const viaCloud = st.via === "cloud";
-    // what this link runs: on the cloud copy, its own version (the PC's is in st.current)
-    showNow(viaCloud ? st.here || st.current : st.current);
-    showAuto(st.auto);
+    // what this link runs: on the cloud copy and the laptop, their own version (the PC's is in st.current)
+    showNow(st.via ? st.here || st.current : st.current);
+    showAuto(st.alone ? null : st.auto); // (that switch is the PC's)
     showAddon(st.addon);
     hasOthers = !!st.machines;
-    showCut(st.tailscale, viaCloud);
+    showCut(st.tailscale);
     showMachines(st.machines, { still: viaCloud || !st.canFile });
     $("nowWhen").textContent += st.lastNote ? ` · Last restart ${when(st.lastNote.at)}: ${st.lastNote.text}` : "";
     $("back").hidden = !st.previous;
@@ -207,6 +215,10 @@
   // Whether a file's version is waiting to go in (it goes before GitHub's: you chose it)
   const fromFile = () => (last?.file?.ok && last.file.canUpdate ? last.file : null);
 
+  // On the laptop's page with the PC off: what that means for an update from here.
+  const later = () => (last?.alone ? ` ${last.alone} It gets the update when it's back on, then brings your cloud copy along.` : "");
+  const alone = () => (last?.alone ? ` ${last.alone} You can still update from here: it goes on your laptop now, and your PC gets it when it's back on.` : "");
+
   // What to say, and which buttons to offer, from the last answer and the ticks
   function decide() {
     const st = last;
@@ -219,20 +231,21 @@
       $("anyway").hidden = !f.testsFailed;
       const others = ticked("same", "behind", "failed", "waiting", "working");
       if (f.testsFailed) return say(`${f.testsFailed} Update now tries again. If you know why, you can install it anyway: it still has to start, or it goes back by itself.`, "bad");
-      return say(`Ready to install from your file. Update now puts it on this ${last.machines ? "PC" : "computer"}${others.length ? `, then on ${both(others)}` : ""}.`, "wait");
+      return say(`Ready to install from your file. Update now puts it on ${st.alone ? "your laptop" : st.machines ? "your PC" : "this computer"}${others.length ? `, then on ${both(others)}` : ""}.${later()}`, "wait");
     }
     // the others first when this one has nothing newer to take
     const go = ticked("behind", "failed");
     const waiting = ticked("waiting");
     if (go.length && !(st.ok && st.canUpdate)) $("go").hidden = false;
-    if (!st.ok) return say(`${st.reason || "GitHub couldn't be asked."}${go.length ? ` ${cap(both(go))} can still be brought to this PC's version: press Update now.` : ""}`, "bad");
+    if (!st.ok) return say(`${st.reason || "GitHub couldn't be asked."}${go.length ? ` ${cap(both(go))} can still be brought to your PC's version: press Update now.` : ""}${alone()}`, "bad");
     if (st.behind) newest(`New on GitHub · ${st.behind} change${st.behind === 1 ? "" : "s"}${st.latest?.date ? ` · ${when(st.latest.date)}` : ""}`, st.commits, st.behind);
     if (st.reason) return say(st.reason, "bad");
     if (!st.behind && !viaCloud && st.machines) {
-      if (go.length) return say(`${cap(both(go))} ${verb(go, "runs", "run")} another version than this PC. Update now brings ${verb(go, "it", "them")} to this one (${verb(go, "it restarts", "they restart")} for a moment).`, "wait");
-      if (waiting.length) return say(`This PC is up to date. ${cap(both(waiting))} ${verb(waiting, "gets", "get")} this version when ${verb(waiting, "it's", "they're")} back.`, "wait");
-      if (ticked("working").length) return say(`This PC is up to date, and is bringing ${both(ticked("working"))} along.`, "wait");
-      if (ticked("byhand", "other").length) return say("This PC is up to date. Your laptop isn't yet: see the list.", "wait");
+      if (go.length) return say(`${cap(both(go))} ${verb(go, "runs", "run")} another version than your PC. Update now brings ${verb(go, "it", "them")} to that one (${verb(go, "it restarts", "they restart")} for a moment).`, "wait");
+      if (waiting.length) return say(`Your PC is up to date. ${cap(both(waiting))} ${verb(waiting, "gets", "get")} this version when ${verb(waiting, "it's", "they're")} back.`, "wait");
+      if (ticked("working").length) return say(`Your PC is up to date, and is bringing ${both(ticked("working"))} along.`, "wait");
+      if (ticked("newer").length) return say(`${cap(both(ticked("newer")))} runs a newer version than your PC: see the list.`, "wait");
+      if (ticked("byhand", "other").length) return say("Your PC is up to date. Your laptop isn't yet: see the list.", "wait");
       return say("You're up to date.", "good");
     }
     // the public link: one version there and on your PC
@@ -247,11 +260,11 @@
         "wait",
       );
     }
-    if (!st.behind) return say("You're up to date.", "good");
+    if (!st.behind) return say(st.alone ? `Your laptop is up to date.${alone()}` : "You're up to date.", st.alone ? "wait" : "good");
     $("anyway").hidden = !st.testsFailed;
     $("go").hidden = false;
     if (st.testsFailed) return say(`${st.testsFailed} Update now tries again. If you know why (say, a test that only fails on your PC), you can install it anyway: it still has to start, or it goes back by itself.`, "bad");
-    say(st.auto?.on && !st.auto.quietNow ? `A new version is waiting. It installs by itself ${soon(st.auto.next)} (your time), or press Update now.` : "A new version is ready. Press Update now.", "wait");
+    say(st.auto?.on && !st.auto.quietNow && !st.alone ? `A new version is waiting. It installs by itself ${soon(st.auto.next)} (your time), or press Update now.` : `A new version is ready. Press Update now.${later()}`, "wait");
   }
 
   // After a restart: wait until the PC answers as a new start, and say which version it's on.
@@ -287,11 +300,14 @@
     say(busyText);
     let result = null;
     const viaCloud = last?.via === "cloud";
+    const viaLaptop = last?.via === "laptop";
     const many = !!last?.machines;
+    const byItself = !!last?.alone; // the PC is off: on this laptop only, for now
+    if (byItself) path += `${path.includes("?") ? "&" : "?"}here=1`;
     try {
       const before = (await api("/api/health").catch(() => ({}))).started;
       const r = await api(path, "POST");
-      if (r.cloudOnly && !viaCloud) result = await settle(`This PC runs ${r.to}.`);
+      if (r.cloudOnly && !viaCloud) result = await settle(`Your PC runs ${r.to}.`);
       else if (r.cloudOnly) {
         // nothing new on GitHub: this link is brought to the version the PC runs
         const here = !r.bringing || r.bringing.includes("cloud");
@@ -299,6 +315,13 @@
         const ok = !here || (await linkOn(r.sha, 300000));
         await load().catch(() => {});
         result = ok ? [here ? `This link runs ${r.to} now. Reload the charts to see what's new.` : "Your PC brings your laptop along by itself. The list on your PC's own link shows how it's doing.", "good"] : ["It's taking longer than it should. On your PC's own link, the list on this page says why if the cloud copy didn't take it.", "bad"];
+      } else if (viaLaptop) {
+        // the PC restarts on it, then brings this laptop along (this page waits through both)
+        say("Your PC is restarting on it…");
+        result = await settle(doneText(r), tail, r.sha);
+        const was = machines;
+        await load().catch(() => {});
+        if (!machines.length) showMachines(was);
       } else if (viaCloud) {
         // the PC restarts on it, then brings this link along
         say("Your PC is restarting on it, then this link follows (a few minutes)…");
@@ -310,7 +333,7 @@
         const h = await restarted(before);
         await load().catch(() => {});
         if (!h) result = ["Quant Terminal hasn't come back yet. If the new version won't start, it goes back to the one before by itself. Try Check again in a minute.", "bad"];
-        else if (h.commit && r.sha.startsWith(h.commit)) result = many && ticked("behind", "working", "failed", "waiting").length ? await settle(doneText(r), tail) : [`${doneText(r)} ${tail}`, "good"];
+        else if (h.commit && r.sha.startsWith(h.commit)) result = many && ticked("behind", "working", "failed", "waiting").length ? await settle(doneText(r), tail) : [`${doneText(r)}${byItself && !path.includes("undo") ? " Your PC gets it when it's back on." : ""} ${tail}`, "good"];
         else result = [`The new version (${r.to}) didn't start, so it went back to ${h.commit || "the one before"} and that's running. Nothing was lost.`, "bad"];
       }
     } catch (e) {
@@ -332,12 +355,13 @@
     run(`${route()}?skipTests=1`, "Getting the new version and checking it starts…", (r) => `Updated to ${r.to} (without its tests).`, RELOAD);
   };
   $("back").onclick = () => {
-    if (!confirm("Go back to the version before the last update? Quant Terminal restarts for a moment, on your PC and then on the machines you ticked.")) return;
+    if (!confirm(last?.alone ? "Go back to the version before the last update, on your laptop only? Your PC brings it to the PC's version again when it's back on." : "Go back to the version before the last update? Quant Terminal restarts for a moment, on your PC and then on the machines you ticked.")) return;
     run("/api/update/undo", "Going back…", (r) => `Back on ${r.to}.`, "Reload the charts to see it.");
   };
   $("again").onclick = load;
 
   // ---------- an update from a file ----------
+  const here = () => (last?.alone ? "?here=1" : "");
   $("file").onchange = async () => {
     const f = $("file").files[0];
     $("file").value = ""; // so the same file can be chosen again
@@ -346,7 +370,7 @@
     busy(true);
     say("Reading the file…");
     try {
-      const r = await api("/api/update/file", "POST", { text: await f.text() });
+      const r = await api(`/api/update/file${here()}`, "POST", { text: await f.text() });
       last = { ...last, file: r };
       if (r.canUpdate) decide();
       else say(r.reason, /already runs/.test(r.reason) ? "good" : "bad");
@@ -356,7 +380,7 @@
     busy(false);
   };
   $("drop").onclick = async () => {
-    await api("/api/update/file", "DELETE").catch(() => {});
+    await api(`/api/update/file${here()}`, "DELETE").catch(() => {});
     last = { ...last, file: null };
     decide();
   };

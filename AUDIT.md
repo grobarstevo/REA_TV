@@ -45,15 +45,18 @@ Asked for after an update by file took an evening: a wrong window, a wrong Windo
 1. **Settings > Updates lists the PC, the laptop and the cloud copy**, with a tick, a version and a state each. One press: the PC tests the version once, installs it, then brings the ticked ones along. The laptop now gets it from the PC directly, not only from GitHub.
 2. **Install from a file** on the page, for the same machines. The file is only read, never run.
 3. **A machine that's off waits** and gets the version when it's back; so do both when Tailscale was disconnected on the PC.
-4. **Tailscale disconnected** is said on the page and as the app opens, with **Reconnect**.
+4. **Any device can start it.** The laptop's page asks the PC (signed with the laptop's own key), as the public link does. With the PC off, the laptop updates itself and hands the version to the PC when it's back.
+5. **Tailscale disconnected** is said on the page and as the app opens, with **Reconnect**.
 
-**Safety.** The key the three copies share is on the cloud server too, so it isn't enough to put code on the laptop: each version is signed (Ed25519) by a key that stays on the PC, and the laptop asks the PC itself for the public half, once. Files, ticks and Reconnect are refused over the public link and for people let in. Every machine still goes back by itself if a version won't start.
+**Safety.** The key the three copies share is on the cloud server too, so it isn't enough to put code on the PC or the laptop: what they send each other is signed (Ed25519) by a key that stays on the sender, and each asks the other itself for the public half, once, never the cloud copy. Files, ticks and Reconnect are refused over the public link and for people let in. Every machine still goes back by itself if a version won't start.
 
 **Found and fixed on the way**
 - *Update now* that failed said only "Something went wrong on the PC", not why (a failed test, say). The reason comes through now.
+- The first file (e4267f2) was refused by the PC on 24 Dec: one of its new tests compared text in a way that fails with Windows line endings. The app was fine and nothing changed on the PC. The full suite now also runs on a copy with Windows line endings before a file goes out.
+- In that same version, a laptop that updated itself while the PC was off would have been sent back to the PC's older version. Now only Go back, pressed on the PC, does that.
 - In the seconds between installing a version and restarting on it, the PC could have sent the others a version it hadn't started on yet. Only a version the PC runs goes further.
 
-**Checked**: 684 tests and 13 screens pass. Three stand-in machines with the real page in a browser: file to all three, laptop off and back, a refused cloud copy, a version that won't start, Go back, Tailscale off and Reconnect, forged and public-link requests. **Not checked**: real Windows, the real laptop, the real cloud copy and real Tailscale with this version.
+**Checked**: 691 tests (on Windows line endings and Node 24 too) and 13 screens pass. Three stand-in machines with the real page in a browser: file to all three from the PC's page and from the laptop's, the PC off and back, a phone-sized page, laptop off and back, a refused cloud copy, a version that won't start, Go back, Tailscale off and Reconnect, forged and public-link requests. **Not checked**: real Windows, the real laptop, the real cloud copy and real Tailscale with this version.
 
 ## Trades off the charts, and a clearer replay, 23 Dec 2026 (night)
 

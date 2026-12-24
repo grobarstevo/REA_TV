@@ -157,6 +157,8 @@ test("the link code comes from the PC, never over the public link", async () => 
 
 test("linked, the laptop takes the PC's workspace and sign-ins, whatever it had", async () => {
   // it shared its NinjaTrader with a QTNT- code before: linking turns that off, it isn't needed
+  // and it knew another PC's key: linking asks the PC it's linked with now
+  fs.writeFileSync(path.join(laptopDir, "machines.json"), JSON.stringify({ pcKey: "another PC's" }));
   fs.writeFileSync(path.join(laptopDir, "share-ninjatrader.json"), JSON.stringify({ token: "s".repeat(43), port: 8790 }));
   const r = spawnSync(process.execPath, [path.join(root, "scripts", "laptop.js"), "link", code], { env: env(laptopDir, laptopPort), encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -166,6 +168,7 @@ test("linked, the laptop takes the PC's workspace and sign-ins, whatever it had"
   assert.match(r.stdout, /Turned off the old NinjaTrader sharing/);
   assert.equal(fs.existsSync(path.join(laptopDir, "share-ninjatrader.json")), false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "peer.json"), "utf8")).role, "laptop");
+  assert.notEqual(JSON.parse(fs.readFileSync(path.join(laptopDir, "machines.json"), "utf8")).pcKey, "another PC's");
   assert.equal((await get(...LAPTOP, "/api/state")).activeView, "NQ from the PC");
   const signIn = (password) =>
     fetch(`${url(laptopPort)}/api/login`, { method: "POST", headers: { "x-qt": "1", "Content-Type": "application/json", ...TAILNET }, body: JSON.stringify({ name: "Stevo", password }) });
@@ -247,6 +250,39 @@ test("the laptop takes a version from the PC only: the key all three share isn't
   assert.equal(signed[0], 400);
   assert.match(signed[1], /couldn't be read/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "machines.json"), "utf8")).pcKey, key, "the PC's key, kept");
+});
+
+test("the laptop's Updates page is the PC's: the same list, ticks and files, asked with the laptop's own key", async () => {
+  const st = await get(...LAPTOP, "/api/update");
+  assert.equal(st.via, "laptop");
+  assert.equal(st.canFile, true);
+  assert.deepEqual(st.machines.map((m) => m.id), ["pc", "laptop", "cloud"]);
+  assert.ok(st.here?.sha, "and the version this laptop runs");
+  // a tick on the laptop's page is the PC's
+  const r = await get(...LAPTOP, "/api/machines", { method: "POST", body: { with: { cloud: false } } });
+  assert.equal(r.list.find((m) => m.id === "cloud").want, false);
+  assert.equal((await get(...PC, "/api/machines")).list.find((m) => m.id === "cloud").want, false);
+  await get(...LAPTOP, "/api/machines", { method: "POST", body: { with: { cloud: true } } });
+  // a file goes to the PC, and what the PC says about it comes back
+  const bad = await req(...LAPTOP, "/api/update/file", { method: "POST", body: { text: "hello" } });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /isn't a Quant Terminal update file/);
+  assert.equal((await (await req(...LAPTOP, "/api/update/file/install", { method: "POST", body: {} })).json()).error, "Choose an update file first.");
+  // over the public link, no files or ticks there either
+  const far = { headers: FUNNEL, method: "POST", body: { with: { cloud: false } } };
+  assert.ok([401, 403].includes((await fetch(`${url(laptopPort)}/api/machines`, { ...far, headers: { "x-qt": "1", "Content-Type": "application/json", ...FUNNEL }, body: "{}" })).status));
+  // the key all three share isn't enough to ask the PC, and the cloud copy can't at all
+  const asIfLaptop = { "x-qt-peer": token, "x-qt-copy": "laptop" };
+  const payload = JSON.stringify({ what: "with", with: { laptop: false } });
+  const forged = crypto.sign(null, Buffer.from(`quant-terminal from the laptop\n${payload}`), crypto.generateKeyPairSync("ed25519").privateKey).toString("base64");
+  const no = await req(...PC, "/api/peer/from-laptop", { method: "POST", headers: asIfLaptop, body: { payload, signature: forged } });
+  assert.equal(no.status, 403);
+  const mine = JSON.parse(fs.readFileSync(path.join(laptopDir, "update-key.json"), "utf8")).private;
+  const signature = crypto.sign(null, Buffer.from(`quant-terminal from the laptop\n${payload}`), mine).toString("base64");
+  assert.equal((await req(...PC, "/api/peer/from-laptop", { method: "POST", headers: { ...asIfLaptop, ...FUNNEL }, body: { payload, signature } })).status, 403, "never over the public link");
+  assert.equal((await req(...CLOUD, "/api/peer/from-laptop", { method: "POST", headers: asIfLaptop, body: { payload, signature } })).status, 403);
+  assert.equal((await get(...PC, "/api/machines")).list.find((m) => m.id === "laptop").want, true);
+  assert.equal((await req(...CLOUD, "/api/machines", { method: "POST", body: { with: {} } })).status, 409);
 });
 
 test("the laptop never runs alerts: the PC or the cloud copy sends them", async () => {
