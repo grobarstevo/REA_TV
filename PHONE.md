@@ -89,6 +89,8 @@ Settings > **Updates** (only on my own sign-in). The same page on every device a
 
 **It doesn't matter which device I start from.** The laptop's page and the public link both ask the PC to do it, so the PC, the laptop and the cloud copy all get it. If the PC is off, the laptop's page still works: the update goes on the laptop at once, and the PC gets it from the laptop when it's back on, then brings the cloud copy along. The public link needs the PC on.
 
+**Which version is newer?** The one with the higher number: each update adds one (Version 120, then 121). My phone's number is next to **Updates** in its menu. The phone has no version of its own: it shows the one the PC, the laptop or the cloud copy runs.
+
 **Your machines** on that page lists the PC, the laptop and the cloud copy, each with its version and how it's doing. On my private links (PRI) it also has:
 
 - **A tick for each machine.** Update now brings the ticked ones along; an unticked one is left as it is. The PC always goes first: it tests the new version once, and the others get the version it runs. The laptop gets it straight from the PC over Tailscale, not from GitHub.

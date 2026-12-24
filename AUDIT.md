@@ -38,6 +38,13 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Plain version numbers, 24 Dec 2026
+
+Versions were named by random codes (4c0b036, 3db6529), so nobody could tell which was newer. Each now has a number: how many changes led up to it (`numberOf` in `lib/update.js`). A newer version always has a higher one, every computer works out the same, and nobody has to raise it. The first with numbers is 120; the one before it was 119.
+
+- Shown on the Updates page (big, with the code small beside the date), for each machine, in the phone's menu next to **Updates**, in Settings, in messages to Discord, and in the update file's name (`quant-update-120.mjs`).
+- **The Updates page on a phone could show a version from before**, because the phone keeps the page as it was. It now looks again when you come back to it.
+
 ## The laptop's link repairs itself, and the list follows live, 24 Dec 2026
 
 - **The private link of a linked PC or laptop puts itself right** (`linkKeeper` in `lib/tailscale.js`): looked at 5 seconds after Quant Terminal starts, then every two minutes. Tailscale had forgotten it, it goes to a port Quant Terminal isn't on any more, or the computer was renamed in Tailscale: it's set again, as `remote.js setup` does. Left alone: a link that works, another app's port or a folder you share on that address, another Quant Terminal answering at that port, a public link, a link you turned off (`remote.js off`), and Tailscale while disconnected. A copy with a data folder of its own (all the tests) never touches it. It can't help while Quant Terminal is closed on the laptop.

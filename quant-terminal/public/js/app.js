@@ -467,6 +467,7 @@ class App {
         setTimeout(() => location.reload(), 1500);
       }
       this.build ||= s.build;
+      this.number = s.number || null; // the version's plain number (Settings, the phone's menu)
     }
     // the cloud copy has no NinjaTrader of its own: with none of yours answering, it's just "off"
     const state = s.guest ? "guest" : !s.setUp && !s.standby ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
@@ -1781,7 +1782,7 @@ class App {
       ? `<h4>People</h4><p class="hint-text">Let someone else use this Quant Terminal from their phone or computer, with their own views, drawings, watchlists and alerts. They see futures about 10 minutes delayed and no order book: your live data stays yours. ${me.signInNeeded ? "" : "Once you add someone, every device signs in once. "}<button class="btn small" id="sPeople" type="button">People and sign-in…</button></p>`
       : "";
     const updates = owner
-      ? `<h4>Updates</h4><p class="hint-text">Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
+      ? `<h4>Updates</h4><p class="hint-text">${this.number ? `<b>You're on version ${this.number}.</b> ` : ""}Get the newest Quant Terminal from GitHub, from here or your phone, while the PC is on. <a class="btn small" href="/update.html">Check for updates…</a></p>
         <h4>Live data</h4><p class="hint-text">Futures are live on every device and link (the public link too) while NinjaTrader is logged in on your PC, or on your laptop once it's linked (below); with neither, they're about 10 minutes delayed.</p>
         <h4>Private links</h4><p class="hint-text">Your devices open your PC's own link (PRI on the bridge button) while it's on, and the public link (PUB) while it's off. Link your laptop and it works the same way: a private link of its own, for when the PC is off, and the PC and the laptop each live from either one's NinjaTrader. <button class="btn small" id="sLaptopLink" type="button">Your laptop as a private link…</button></p>`
       : "";

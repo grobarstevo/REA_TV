@@ -102,7 +102,7 @@ if (prev) {
     execFileSync(process.env.QT_GIT || "git", ["reset", "--keep", "--quiet", prev], { cwd: root, windowsHide: true });
     // not offered again: the Updates page waits for a fixed version on GitHub
     fs.writeFileSync(updFile, JSON.stringify({ previous: null, failed: upd.to || null, at: new Date().toISOString() }, null, 2));
-    note(`The new version didn't start, so this PC went back to ${prev.slice(0, 7)}.`);
+    note(`The new version didn't start, so this PC went back to the version before.`);
   } catch (e) {
     note(`The new version didn't start, and going back failed: ${e.message}`);
   }

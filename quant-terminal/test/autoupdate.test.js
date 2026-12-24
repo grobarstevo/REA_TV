@@ -81,7 +81,7 @@ test("during the break it installs the new version and restarts; the new one say
   assert.equal(r.notes.length, 0, "nothing said until the new version is running");
   // ...the new version starts
   const text = await rig({ mine: "b".repeat(40) }).u.afterRestart();
-  assert.match(text, /updated itself to bbbbbbb \(all 412 tests passed\) and it's running\. New: Faster charts; Laptop link/);
+  assert.match(text, /updated itself to version bbbbbbb \(all 412 tests passed\) and it's running\. New: Faster charts; Laptop link/);
   assert.equal(A.settings().pending, null, "said once");
   assert.equal(A.status().last.kind, "good");
 });
@@ -91,7 +91,7 @@ test("if the new version wouldn't start, the one before (back by itself) says so
   await rig().u.tick();
   const back = rig({ mine: "a".repeat(40) });
   const text = await back.u.afterRestart();
-  assert.match(text, /didn't start, so it went back to aaaaaaa/);
+  assert.match(text, /didn't start, so it went back to version aaaaaaa/);
   assert.deepEqual(back.notes, [text]);
 });
 
@@ -116,7 +116,7 @@ test("a version that failed is said once and left alone until a newer one comes"
   reset();
   const r = rig({ applyFails: "The new version failed its own tests, so nothing changed: two is two." });
   assert.equal(await r.u.tick(), "failed");
-  assert.match(r.notes[0], /didn't update itself to bbbbbbb: The new version failed its own tests.*It tries again when a newer version is on GitHub/);
+  assert.match(r.notes[0], /didn't update itself to version bbbbbbb: The new version failed its own tests.*It tries again when a newer version is on GitHub/);
   assert.equal(await r.u.tick(), null);
   assert.equal(r.applied, 1, "not tried again");
   assert.equal(r.notes.length, 1, "not said again");
@@ -246,7 +246,7 @@ test("files pulled by hand under the running copy: it restarts onto them at the 
   assert.deepEqual([r.checks, r.restarts, r.updates], [1, 1, 0]);
   // the new process, running the files here
   const after = A.autoUpdater({ current: async () => ({ sha: "d".repeat(40), short: "ddddddd" }), notify: async (t) => r.notes.push(t) });
-  assert.match(await after.afterRestart(), /restarted itself to run the version already on this PC \(ddddddd\)/);
+  assert.match(await after.afterRestart(), /restarted itself to run the version already on this PC \(version ddddddd\)/);
   assert.equal(r.notes.length, 1);
   // tried once per version: no loop if it comes back up on the old one somehow
   assert.equal(await pulledByHand().u.tick(), null);
@@ -257,7 +257,7 @@ test("files pulled by hand that don't load: it keeps running and says why, once"
   const r = pulledByHand({ checkFails: "The new version didn't pass its start-up check, so nothing changed: SyntaxError" });
   assert.equal(await r.u.tick(), "failed");
   assert.equal(r.restarts, 0);
-  assert.match(r.notes[0], /files on this PC changed to ddddddd, but it kept running the version before: .*SyntaxError/);
+  assert.match(r.notes[0], /files on this PC changed to version ddddddd, but it kept running the version before: .*SyntaxError/);
   assert.equal(await r.u.tick(), null, "said once");
   assert.equal(r.notes.length, 1);
 });

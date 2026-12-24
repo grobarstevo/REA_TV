@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { numberOf } from "../lib/update.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -34,7 +35,8 @@ const put = (text, name, value) => {
   if (!text.includes(line)) throw new Error(`scripts/update-file.mjs has no place for ${name}`);
   return text.replace(line, () => `const ${name} = "${value}";`);
 };
-const out = path.join(path.resolve(process.argv[2] || "."), `quant-update-${sha.slice(0, 7)}.mjs`);
-fs.writeFileSync(out, put(put(put(shell, "SHA", sha), "BRANCH", "refs/quant/update"), "BUNDLE", bundle));
-console.log(`${out}\n  version ${sha.slice(0, 7)} (${git("log", "-1", "--format=%s")}), ${Math.round(fs.statSync(out).size / 1024)} KB, for copies from ${since.slice(0, 7)} on`);
+const number = await numberOf(sha);
+const out = path.join(path.resolve(process.argv[2] || "."), `quant-update-${number}.mjs`);
+fs.writeFileSync(out, put(put(put(put(shell, "SHA", sha), "NUMBER", number), "BRANCH", "refs/quant/update"), "BUNDLE", bundle));
+console.log(`${out}\n  version ${number} (${sha.slice(0, 7)}: ${git("log", "-1", "--format=%s")}), ${Math.round(fs.statSync(out).size / 1024)} KB, for copies from ${since.slice(0, 7)} on`);
 if (git("status", "--porcelain", "--untracked-files=no")) console.log("  Note: changes not committed yet aren't in it.");

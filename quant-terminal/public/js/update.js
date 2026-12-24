@@ -69,9 +69,12 @@
     $("auto").disabled = false;
   };
 
+  // A version in words: its number, or its code from before there were numbers (lib/update.js nameOf)
+  const verOf = (v, none = "an older version") => (v?.number ? `version ${v.number}` : v?.short || v?.commit || v?.sha ? `version ${v.short || v.commit || v.sha.slice(0, 7)}` : none);
   function showNow(c) {
-    $("now").textContent = c ? `${c.subject || "This version"}` : "Not a git copy";
-    $("nowWhen").textContent = c ? `Version ${c.short}${c.date ? ` · ${when(c.date)}` : ""}` : "";
+    $("now").textContent = c ? cap(verOf(c, "this version")) : "Not a git copy";
+    $("nowWhat").textContent = c?.subject || "";
+    $("nowWhen").textContent = c ? `${c.date ? `${when(c.date)} · ` : ""}code ${c.short}` : "";
   }
 
   // ---------- Tailscale's connection ----------
@@ -136,7 +139,7 @@
         const why = m.id === "pc" ? "Goes first: the others get the version it runs." : `${m.text || ""}${m.state === "waiting" && m.want ? " It gets this version by itself once the PC reaches it." : ""}`.trim();
         return `<label class="machine${still ? " still notick" : m.id === "pc" ? " still" : ""}">
           ${still ? "" : `<input type="checkbox" data-id="${m.id}"${m.want ? " checked" : ""}${m.id === "pc" ? " disabled" : ""}>`}
-          <span class="who">${esc(m.name)}<span class="ver">${m.short ? esc(m.short) : "version not known yet"}</span></span>
+          <span class="who">${esc(m.name)}<span class="ver">${esc(m.short ? cap(verOf(m)) : "Version not known yet")}</span></span>
           <span class="state ${kind}">${text}</span>
           ${why ? `<span class="why">${esc(why)}</span>` : ""}
         </label>`;
@@ -172,7 +175,7 @@
         showMachines(r.list);
         showCut((ts = r.tailscale));
         if (sha && r.running && r.running !== sha) {
-          if (!sha.startsWith(machines[0]?.short || "-")) return [`The new version (${sha.slice(0, 7)}) didn't start on your PC, so it went back to ${machines[0]?.short || "the one before"} and that's running. Nothing was lost.`, "bad"];
+          if (!sha.startsWith(machines[0]?.short || "-")) return [`The new version didn't start on your PC, so it went back to ${verOf(machines[0], "the one before")} and that's running. Nothing was lost.`, "bad"];
           await sleep(2000);
           continue; // not restarted yet
         }
@@ -197,7 +200,6 @@
 
   let last = null; // the last answer, to know which link this is
   let working = false;
-  const short = (sha) => (sha ? sha.slice(0, 7) : "an older version");
 
   async function load() {
     say("Asking GitHub what's new…");
@@ -246,7 +248,7 @@
     $("go").hidden = $("anyway").hidden = $("drop").hidden = $("newCard").hidden = true;
     const f = fromFile();
     if (f) {
-      newest(`From your file · version ${f.latest.short} · ${f.commits.length} change${f.commits.length === 1 ? "" : "s"}`, f.commits, f.commits.length);
+      newest(`From your file · ${verOf(f.latest)} · ${f.commits.length} change${f.commits.length === 1 ? "" : "s"}`, f.commits, f.commits.length);
       $("drop").hidden = $("go").hidden = false;
       $("anyway").hidden = !f.testsFailed;
       const others = ticked("same", "behind", "failed", "waiting", "working");
@@ -258,7 +260,7 @@
     const waiting = ticked("waiting");
     if (go.length && !(st.ok && st.canUpdate)) $("go").hidden = false;
     if (!st.ok) return say(`${st.reason || "GitHub couldn't be asked."}${go.length ? ` ${cap(both(go))} can still be brought to your PC's version: press Update now.` : ""}${alone()}`, "bad");
-    if (st.behind) newest(`New on GitHub · ${st.behind} change${st.behind === 1 ? "" : "s"}${st.latest?.date ? ` · ${when(st.latest.date)}` : ""}`, st.commits, st.behind);
+    if (st.behind) newest(`New on GitHub · ${st.latest ? `${verOf(st.latest)} · ` : ""}${st.behind} change${st.behind === 1 ? "" : "s"}${st.latest?.date ? ` · ${when(st.latest.date)}` : ""}`, st.commits, st.behind);
     if (st.reason) return say(st.reason, "bad");
     if (!st.behind && !viaCloud && st.machines) {
       if (go.length) return say(`${cap(both(go))} ${verb(go, "runs", "run")} another version than your PC. Update now brings ${verb(go, "it", "them")} to that one (${verb(go, "it restarts", "they restart")} for a moment).`, "wait");
@@ -275,8 +277,8 @@
       $("go").hidden = false;
       return say(
         viaCloud
-          ? `Your PC runs ${short(pc)}, and this link still runs ${short(other)}. Update now brings this link to the same version (it restarts for a moment).`
-          : `Your public link (the cloud copy) still runs ${short(other)}. Update now brings it to this version (it restarts for a moment).`,
+          ? `Your PC runs ${verOf(st.current)}, and this link still runs ${verOf(st.here)}. Update now brings this link to the same version (it restarts for a moment).`
+          : `Your public link (the cloud copy) still runs ${verOf(st.cloud)}. Update now brings it to this version (it restarts for a moment).`,
         "wait",
       );
     }
@@ -379,7 +381,7 @@
           if (keepFor(how)) return location.reload(); // from here this page is the new version's too (followOn)
           result = await followOn(how);
         }
-        else result = [`The new version (${r.to}) didn't start, so it went back to ${h.commit || "the one before"} and that's running. Nothing was lost.`, "bad"];
+        else result = [`The new version (${r.to}) didn't start, so it went back to ${verOf(h, "the one before")} and that's running. Nothing was lost.`, "bad"];
       }
     } catch (e) {
       result = [e.message || "Something went wrong.", "bad"];
@@ -404,6 +406,14 @@
     run("/api/update/undo", "Going back…", (r) => `Back on ${r.to}.`, "Reload the charts to see it.");
   };
   $("again").onclick = load;
+  // Back on this page after a while (a phone keeps it as it was, for days): it looks again, so it
+  // never shows a version from before. Not over a file you've just chosen.
+  let left = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return void (left = Date.now());
+    if (left && Date.now() - left > 30000 && !working && !fromFile() && !$("fileBtn").classList.contains("busy")) load().catch(() => {});
+    left = 0;
+  });
 
   // ---------- an update from a file ----------
   const here = () => (last?.alone ? "?here=1" : "");
@@ -434,6 +444,9 @@
     const how = kept();
     if (!how || !last) return;
     busy((working = true));
+    // (the version before 120 still said the code: this page knows its number)
+    const me = last.current;
+    if (me?.number && how.done) how.done = how.done.replace(/^(Updated to|Back on) ([0-9a-f]{7})\b/, (all, did, code) => (code === me.short ? `${did} ${verOf(me)}` : all));
     const result = await followOn(how);
     working = false;
     if (result[1] === "good") $("go").hidden = true;

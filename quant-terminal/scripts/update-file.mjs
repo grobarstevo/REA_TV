@@ -19,6 +19,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const SHA = "";
+const NUMBER = "";
 const BRANCH = "";
 const BUNDLE = "";
 
@@ -29,7 +30,6 @@ if (!SHA) {
 const args = process.argv.slice(2);
 const repo = args.find((a) => !a.startsWith("--")) || path.join(os.homedir(), "REA_TV");
 const root = path.join(repo, "quant-terminal");
-const SHORT = SHA.slice(0, 7);
 const began = Date.now();
 const said = [];
 const say = (t) => {
@@ -62,7 +62,7 @@ async function showing(what, work) {
 }
 process.on("uncaughtException", (e) => end(1, `NOT FINISHED. Something unexpected: ${String(e.stderr || e.message).trim()}\n${paste}`));
 
-say(`Quant Terminal update ${SHORT}, Windows account "${os.userInfo().username}", Node ${process.version}.`);
+say(`Quant Terminal update to version ${NUMBER}, Windows account "${os.userInfo().username}", Node ${process.version}.`);
 if (!fs.existsSync(path.join(root, "server.js"))) end(1, `NOT FINISHED. Quant Terminal isn't in ${repo}. If this window says "Administrator" at the top, close it and use a normal one.`);
 const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
 const up = await load("lib/update.js");
@@ -92,7 +92,16 @@ try {
   end(1, `NOT FINISHED. Git said: ${gitSaid(e)} ${paste}`);
 }
 let app = await running();
-say(`The files here are version ${before.slice(0, 7)}. The app ${app ? `is running version ${app.health.commit || "unknown"}` : "isn't running"}.`);
+// a version's plain number, as lib/update.js counts it (a copy without the whole history: its code)
+const whole = git("rev-parse", "--is-shallow-repository") === "false";
+const numberOf = (commit) => {
+  try {
+    return whole ? git("rev-list", "--count", commit) : git("rev-parse", "--short=7", commit);
+  } catch {
+    return commit || "unknown";
+  }
+};
+say(`The files here are version ${numberOf(before)}. The app ${app ? `is running version ${numberOf(app.health.commit)}` : "isn't running"}.`);
 
 let tests = null;
 if (!has(SHA, "HEAD")) {
@@ -139,7 +148,7 @@ if (!has(SHA, "HEAD")) {
 
 const target = git("rev-parse", "HEAD").slice(0, 7);
 app = await running();
-if (app?.health.commit === target) say(`3. The app already runs version ${target}.`);
+if (app?.health.commit === target) say(`3. The app already runs version ${numberOf(target)}.`);
 else {
   say(app ? "3. Restarting Quant Terminal..." : "3. Starting Quant Terminal...");
   const script = (name, ...a) => spawnSync(process.execPath, [path.join(root, "scripts", name), ...a], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 60000, stdio: ["ignore", "pipe", "pipe"] });
@@ -152,8 +161,8 @@ else {
   app = null;
   for (let i = 0; i < 30 && !app; i++) if (!(app = await running())) await wait(1000);
   if (!app) end(1, `NOT FINISHED. The new version is in place, but the app didn't start. The end of its log:\n${fs.existsSync(path.join(root, "data", "server.log")) ? fs.readFileSync(path.join(root, "data", "server.log"), "utf8").trim().split("\n").slice(-8).join("\n") : "(none)"}\n${paste}`);
-  if (app.health.commit !== target) end(1, `NOT FINISHED. The app runs ${app.health.commit}, not ${target}. ${paste}`);
-  say(`   It runs version ${target} now.`);
+  if (app.health.commit !== target) end(1, `NOT FINISHED. The app runs version ${numberOf(app.health.commit)}, not ${numberOf(target)}. ${paste}`);
+  say(`   It runs version ${numberOf(target)} now.`);
 }
 
 // the cloud copy: the app brings it along by itself some 20 seconds after it starts
@@ -194,4 +203,4 @@ if (store.read("peer", {})?.role === "primary") {
     cloud = ` Only your cloud link is still on the version before; it tries again by itself while this PC stays on. If it's still behind later: ${paste}`;
   }
 }
-end(0, `Done. Quant Terminal on this computer runs version ${target}. Press Ctrl+F5 on any page that has it open.${cloud}`);
+end(0, `Done. Quant Terminal on this computer runs version ${numberOf(target)}. Press Ctrl+F5 on any page that has it open.${cloud}`);

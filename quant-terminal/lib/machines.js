@@ -158,6 +158,7 @@ export function machineKeeper({
   current = () => update.current(),
   running = async () => null, // the version this process runs (looked up when it started)
   compare = (sha) => update.compare(sha),
+  numberOf = (sha) => update.numberOf(sha),
   bundleFor = (have) => update.bundleFor(have),
   onGitHub = () => update.onGitHub(),
   wentBackFrom = () => update.undone(), // the version you pressed Go back on here
@@ -236,7 +237,7 @@ export function machineKeeper({
     const done = async (ok, text = "") => {
       save({ laptop: { sha: me.sha, ok, at: new Date(now()).toISOString(), text } });
       const saidBefore = last?.sha === me.sha && !last.ok && last.text === text;
-      if (!ok && !saidBefore) await notify(`Your laptop didn't take version ${me.short}: ${text}`).catch(() => {});
+      if (!ok && !saidBefore) await notify(`Your laptop didn't take ${update.nameOf(me)}: ${text}`).catch(() => {});
       return { ok, text };
     };
     const how = await compare(l.sha);
@@ -274,7 +275,7 @@ export function machineKeeper({
     return done(false, "it didn't start there, so the laptop went back to the version it had.");
   }
 
-  // The list on the Updates page. Each: { id, name, short, state, text, want }. State:
+  // The list on the Updates page. Each: { id, name, short, number, state, text, want }. State:
   //   same      runs this PC's version          waiting   off or out of reach: it gets it when it's back
   //   behind    on, and can be brought along    working   being brought along now
   //   failed    didn't take it (text says why)  byhand    can't take it from here yet (text says what to do)
@@ -283,7 +284,7 @@ export function machineKeeper({
   async function list() {
     const me = await current();
     const ts = role() ? await tailscale() : null;
-    const out = [{ id: "pc", name: "PC", short: me?.short || "", state: "same", text: "", want: true }];
+    const out = [{ id: "pc", name: "PC", short: me?.short || "", number: me?.number || null, state: "same", text: "", want: true }];
     const ran = (await running())?.sha || null; // (after an update, the page waits until it's the new one)
     if (role() !== "primary") return { list: out, tailscale: ts, running: ran };
     const want = wanted();
@@ -293,7 +294,7 @@ export function machineKeeper({
     const cut = ts && ts.state !== "connected";
     const row = async (id, name, on, sha, { busy, last, byhand = "", off = null }) => {
       const how = sha ? await compare(sha) : "older";
-      const r = { id, name, short: short(sha), want: want[id], on };
+      const r = { id, name, short: short(sha), number: sha ? await numberOf(sha) : null, want: want[id], on };
       if (busy) return { ...r, state: "working", text: busy };
       if (how === "same") return { ...r, state: "same", text: on ? "" : off?.fix ? off.text : "Off now.", ...(off?.fix ? { fix: true } : {}) };
       if (!on) return { ...r, state: "waiting", text: cut ? "Out of reach while Tailscale is disconnected here." : off?.text || "It's off.", ...(off?.fix ? { fix: true } : {}) };
@@ -344,7 +345,7 @@ export function machineKeeper({
     if (r.status === 200) return done();
     if (/already running/i.test(r.body.error || "")) return null;
     const text = r.body.error || `it answered ${r.status}.`;
-    await notify(`Your PC didn't take version ${me.short} from your laptop: ${text}`).catch(() => {});
+    await notify(`Your PC didn't take ${update.nameOf(me)} from your laptop: ${text}`).catch(() => {});
     return done(text);
   }
 

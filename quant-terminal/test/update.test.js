@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { tidy } from "./helpers.js";
 
 process.env.QT_OFFLINE = "1";
@@ -244,13 +245,46 @@ test("only a plain node --test command is run as the tests, never a shell", asyn
   await U.apply(PC);
 });
 
+test("versions have plain numbers: one more with each change, and every computer counts the same", async () => {
+  const at = (dir, sha, from) => U.numberOf(sha, path.join(dir, "app"), from);
+  const first = git(dev, "rev-parse", "HEAD");
+  const n = await at(dev, first);
+  commit(dev, "One more", { "app/notes.txt": "1\n" });
+  const second = git(dev, "rev-parse", "HEAD");
+  assert.equal(await at(dev, second), n + 1);
+  assert.equal(await U.named(second, path.join(dev, "app")), `version ${n + 1}`);
+  assert.equal((await U.current(path.join(dev, "app"))).number, n + 1);
+  // work from two places brought together: higher than both
+  git(dev, "checkout", "-q", "-b", "side", first);
+  commit(dev, "On the side", { "app/side.txt": "1\n" });
+  git(dev, "checkout", "-q", "main");
+  git(dev, "merge", "-q", "--no-edit", "side");
+  git(dev, "push", "-q", "origin", "HEAD");
+  const both = git(dev, "rev-parse", "HEAD");
+  assert.ok((await at(dev, both)) > n + 1);
+  // a copy without the whole history: counted from a version whose number is known, before it or after
+  const part = path.join(tmp, "part");
+  git(tmp, "clone", "-q", "--depth", "3", pathToFileURL(hub).href, part);
+  assert.equal(git(part, "rev-parse", "--is-shallow-repository"), "true");
+  const known = { sha: second, number: n + 1 };
+  assert.equal(await at(part, both, known), await at(dev, both));
+  assert.equal(await at(part, first, known), n);
+  assert.equal(await at(dev, first, known), n);
+  // one this computer doesn't have: no number, and its code is said instead
+  assert.equal(await at(dev, "f".repeat(40)), null);
+  assert.equal(await U.named("f".repeat(40), path.join(dev, "app")), "version fffffff");
+  await U.apply(PC); // (the PC keeps up, for the tests after this one)
+});
+
 test("a copy without git (the cloud copy) knows its version from build.json", async () => {
   const cloud = path.join(tmp, "cloud");
   fs.mkdirSync(cloud);
   assert.equal(await U.current(cloud), null);
   const sha = "a".repeat(40);
   fs.writeFileSync(path.join(cloud, "build.json"), JSON.stringify({ sha, date: "2026-12-04T17:00:00Z", subject: "From the PC" }));
-  assert.deepEqual(await U.current(cloud), { sha, short: "aaaaaaa", date: "2026-12-04T17:00:00Z", subject: "From the PC" });
+  assert.deepEqual(await U.current(cloud), { sha, short: "aaaaaaa", number: null, date: "2026-12-04T17:00:00Z", subject: "From the PC" });
+  fs.writeFileSync(path.join(cloud, "build.json"), JSON.stringify({ sha, number: 41, date: "", subject: "" })); // the PC writes its number there
+  assert.equal(U.nameOf(await U.current(cloud)), "version 41");
   fs.writeFileSync(path.join(cloud, "build.json"), JSON.stringify({ sha: "not a sha" }));
   assert.equal(await U.current(cloud), null);
 });
@@ -395,7 +429,7 @@ test("an update file: read, not run; shown, then installed without GitHub; and G
   const r = await U.apply(me.app, { file: true });
   assert.equal(r.sha, sha);
   assert.equal(me.head(), sha);
-  assert.match((await U.fileStatus(me.app)).reason, /already runs that version/);
+  assert.match((await U.fileStatus(me.app)).reason, /already runs that file.s version \(\d+\)/);
   assert.equal((await U.stageFile(text, me.app)).canUpdate, false, "chosen again: said, not installed twice");
   await U.undo(me.app);
   assert.equal(me.head(), before);

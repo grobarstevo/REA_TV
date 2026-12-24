@@ -72,6 +72,7 @@ test("without the PC's key yet, the laptop takes nothing, and a key of another k
 
 // ---------- the PC's side ----------
 // A PC with a stand-in laptop and cloud copy. order: which version is older than which.
+const NUMBERS = { [OLD]: 119, [NEW]: 120, [NEWER]: 121 };
 function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = null, cloud = OLD, running, github = false, takes = true, refuses = null, ts = "connected", undone = null } = {}) {
   const order = [OLD, NEW, NEWER];
   const r = { mine, laptop, on, previous, cloud, running, ts, sent: [], notes: [], followed: 0, clock: Date.parse("2026-12-24T18:00:00Z"), refuses, cloudLast: null };
@@ -79,7 +80,8 @@ function rig({ mine = NEW, laptop = OLD, on = true, direct = true, previous = nu
     role: () => "primary",
     laptopUrl: () => "http://laptop",
     token: () => "tok",
-    current: async () => ({ sha: r.mine, short: r.mine.slice(0, 7) }),
+    current: async () => ({ sha: r.mine, short: r.mine.slice(0, 7), number: NUMBERS[r.mine] }),
+    numberOf: async (s) => NUMBERS[s] || null,
     running: async () => (r.running ? { sha: r.running } : null),
     compare: async (s) => (s === r.mine ? "same" : !order.includes(s) ? "unknown" : order.indexOf(s) < order.indexOf(r.mine) ? "older" : "newer"),
     bundleFor: async (have) => ({ sha: r.mine, bundle: Buffer.from(`${have}..${r.mine}`) }),
@@ -163,6 +165,14 @@ test("off, a machine waits, and gets the version when it's back", async () => {
   assert.equal(r.cloud, NEW, "the cloud copy within a few");
   assert.equal(r.followed, 1);
   assert.equal(r.sent.length, 1);
+});
+
+test("the list names versions by their numbers, and one this PC doesn't have by its code", async () => {
+  const r = rig({ laptop: STRANGE });
+  assert.deepEqual((await r.k.list()).list.map((m) => [m.id, m.number, m.short]), [["pc", 120, NEW.slice(0, 7)], ["laptop", null, STRANGE.slice(0, 7)], ["cloud", 119, OLD.slice(0, 7)]]);
+  const no = rig({ refuses: { status: 409, error: "No." } });
+  await no.k.followLaptop(true);
+  assert.deepEqual(no.notes, ["Your laptop didn't take version 120: No."]);
 });
 
 test("a laptop that's on but can't be asked is never called off: the list says what's wrong", async () => {

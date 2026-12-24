@@ -511,6 +511,7 @@ async function route(req, res, url, p, q, user) {
         sameData: people.isLocal(req),
         version: VERSION,
         commit: (await commitNow())?.short || null,
+        number: (await commitNow())?.number || null,
         started: STARTED,
         node: process.version,
         platform: process.platform,
@@ -539,7 +540,7 @@ async function route(req, res, url, p, q, user) {
       if (user?.guest) return send(res, 200, { guest: true, build, copy, ...(saver ? { saver } : {}) });
       // whether your other computers' NinjaTrader can be asked (checked once a minute)
       const partner = (await peer.peerNinjaTradersChecked(), peer.partnerName());
-      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, number: (await commitNow())?.number || null, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
     }
     // ---------- your trades of the day and their replays (lib/trades.js) ----------
     if (p === "/api/trades" || p === "/api/trades/replay") {
@@ -1132,7 +1133,7 @@ async function updateStatus({ recent = false } = {}) {
   const st = { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() };
   if (peer.role() === "primary") {
     const b = await peer.peerBuild();
-    st.cloud = b === undefined ? { on: false } : { on: true, sha: b };
+    st.cloud = b === undefined ? { on: false } : { on: true, sha: b, number: await update.numberOf(b) };
     if (keeper && !recent) st.machines = (await keeper.list()).list;
   }
   lastUpdateStatus = { at: Date.now(), st };
@@ -1151,11 +1152,11 @@ async function updateDo(res, action, { skipTests = false, on } = {}, port) {
       const ran = await commitNow();
       if (ran?.sha && ran.sha !== st.current.sha) {
         await update.startupCheck();
-        send(res, 200, { ok: true, to: st.current.short, sha: st.current.sha, restarting: true });
+        send(res, 200, { ok: true, to: update.nameOf(st.current), sha: st.current.sha, restarting: true });
         return update.restart(port, "files");
       }
       const { go, waiting } = await keeper.bringAll();
-      if (go.length || waiting.length) return send(res, 200, { ok: true, cloudOnly: true, bringing: go, waiting, to: st.current.short, sha: st.current.sha });
+      if (go.length || waiting.length) return send(res, 200, { ok: true, cloudOnly: true, bringing: go, waiting, to: update.nameOf(st.current), sha: st.current.sha });
     }
   }
   const done = action === "undo" ? await update.undo() : await update.apply(undefined, { skipTests, file: action === "file" });

@@ -108,12 +108,38 @@ function why(e) {
   return out.split("\n").slice(-3).join(" ") || "Git didn't say why.";
 }
 
-// What this copy is on now: { sha, short, date, subject }, or null. A copy without git (the cloud
+// A version's plain number: how many changes led up to it. A newer version always has a higher one,
+// every computer works out the same, and nobody has to raise it: one commit is one step. Counted from
+// a version whose number is known, so a copy that doesn't have the whole history agrees too. Null
+// when this computer doesn't have that version.
+const COUNTED = { sha: "3db6529ccb1bf9f4322fd95444b2334da6197b3b", number: 119 };
+const numbers = new Map();
+export async function numberOf(sha, root = ROOT, from = COUNTED) {
+  if (!SHA.test(String(sha || ""))) return null;
+  const key = `${root} ${from.sha} ${sha}`;
+  if (!numbers.has(key)) {
+    const count = (...a) => git(["rev-list", "--count", ...a], { cwd: root, timeout: 10000 });
+    try {
+      const [gone, come] = (await count("--left-right", `${from.sha}...${sha}`)).split(/\s+/).map(Number);
+      numbers.set(key, from.number - gone + come);
+    } catch {
+      const n = await count(sha).then(Number, () => null); // (a repository of its own)
+      if (!n) return null;
+      numbers.set(key, n);
+    }
+  }
+  return numbers.get(key);
+}
+// In words, for the middle of a sentence: "version 120" (its code when it has no number here)
+export const nameOf = (v) => (v?.number ? `version ${v.number}` : v?.short || v?.sha ? `version ${v.short || v.sha.slice(0, 7)}` : "the version before");
+export const named = async (sha, root = ROOT) => nameOf({ sha, number: await numberOf(sha, root) });
+
+// What this copy is on now: { sha, short, number, date, subject }, or null. A copy without git (the cloud
 // copy) goes by the build.json that scripts/cloud.js puts next to it.
 export async function current(root = ROOT) {
   try {
     const [sha, date, subject] = (await git(["log", "-1", "--format=%H%n%cI%n%s"], { cwd: root, timeout: 10000 })).split("\n");
-    return { sha, short: sha.slice(0, 7), date, subject };
+    return { sha, short: sha.slice(0, 7), number: await numberOf(sha, root), date, subject };
   } catch {
     return buildInfo(root);
   }
@@ -121,7 +147,7 @@ export async function current(root = ROOT) {
 export function buildInfo(root = ROOT) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
-    if (/^[0-9a-f]{40}$/.test(j.sha)) return { sha: j.sha, short: j.sha.slice(0, 7), date: String(j.date || ""), subject: String(j.subject || "") };
+    if (/^[0-9a-f]{40}$/.test(j.sha)) return { sha: j.sha, short: j.sha.slice(0, 7), number: Number(j.number) || null, date: String(j.date || ""), subject: String(j.subject || "") };
   } catch {
     /* not deployed that way */
   }
@@ -192,7 +218,7 @@ export async function check(root = ROOT) {
       ahead && behind
         ? why({ out: "diverged" })
         : latest && failed && latest[0] === failed
-          ? `The newest version on GitHub (${latest[1]}) didn't start on this PC, so it went back to this one. It's offered again once a fixed version is on GitHub.`
+          ? `The newest version on GitHub (${await named(latest[0], root)}) didn't start on this PC, so it went back to this one. It's offered again once a fixed version is on GitHub.`
           : "";
     return {
       ok: true,
@@ -201,7 +227,7 @@ export async function check(root = ROOT) {
       behind,
       ahead,
       commits,
-      latest: latest ? { sha: latest[0], short: latest[1], date: latest[2] } : null,
+      latest: latest ? { sha: latest[0], short: latest[1], number: await numberOf(latest[0], root), date: latest[2] } : null,
       changed,
       canUpdate: behind > 0 && !reason,
       reason,
@@ -455,7 +481,7 @@ export const apply = once(async (root = ROOT, { skipTests = false, file = false 
   }
   const after = await loadsOrBack(root, before);
   store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha, tests: tested.tests, ...(tested.again ? { passedOnSecondTry: tested.again } : {}) });
-  return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits, tests: tested.tests };
+  return { from: await named(before, root), to: nameOf(after), sha: after.sha, commits: st.commits, tests: tested.tests };
 });
 
 // Back to the version before the last update (if this PC's files allow it).
@@ -469,7 +495,7 @@ export const undo = once(async (root = ROOT) => {
     throw fail(why(e));
   }
   store.write("update", { previous: null, undone: now?.sha || null, at: new Date().toISOString() });
-  return { to: prev.slice(0, 7), sha: prev };
+  return { to: await named(prev, root), sha: prev };
 });
 
 // ---------- a version without GitHub: from an update file, or from the PC ----------
@@ -537,13 +563,13 @@ export async function fileStatus(root = ROOT) {
   if (!SHA.test(String(sha || "")) || !(await known(root, sha))) return { ok: false, canUpdate: false, reason: "Choose an update file first.", commits: [] };
   const now = await current(root);
   const [short, date] = (await git(["log", "-1", "--format=%h%n%cI", sha], { cwd: root })).split("\n");
-  const latest = { sha, short, date };
+  const latest = { sha, short, number: await numberOf(sha, root), date };
   const upd = store.read("update", {}) || {};
   const base = { ok: true, current: now, latest, commits: [], testsFailed: upd.testsFailed?.sha === sha ? upd.testsFailed.why : "" };
-  if (await ancestor(root, sha, "HEAD")) return { ...base, canUpdate: false, reason: now.sha === sha ? `This computer already runs that version (${short}).` : `This computer already runs a newer version than that file's (${short}).` };
+  if (await ancestor(root, sha, "HEAD")) return { ...base, canUpdate: false, reason: now.sha === sha ? `This computer already runs that file's version (${latest.number || short}).` : `This computer already runs a newer version (${now.number || now.short}) than that file's (${latest.number || short}).` };
   if (!(await ancestor(root, "HEAD", sha))) return { ...base, canUpdate: false, reason: "This computer has changes of its own that the file doesn't know, so it won't put it over them. Tell Claude: \"the update file says my copy has changes of its own\"." };
   const commits = (await git(["log", "--format=%s", "-n", "30", `HEAD..${sha}`], { cwd: root })).split("\n").filter(Boolean);
-  if (upd.failed === sha) return { ...base, commits, canUpdate: false, reason: `That version (${short}) didn't start on this PC before, so it went back to this one. It needs a fixed one.` };
+  if (upd.failed === sha) return { ...base, commits, canUpdate: false, reason: `That file's version (${latest.number || short}) didn't start on this PC before, so it went back to this one. It needs a fixed one.` };
   return { ...base, commits, canUpdate: true, reason: "" };
 }
 
@@ -587,11 +613,11 @@ export async function bundleFor(have, root = ROOT) {
 export const receive = once(async ({ sha, bundle }, root = ROOT) => {
   const before = await current(root);
   if (!before || !(await known(root, "HEAD"))) throw fail(why({ out: "not a git repository" }));
-  if (before.sha === sha) return { already: true, to: before.short, sha };
+  if (before.sha === sha) return { already: true, to: nameOf(before), sha };
   await takeBundle(root, { sha, bundle }, "refs/quant/received");
   if (!(await ancestor(root, "HEAD", sha)))
-    throw fail((await ancestor(root, sha, "HEAD")) ? `This laptop already runs a newer version (${before.short}).` : "This laptop has changes of its own that the PC doesn't know, so nothing was put over them.", 409);
-  if ((store.read("update", {}) || {}).failed === sha) throw fail(`Version ${sha.slice(0, 7)} didn't start on this laptop before, so it kept the one it has.`, 409);
+    throw fail((await ancestor(root, sha, "HEAD")) ? `This laptop already runs a newer version (${before.number || before.short}).` : "This laptop has changes of its own that the PC doesn't know, so nothing was put over them.", 409);
+  if ((store.read("update", {}) || {}).failed === sha) throw fail(`Version ${(await numberOf(sha, root)) || sha.slice(0, 7)} didn't start on this laptop before, so it kept the one it has.`, 409);
   try {
     await git(["merge", "--ff-only", "--quiet", sha], { cwd: root });
   } catch (e) {
@@ -599,7 +625,7 @@ export const receive = once(async ({ sha, bundle }, root = ROOT) => {
   }
   const after = await loadsOrBack(root, before.sha);
   store.write("update", { previous: before.sha, at: new Date().toISOString(), to: after.sha, tests: 0, from: "PC" });
-  return { to: after.short, sha: after.sha };
+  return { to: nameOf(after), sha: after.sha };
 });
 
 // Start the version now on disk in place of this one, on the same port. scripts/restart.js outlives

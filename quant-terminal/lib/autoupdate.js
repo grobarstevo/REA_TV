@@ -120,14 +120,14 @@ export function autoUpdater({
     remember({ pending: null });
     const me = await current();
     if (pending.files) {
-      const text = `Quant Terminal restarted itself to run the version already on this PC (${me?.short || pending.sha.slice(0, 7)}); it had been running an older one.`;
+      const text = `Quant Terminal restarted itself to run the version already on this PC (${me ? update.nameOf(me) : await update.named(pending.sha)}); it had been running an older one.`;
       await say(text, "good");
       return text;
     }
     const text =
       me?.sha === pending.sha
-        ? `Quant Terminal updated itself to ${me.short}${pending.tests ? ` (all ${pending.tests} tests passed)` : ""} and it's running.${pending.commits?.length ? ` New: ${pending.commits.slice(0, 5).join("; ")}${pending.commits.length > 5 ? "; …" : ""}` : ""}`
-        : `Quant Terminal tried to update itself to ${pending.sha.slice(0, 7)}, but that version didn't start, so it went back to ${me?.short || "the one before"}, which is running. Nothing was lost; it waits for a fixed version.`;
+        ? `Quant Terminal updated itself to ${update.nameOf(me)}${pending.tests ? ` (all ${pending.tests} tests passed)` : ""} and it's running.${pending.commits?.length ? ` New: ${pending.commits.slice(0, 5).join("; ")}${pending.commits.length > 5 ? "; …" : ""}` : ""}`
+        : `Quant Terminal tried to update itself to ${await update.named(pending.sha)}, but that didn't start, so it went back to ${update.nameOf(me)}, which is running. Nothing was lost; it waits for a fixed version.`;
     await say(text, me?.sha === pending.sha ? "good" : "bad");
     return text;
   }
@@ -151,7 +151,7 @@ export function autoUpdater({
     copying = true;
     const r = await deploy(name, root).finally(() => (copying = false));
     remember({ cloud: { sha: me.sha, ok: r.ok, at: now().toISOString(), text: r.text } });
-    if (!r.ok) await notify(`Your cloud copy didn't take version ${me.short}: ${r.text} At the PC, run: node scripts/cloud.js deploy`).catch(() => {});
+    if (!r.ok) await notify(`Your cloud copy didn't take ${update.nameOf(me)}: ${r.text} At the PC, run: node scripts/cloud.js deploy`).catch(() => {});
     return r;
   }
 
@@ -171,7 +171,7 @@ export function autoUpdater({
           } catch (e) {
             if (e.status === 409) return null; // Update now is running this minute
             remember({ skip: st.latest.sha });
-            await say(`Quant Terminal didn't update itself to ${st.latest.short}: ${e.message} It tries again when a newer version is on GitHub.`, "bad");
+            await say(`Quant Terminal didn't update itself to ${update.nameOf(st.latest)}: ${e.message} It tries again when a newer version is on GitHub.`, "bad");
             return "failed";
           }
           remember({ pending: { sha: r.sha, tests: r.tests, commits: r.commits, at: now().toISOString() }, skip: null });
@@ -188,7 +188,7 @@ export function autoUpdater({
         try {
           await startupCheck();
         } catch (e) {
-          await say(`Quant Terminal's files on this PC changed to ${disk.short}, but it kept running the version before: ${e.message}`, "bad");
+          await say(`Quant Terminal's files on this PC changed to ${update.nameOf(disk)}, but it kept running the version before: ${e.message}`, "bad");
           return "failed";
         }
         remember({ pending: { sha: disk.sha, files: true, at: now().toISOString() } });

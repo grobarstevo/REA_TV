@@ -344,7 +344,7 @@ export function initPhone(app) {
       { head: "App" },
       { icon: "settings", label: "Settings", run: () => app.openSettings() },
       { icon: "theme", label: "Theme", value: app.settings.theme === "dark" ? "Dark" : "Light", run: () => ($("#themeBtn").click(), P.menu(side)) },
-      ...(owner ? [{ icon: "sync", label: "Save and sync", run: () => app.saveAndSync() }, { icon: "updates", label: "Updates", run: () => location.assign("/update.html") }] : []),
+      ...(owner ? [{ icon: "sync", label: "Save and sync", run: () => app.saveAndSync() }, { icon: "updates", label: "Updates", value: app.number ? `Version ${app.number}` : "", run: () => location.assign("/update.html") }] : []),
     ];
     const box = document.createElement("div");
     box.className = "ph-list ph-menu";
