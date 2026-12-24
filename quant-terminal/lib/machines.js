@@ -175,6 +175,7 @@ export function machineKeeper({
 } = {}) {
   let going = null; // bringing the laptop along (one at a time)
   let step = "";
+  let since = 0; // when it started on that
 
   const ask = (pathname, { body, timeout = 8000 } = {}) =>
     fetch(`${laptopUrl()}${pathname}`, {
@@ -208,13 +209,14 @@ export function machineKeeper({
     if (seen === "gone") return { fix: true, text: `Your Tailscale has no computer called "${host.split(".")[0]}" now: the laptop was renamed there, or taken out. Link it again: Settings > Private links, here on the PC.` };
     if (seen === "on" && code === "ENOTFOUND") return { fix: true, text: "It's on, but this PC can't look up its address. Here on the PC, click Tailscale's icon by the clock > Preferences, and tick Use Tailscale DNS settings." };
     if (status || seen === "on")
-      return { fix: true, text: "It's on and its Tailscale is connected, but Quant Terminal there doesn't answer. Open Quant Terminal on the laptop. If it's open already, link the laptop again: Settings > Private links, here on the PC." };
+      return { fix: true, text: "It's on and its Tailscale is connected, but Quant Terminal there doesn't answer. Open Quant Terminal on the laptop: it puts its link right by itself within a few minutes. If it doesn't, link the laptop again: Settings > Private links, here on the PC." };
     return { fix: false, text: "It's off or asleep, or its Tailscale is disconnected." };
   }
 
   // Bring the laptop to this PC's version. force: you pressed Update, or it's just back.
   // Resolves { ok, text } when it tried, null when there was nothing to do.
   function followLaptop(force = false) {
+    if (!going) since = now();
     going ??= bring(force).finally(() => {
       going = null;
       step = "";
@@ -304,10 +306,12 @@ export function machineKeeper({
         return { ...r, state: "failed", text: /confirm it's you/.test(last.text) ? `${last.text} On this PC, run: node "${path.join(update.ROOT, "scripts", "cloud.js")}" deploy` : last.text };
       return { ...r, state: "behind", text: "" };
     };
+    const secs = Math.round((now() - since) / 1000);
+    const busyNow = going && step ? `${step}${secs >= 10 ? ` (${secs < 120 ? `${secs} seconds` : `${Math.floor(secs / 60)} minutes`} so far)` : ""}` : "";
     if (l) {
       const byhand = l.on && !l.direct && !(await onGitHub()) ? "It needs this version once by hand: run the update file there. (Or it takes it from GitHub by itself once it's there.) After that, this PC brings it along." : "";
       const off = l.on || cut ? null : await unreached(l);
-      out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: going && step, last: doc().laptop, byhand, off }));
+      out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: busyNow, last: doc().laptop, byhand, off }));
     }
     out.push(await row("cloud", "Cloud copy (public link)", c !== undefined, c || seen.cloud, { busy: cloudGoing() ? "getting it (a minute or two)" : "", last: cloudLast() }));
     return { list: out, tailscale: ts, running: ran };

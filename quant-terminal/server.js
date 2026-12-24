@@ -19,7 +19,7 @@ import * as alerts from "./lib/alerts.js";
 import { assets } from "./lib/assets.js";
 import * as sync from "./lib/sync.js";
 import * as deleted from "./lib/deleted.js";
-import { remoteHosts, remotePublic } from "./lib/remote.js";
+import { remoteHosts, remotePublic, setRemoteHosts } from "./lib/remote.js";
 import * as peer from "./lib/peer.js";
 import * as store from "./lib/store.js";
 import * as info from "./lib/market-info.js";
@@ -1328,6 +1328,10 @@ if (isMain) {
   });
   updater.start();
   keeper.start();
+  // A linked PC's or laptop's private link, put right by itself (lib/tailscale.js). Only the copy
+  // with its data in its own folder: one with a data folder of its own (the tests') never touches
+  // this computer's real Tailscale.
+  if (!process.env.QT_DATA_DIR) tailscale.linkKeeper({ port, on: () => ["primary", "laptop"].includes(peer.role()) && remoteHosts().length > 0 && !remotePublic(), hosts: remoteHosts, setHosts: setRemoteHosts, every: Number(process.env.QT_LINK_MS) || undefined }).start();
   // on the laptop: your PC's key, asked for once, so it can bring this laptop its versions
   (function askPc() {
     if (peer.role() === "laptop") machines.pcKey(pcLink()).catch(() => {});

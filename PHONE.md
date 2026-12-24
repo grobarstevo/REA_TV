@@ -95,7 +95,7 @@ Settings > **Updates** (only on my own sign-in). The same page on every device a
 - **Install from a file**, for an update that isn't on GitHub: choose the `quant-update-….mjs` file, then **Update now**. It goes to every ticked machine, with the same tests and the same way back. Nothing to run in PowerShell.
 - **A machine that's off** shows as waiting and gets the version within a minute or so of being back on (the cloud copy within about five). The laptop restarts Quant Terminal for a moment when it does, whatever the time.
 - **A warning when Tailscale isn't connected on that computer**, with **Reconnect**. Its icon can still sit by the clock while the connection is off. The app shows the same note as it opens, and it goes by itself once Tailscale is connected.
-- **Can't reach it**, on the laptop's line: the laptop is on, but the PC can't ask it. The line says why (Quant Terminal closed there, no longer linked, renamed) and what to do; the laptop then gets the version by itself.
+- **Can't reach it**, on the laptop's line: the laptop is on, but the PC can't ask it. The line says why (Quant Terminal closed there, no longer linked, renamed) and what to do; the laptop then gets the version by itself. With Quant Terminal open there, the laptop repairs its own link within a couple of minutes.
 
 The PC and the laptop each sign what they send the other, with a key that never leaves the machine, so even someone who got into the cloud copy couldn't put anything on either. The ticks, the file and Reconnect are refused over the public link. A laptop still on a version from before 24 Dec 2026 needs the newer one once by hand (run the update file there) or from GitHub; after that the PC does it.
 

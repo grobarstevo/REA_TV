@@ -195,6 +195,78 @@ test("a laptop that's on but can't be asked is never called off: the list says w
   assert.equal(r.laptop, NEW);
 });
 
+// ---------- the private link, put right by itself ----------
+const served = (host, proxy, more = {}) => JSON.stringify({ TCP: { 443: { HTTPS: true } }, Web: { [`${host}:443`]: { Handlers: { "/": { Proxy: proxy } } } }, ...more });
+function link({ says = "{}", self = "laptop.tail1.ts.net", hosts = [self], on = true, ts = "connected", busy = [], takes = true } = {}) {
+  const r = { says, self, hosts, on, ts, asked: [], said: [], clock: 0 };
+  r.k = T.linkKeeper({
+    port: 3777,
+    on: () => r.on,
+    hosts: () => r.hosts,
+    setHosts: (h) => (r.hosts = h),
+    look: async () => ({ state: r.ts, text: "", self: r.self }),
+    answers: async (p) => busy.includes(p),
+    say: (t) => r.said.push(t),
+    now: () => r.clock,
+    ask: async (args) => {
+      r.asked.push(args.join(" "));
+      if (args[1] === "status") return { status: 0, stdout: r.says };
+      if (takes) r.says = served(r.self, `http://127.0.0.1:${args[2]}`);
+      return { status: takes ? 0 : 1, stdout: "" };
+    },
+  });
+  return r;
+}
+const SERVE = "serve --bg 3777";
+
+test("a private link that Tailscale forgot, or that goes to a port nobody is on, is put right by itself", async () => {
+  for (const says of ["{}", "", served("laptop.tail1.ts.net", "http://127.0.0.1:3778"), served("laptop.tail1.ts.net", "http://localhost:3790/")]) {
+    const r = link({ says });
+    assert.match(await r.k.check(), /put right by itself/, says);
+    assert.deepEqual(r.asked, ["serve status --json", SERVE]);
+    assert.equal(await r.k.check(), null, "and that's it");
+    assert.equal(r.asked.length, 3);
+    assert.equal(r.said.length, 1);
+  }
+});
+
+test("a laptop renamed in Tailscale answers to its new name", async () => {
+  const r = link({ self: "travel.tail1.ts.net", hosts: ["laptop.tail1.ts.net"], says: served("laptop.tail1.ts.net", "http://127.0.0.1:3777") });
+  await r.k.check();
+  assert.deepEqual(r.hosts, ["travel.tail1.ts.net"]);
+  assert.equal(r.asked.at(-1), SERVE);
+  const same = link({ self: "travel.tail1.ts.net", hosts: ["laptop.tail1.ts.net"], says: served("travel.tail1.ts.net", "http://127.0.0.1:3777") });
+  assert.match(await same.k.check(), /another name/);
+  assert.equal(same.asked.length, 1, "Tailscale already has it");
+});
+
+test("the private link is left alone when it works, when it's something else of yours, and when it isn't on", async () => {
+  const leaves = async (how, why) => {
+    const r = link(how);
+    assert.equal(await r.k.check(), null, why);
+    assert.ok(!r.asked.includes(SERVE), why);
+    assert.deepEqual(r.hosts, how.hosts || ["laptop.tail1.ts.net"], why);
+  };
+  await leaves({ says: served("laptop.tail1.ts.net", "http://127.0.0.1:3777") }, "it works");
+  await leaves({ says: served("laptop.tail1.ts.net", "http://127.0.0.1:8080") }, "another app's port");
+  await leaves({ says: served("laptop.tail1.ts.net", "http://192.168.1.9:3778") }, "another computer");
+  await leaves({ says: JSON.stringify({ Web: { "laptop.tail1.ts.net:443": { Handlers: { "/": { Path: "C:\\\\files" } } } } }) }, "a folder you share");
+  await leaves({ says: JSON.stringify({ TCP: { 443: { TCPForward: "127.0.0.1:9000" } } }) }, "a port you pass on");
+  await leaves({ says: "this Tailscale doesn't know --json" }, "an answer it doesn't know");
+  await leaves({ says: served("laptop.tail1.ts.net", "http://127.0.0.1:3778"), busy: [3778] }, "another Quant Terminal is on that port");
+  await leaves({ on: false }, "not set up, or the public link");
+  await leaves({ ts: "off" }, "Tailscale is disconnected");
+  await leaves({ self: "", hosts: ["laptop.tail1.ts.net"] }, "Tailscale doesn't say its name");
+  // refused: said once, and not tried every two minutes
+  const no = link({ takes: false });
+  for (let i = 0; i < 5; i++) await no.k.check();
+  assert.equal(no.asked.filter((a) => a === SERVE).length, 1);
+  assert.match(no.said.join(), /remote\.js setup/);
+  no.clock += 3600001;
+  await no.k.check();
+  assert.equal(no.asked.filter((a) => a === SERVE).length, 2);
+});
+
 test("what Tailscale says about the laptop: its own full name only", () => {
   const peers = { a: { DNSName: "Laptop.tail1.ts.net.", Online: true }, b: { DNSName: "laptop-2.tail1.ts.net.", Online: false }, c: { DNSName: "old.tail1.ts.net." } };
   assert.equal(T.peerState(peers, "laptop.tail1.ts.net"), "on");

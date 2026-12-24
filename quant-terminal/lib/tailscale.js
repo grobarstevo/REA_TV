@@ -74,14 +74,14 @@ async function command() {
   return null;
 }
 const KEEP_MS = 20000;
-let last = { at: 0, value: null, peers: null };
+let last = { at: 0, value: null, peers: null, self: "" };
 let looking = null;
 export function state({ fresh = false } = {}) {
   if (!fresh && last.value && Date.now() - last.at < KEEP_MS) return Promise.resolve(last.value);
   looking ??= (async () => {
     const cmd = await command();
     const { state, text, data } = cmd ? readStatus(await exec(cmd, ["status", "--json"], 15000)) : MISSING;
-    last = { at: Date.now(), value: { state, text }, peers: data?.Peer || null };
+    last = { at: Date.now(), value: { state, text }, peers: data?.Peer || null, self: String(data?.Self?.DNSName || "").replace(/\.$/, "").toLowerCase() };
     return last.value;
   })().finally(() => (looking = null));
   return looking;
@@ -98,6 +98,75 @@ export function peerState(peers, host) {
 export async function sees(host) {
   const { state: now } = await state();
   return now === "connected" ? peerState(last.peers, host) : null;
+}
+
+// ---------- this computer's private link ----------
+// Tailscale passes this computer's own address (https://laptop.tail1234.ts.net) on to Quant Terminal
+// here; scripts/remote.js setup asks it to. If it forgets that, or still passes it to a port Quant
+// Terminal was on before, your other machines get no answer although all of it is running.
+// Quant Terminal's own ports: 3777 and the next 20, or those around the one it was given (server.js)
+const ours = (p, port) => (p >= 3777 && p <= 3797) || Math.abs(p - port) <= 20;
+
+// What `tailscale serve status --json` says about it: "ok", "missing", "moved" (it goes to another of
+// Quant Terminal's ports: { state, port }), or "other" (something else you put there, or an answer
+// this doesn't know: left alone).
+export function linkState(text, { host, port }) {
+  let j;
+  try {
+    j = JSON.parse(String(text).trim() || "{}") || {};
+  } catch {
+    return { state: "other" };
+  }
+  const at = j.Web?.[`${host}:443`]?.Handlers?.["/"];
+  if (!at) return { state: j.TCP?.["443"]?.TCPForward ? "other" : "missing" };
+  const to = Number(/^(?:https?:\/\/)?(?:127\.0\.0\.1|localhost):(\d+)\/?$/i.exec(at.Proxy || "")?.[1]);
+  if (to === port) return { state: "ok" };
+  return to && ours(to, port) ? { state: "moved", port: to } : { state: "other" };
+}
+
+// Looks at it every couple of minutes, and puts it right. Only a private link you set up (on), never
+// the public one, and never while another Quant Terminal answers at the port it goes to.
+export function linkKeeper({
+  port,
+  on = () => false,
+  hosts = () => [],
+  setHosts = () => {},
+  look = async () => ({ ...(await state({ fresh: true })), self: last.self }),
+  ask = async (args, timeout) => exec(await command(), args, timeout),
+  answers = async (p) => fetch(`http://127.0.0.1:${p}/api/health`, { signal: AbortSignal.timeout(3000) }).then(() => true, () => false),
+  say = (t) => console.log(`  ${t}`),
+  every = 2 * 60000,
+  now = () => Date.now(),
+} = {}) {
+  let wait = 0; // not again before this, after Tailscale refused
+  // Resolves what it did, in words, or null when there was nothing to do.
+  async function check() {
+    if (!on() || now() < wait) return null;
+    const ts = await look();
+    if (ts.state !== "connected" || !ts.self?.endsWith(".ts.net")) return null;
+    const r = await ask(["serve", "status", "--json"], 15000);
+    if (r.status) return null;
+    const is = linkState(r.stdout, { host: ts.self, port });
+    if (is.state === "other" || (is.state === "moved" && (await answers(is.port)))) return null;
+    const renamed = hosts()[0] !== ts.self;
+    if (is.state === "ok" && !renamed) return null;
+    if (renamed) setHosts([ts.self]); // the app only answers to names it knows
+    if (is.state !== "ok" && (await ask(["serve", "--bg", String(port)], 25000)).status) {
+      wait = now() + 3600000;
+      say("This computer's private link isn't working, and Tailscale didn't take it again. Run: node scripts/remote.js setup");
+      return null;
+    }
+    const did = `This computer's private link was put right by itself: ${is.state === "missing" ? "Tailscale had forgotten it" : is.state === "moved" ? `it went to port ${is.port}, and Quant Terminal is on ${port}` : "this computer has another name in Tailscale now"}.`;
+    say(did);
+    return did;
+  }
+  return {
+    check,
+    start(soon = 5000) {
+      const loop = () => check().catch(() => {}).finally(() => setTimeout(loop, every).unref?.());
+      setTimeout(loop, soon).unref?.();
+    },
+  };
 }
 
 // "Reconnect" on the Updates page: Tailscale's own Connect. Plain `up` with nothing else, which

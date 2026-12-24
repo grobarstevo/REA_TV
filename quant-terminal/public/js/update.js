@@ -76,6 +76,20 @@
 
   // ---------- Tailscale's connection ----------
   let hasOthers = false; // your PC, which has other machines to bring along
+  // The list follows by itself: every 4 seconds while a machine is being brought along, else every 20.
+  // (Not while this page does the following itself, nor while a tick is on its way.)
+  let looked = Date.now();
+  setInterval(async () => {
+    if (!last?.machines || last.via === "cloud" || working || document.hidden || $("fileBtn").classList.contains("busy")) return;
+    if (Date.now() - looked < (machines.some((m) => m.state === "working") ? 3500 : 19500)) return;
+    looked = Date.now();
+    const r = await api("/api/machines").catch(() => null);
+    if (!r?.list?.length || working || $("machines").querySelector("input:disabled:not([data-id=pc])")) return;
+    if (JSON.stringify(r.list) === JSON.stringify(machines)) return;
+    const moved = r.list.some((m) => machines.find((x) => x.id === m.id)?.state !== m.state);
+    showMachines(r.list, { still: !last.canFile });
+    if (moved) decide();
+  }, 1000);
   // While the page says it isn't connected, it looks again: the card goes once it is.
   setInterval(async () => {
     if ($("cutCard").hidden || working || document.hidden) return;
@@ -300,6 +314,27 @@
     return false;
   }
 
+  // Updated and running: the other machines are followed, with the page itself loaded anew before.
+  const KEEP = "qt-updated";
+  function keepFor(how) {
+    try {
+      sessionStorage.setItem(KEEP, JSON.stringify({ ...how, at: Date.now() }));
+      return true;
+    } catch {
+      return false; // (storage blocked)
+    }
+  }
+  function kept() {
+    try {
+      const how = JSON.parse(sessionStorage.getItem(KEEP));
+      sessionStorage.removeItem(KEEP);
+      return how && Date.now() - how.at < 120000 ? how : null;
+    } catch {
+      return null;
+    }
+  }
+  const followOn = async ({ done, tail, many }) => (many && ticked("behind", "working", "failed", "waiting").length ? settle(done, tail) : [`${done} ${tail}`, "good"]);
+
   // doneText(r): how it went, tail: what to do then
   async function run(path, busyText, doneText, tail) {
     busy((working = true));
@@ -339,7 +374,11 @@
         const h = await restarted(before);
         await load().catch(() => {});
         if (!h) result = ["Quant Terminal hasn't come back yet. If the new version won't start, it goes back to the one before by itself. Try Check again in a minute.", "bad"];
-        else if (h.commit && r.sha.startsWith(h.commit)) result = many && ticked("behind", "working", "failed", "waiting").length ? await settle(doneText(r), tail) : [`${doneText(r)}${byItself && !path.includes("undo") ? " Your PC gets it when it's back on." : ""} ${tail}`, "good"];
+        else if (h.commit && r.sha.startsWith(h.commit)) {
+          const how = { done: `${doneText(r)}${byItself && !path.includes("undo") ? " Your PC gets it when it's back on." : ""}`, tail, many };
+          if (keepFor(how)) return location.reload(); // from here this page is the new version's too (followOn)
+          result = await followOn(how);
+        }
         else result = [`The new version (${r.to}) didn't start, so it went back to ${h.commit || "the one before"} and that's running. Nothing was lost.`, "bad"];
       }
     } catch (e) {
@@ -391,5 +430,14 @@
     decide();
   };
 
-  load();
+  load().then(async () => {
+    const how = kept();
+    if (!how || !last) return;
+    busy((working = true));
+    const result = await followOn(how);
+    working = false;
+    if (result[1] === "good") $("go").hidden = true;
+    say(...result);
+    busy(false);
+  });
 })();

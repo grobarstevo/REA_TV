@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## The laptop's link repairs itself, and the list follows live, 24 Dec 2026
+
+- **The private link of a linked PC or laptop puts itself right** (`linkKeeper` in `lib/tailscale.js`): looked at 5 seconds after Quant Terminal starts, then every two minutes. Tailscale had forgotten it, it goes to a port Quant Terminal isn't on any more, or the computer was renamed in Tailscale: it's set again, as `remote.js setup` does. Left alone: a link that works, another app's port or a folder you share on that address, another Quant Terminal answering at that port, a public link, a link you turned off (`remote.js off`), and Tailscale while disconnected. A copy with a data folder of its own (all the tests) never touches it. It can't help while Quant Terminal is closed on the laptop.
+- **The list of machines was a picture from when the page opened**: a laptop that had finished kept saying "Updating… getting it" until a refresh. It now follows every 4 seconds while something is being updated (else every 20), with how long it has taken.
+- **After an update the Updates page itself stayed on the old version's page**, with its old wording. It loads anew once the new version runs, then goes on following the other machines.
+
+**Checked**: the link forgotten, on a wrong port, renamed, forgotten while running, and a port another copy is on, on stand-ins: back in about 6 seconds each, the last one left alone. Not tested: a real Tailscale. What had broken the real laptop's link isn't known; the repair line fixed it.
+
 ## Tailscale blamed when it was fine, 24 Dec 2026
 
 Reported: the laptop shown as having its Tailscale off while it was connected, and still not updated. Two messages were wrong:
