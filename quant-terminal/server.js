@@ -26,6 +26,8 @@ import * as info from "./lib/market-info.js";
 import * as people from "./lib/people.js";
 import * as update from "./lib/update.js";
 import * as autoupdate from "./lib/autoupdate.js";
+import * as machines from "./lib/machines.js";
+import * as tailscale from "./lib/tailscale.js";
 import * as crash from "./lib/crash.js";
 import * as ntaddon from "./lib/ntaddon.js";
 import * as watch from "./lib/watch.js";
@@ -436,11 +438,11 @@ export function clientAddress(req) {
   return (said || a).replace(/^::ffff:/, "").slice(0, 64);
 }
 // Changes to what runs on the PC itself: your own indicators' code (it runs here), the sync folder,
-// stopping the app. Not over the public link,
+// stopping the app, an update from a file, which machines it goes to. Not over the public link,
 // even signed in as you: a password stolen there can't run code on this PC or point it elsewhere.
 function pcOnly(p, method) {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|shutdown)$/.test(p);
+  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|shutdown|machines|tailscale|update\/file(\/install)?)$/.test(p);
 }
 
 // What answers without signing in: the sign-in page and the app's files (no data in them), and the
@@ -453,7 +455,7 @@ function openToAll(p) {
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|link-laptop|trades|orders)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|machines|tailscale|link-laptop|trades|orders)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -828,7 +830,7 @@ async function route(req, res, url, p, q, user) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
       if (p === "/api/peer/ping")
-        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.role() === "laptop" ? { direct: 1, previous: update.previous() } : {}), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
       // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
       if (p === "/api/peer/workspace" && req.method === "GET") {
@@ -858,7 +860,19 @@ async function route(req, res, url, p, q, user) {
       if (p === "/api/peer/update" && req.method === "POST") {
         const { action, skipTests, on } = await readBody(req);
         if (!["update", "undo", "auto"].includes(action)) return send(res, 400, { error: "Unknown update action" });
-        return updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
+        return await updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
+      }
+      // your PC bringing the laptop its version (lib/machines.js): the PC's public key, which the
+      // laptop asks for once, and on the laptop a version signed with it. Never from the internet.
+      if (p === "/api/peer/key" && req.method === "GET")
+        return peer.role() === "primary" ? send(res, 200, { key: machines.publicKey() }) : send(res, 404, { error: "Only your PC has that" });
+      if (p === "/api/peer/install" && req.method === "POST") {
+        if (peer.role() !== "laptop" || fromInternet(req)) return send(res, 403, { error: "Only your laptop takes versions from your PC, over your own private links." });
+        const done = await machines.takeFromPc(await readBody(req, 60e6), pcLink());
+        const now = done.already && (await commitNow())?.sha === done.sha;
+        send(res, 200, { ok: true, ...done, restarting: !now });
+        if (!now) update.restart(req.socket.localPort, done.already ? "files" : undefined);
+        return;
       }
       if (p === "/api/peer/workspace" && req.method === "PUT") {
         const sent = await readBody(req, 20e6, { gzip: true });
@@ -980,6 +994,22 @@ async function route(req, res, url, p, q, user) {
       fs.rmSync(path.join(CUSTOM, file), { force: true });
       return send(res, 200, { ok: true });
     }
+    // Settings > Updates, on your PC's own links: your machines and which of them it brings along
+    // (lib/machines.js), an update from a file, and Tailscale's connection. Not on the cloud copy.
+    if (p === "/api/machines" || p === "/api/tailscale" || p.startsWith("/api/update/file")) {
+      if (peer.isStandby()) return send(res, 409, { error: "Open this on your PC's own link (PRI): the public link can't do that." });
+      if (p === "/api/machines") {
+        if (req.method === "POST") machines.setWanted((await readBody(req)).with);
+        return send(res, 200, keeper ? await keeper.list() : { list: [], tailscale: null });
+      }
+      if (p === "/api/tailscale" && req.method === "POST") return send(res, 200, await tailscale.reconnect());
+      if (p === "/api/update/file" && req.method === "POST") return send(res, 200, await update.stageFile((await readBody(req, 40e6)).text));
+      if (p === "/api/update/file" && req.method === "DELETE") {
+        await update.dropFile();
+        return send(res, 200, { ok: true });
+      }
+      if (p === "/api/update/file/install" && req.method === "POST") return await updateDo(res, "file", { skipTests: q.skipTests === "1" }, req.socket.localPort);
+    }
     // Settings > Updates, the same on any device and either link: what's new on GitHub, update to
     // it, or go back a version. The PC (a git copy) does it and restarts (scripts/restart.js), then
     // brings the cloud copy to the same version; on the cloud copy the page's requests go to the PC.
@@ -989,8 +1019,12 @@ async function route(req, res, url, p, q, user) {
       // ?startup=1: the app asking as it opens (app.js checkForUpdate); a recent answer will do
       const recent = q.startup === "1";
       if (peer.isStandby()) return updateViaPc(res, updateAction, body, { recent });
-      if (updateAction === "status") return send(res, 200, await updateStatus({ recent }));
-      return updateDo(res, updateAction, body, req.socket.localPort);
+      if (updateAction === "status") {
+        const st = await updateStatus({ recent });
+        // from a file: on this computer's own links only
+        return send(res, 200, fromInternet(req) ? st : { ...st, canFile: true, file: await update.fileStatus() });
+      }
+      return await updateDo(res, updateAction, body, req.socket.localPort);
     }
     if (p === "/api/shutdown" && req.method === "POST") {
       // Lets the installer stop a running copy before updating it, on any OS.
@@ -1008,8 +1042,12 @@ async function route(req, res, url, p, q, user) {
   }
 }
 
-// Updates by themselves, and bringing the cloud copy along (lib/autoupdate.js), when running.
+// Updates by themselves, and bringing the cloud copy along (lib/autoupdate.js), when running; and
+// your other machines (lib/machines.js).
 let updater = null;
+let keeper = null;
+// on the laptop: where your PC is, to ask it for its key
+const pcLink = () => ({ pcUrl: peer.links().pc || null, token: peer.peerConfig()?.token || "" });
 
 // What the Updates page shows. On the PC, also the cloud copy's version, so the page gives one
 // answer for both: { on: false } when it isn't answering. The app asks too as it opens (recent):
@@ -1018,31 +1056,42 @@ let updater = null;
 const UPDATE_RECENT_MS = 10 * 60000;
 let lastUpdateStatus = { at: 0, st: null };
 async function updateStatus({ recent = false } = {}) {
-  if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return lastUpdateStatus.st;
+  // (Tailscale's connection is always as it is now)
+  const ts = peer.role() && !peer.isStandby() ? await tailscale.state() : null;
+  if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return { ...lastUpdateStatus.st, tailscale: ts };
   const st = { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() };
   if (peer.role() === "primary") {
     const b = await peer.peerBuild();
     st.cloud = b === undefined ? { on: false } : { on: true, sha: b };
+    if (keeper && !recent) st.machines = (await keeper.list()).list;
   }
   lastUpdateStatus = { at: Date.now(), st };
-  return st;
+  return { ...st, tailscale: ts };
 }
 
 // Update now, Go back, or the switch for updates by themselves, done here (on the PC).
 async function updateDo(res, action, { skipTests = false, on } = {}, port) {
   if (action === "auto") return send(res, 200, autoupdate.setOn(on));
   if (action === "update" && peer.role() === "primary" && updater) {
-    // nothing new on GitHub, but the cloud copy runs another version: bring it to this one
+    // nothing new on GitHub (or it isn't answering), but another of your machines runs another
+    // version: bring the ticked ones to this one (cloudOnly: this PC itself doesn't restart)
     const st = await update.check();
-    const cloud = st.ok && !st.behind && st.current ? await peer.peerBuild() : undefined;
-    if (cloud !== undefined && cloud !== st.current?.sha) {
-      updater.cloudFollow(true).catch(() => {});
-      return send(res, 200, { ok: true, cloudOnly: true, to: st.current.short, sha: st.current.sha });
+    if (!st.canUpdate && st.current) {
+      // the files here changed under the running copy (a git pull by hand): onto them first
+      const ran = await commitNow();
+      if (ran?.sha && ran.sha !== st.current.sha) {
+        await update.startupCheck();
+        send(res, 200, { ok: true, to: st.current.short, sha: st.current.sha, restarting: true });
+        return update.restart(port, "files");
+      }
+      const { go, waiting } = await keeper.bringAll();
+      if (go.length || waiting.length) return send(res, 200, { ok: true, cloudOnly: true, bringing: go, waiting, to: st.current.short, sha: st.current.sha });
     }
   }
-  const done = action === "update" ? await update.apply(undefined, { skipTests }) : await update.undo();
+  const done = action === "undo" ? await update.undo() : await update.apply(undefined, { skipTests, file: action === "file" });
+  if (action === "file") await update.dropFile();
   send(res, 200, { ok: true, ...done, restarting: true });
-  update.restart(port); // and once it's up again, the cloud copy follows
+  update.restart(port); // and once it's up again, the cloud copy and the laptop follow
 }
 
 // On the cloud copy (no git of its own): the PC does it. What the PC said goes back as it was,
@@ -1182,8 +1231,28 @@ if (isMain) {
     peerRole: peer.role,
     peerUrl: () => peer.peerConfig()?.peer,
     cloudBuild: peer.peerBuild,
+    cloudWanted: () => machines.wanted().cloud,
+    laptopFollow: () => keeper.followLaptop(),
+  });
+  keeper = machines.machineKeeper({
+    role: peer.role,
+    laptopUrl: () => peer.links().laptop || null,
+    running: commitNow,
+    token: () => peer.peerConfig()?.token || "",
+    cloudBuild: peer.peerBuild,
+    cloudFollow: updater.cloudFollow,
+    cloudGoing: updater.cloudGoing,
+    cloudLast: () => autoupdate.settings().cloud || null,
+    tailscale: () => tailscale.state(),
+    notify: tellSoon,
   });
   updater.start();
+  keeper.start();
+  // on the laptop: your PC's key, asked for once, so it can bring this laptop its versions
+  (function askPc() {
+    if (peer.role() === "laptop") machines.pcKey(pcLink()).catch(() => {});
+    setTimeout(askPc, 60000).unref();
+  })();
   // live data stopping while futures are open, and big news coming up (lib/watch.js)
   let lastNotice = "";
   const notice = (text) => broadcast("notice", { text }, "owner");

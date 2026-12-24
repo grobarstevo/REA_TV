@@ -2668,6 +2668,18 @@ class App {
     if (ms) setTimeout(() => el.remove(), ms);
   }
 
+  // The button on that note about Tailscale (checkForUpdate): its own Connect, on this computer
+  async reconnectTailscale() {
+    this.toast("Connecting Tailscale…", "", 6000);
+    try {
+      const ts = await api.post("/api/tailscale", {});
+      if (ts.state === "connected") this.toast("Tailscale is connected again.");
+      else this.toast(ts.text, "err", 0);
+    } catch (e) {
+      this.toast(e.message, "err", 0);
+    }
+  }
+
   // As the app opens: is a newer Quant Terminal on GitHub? Says so only when there is one (up to
   // date, nothing shows), and only to you: people you let in can't update it. On the public link
   // the PC answers, and with the PC off nothing shows.
@@ -2678,6 +2690,16 @@ class App {
       st = await api.get("/api/update?startup=1");
     } catch {
       return;
+    }
+    // Tailscale switched off on the computer this runs on: nothing else says why the phone can't
+    // open the private link, and updates can't reach the other machines
+    const ts = st?.via === "cloud" ? null : st?.tailscale;
+    if (ts && !["connected", "starting"].includes(ts.state)) {
+      const can = ts.state === "off" || ts.state === "unknown";
+      this.toast(`${ts.text} Until it's connected, your phone can't open this computer's private link (PRI).`, "err", 0, {
+        label: can ? "Reconnect" : "Updates…",
+        run: can ? () => this.reconnectTailscale() : () => location.assign("/update.html"),
+      });
     }
     const n = Number(st?.behind) || 0;
     if (!st?.ok || n < 1) return;

@@ -32,6 +32,24 @@
   .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; color: #fff; font-weight: 600; }
   .switch input { width: 20px; height: 20px; margin: 0; accent-color: #2962ff; flex: none; }
   .lines div { margin-top: 6px; }
+  .card button { margin-top: 12px; }
+  .cut { border-color: rgba(247, 82, 95, 0.55); background: rgba(247, 82, 95, 0.1); }
+  .cut .big { color: #ff8a93; font-weight: 600; }
+  .machine { display: grid; grid-template-columns: 20px 1fr auto; column-gap: 12px; align-items: center; padding: 11px 0; border-top: 1px solid #2a2e39; cursor: pointer; }
+  .machine:first-child { border-top: 0; padding-top: 4px; }
+  .machine.still { cursor: default; }
+  .machine.notick { grid-template-columns: 1fr auto; }
+  .machine.notick .why { grid-column: 1 / -1; }
+  .machine input { width: 20px; height: 20px; margin: 0; accent-color: #2962ff; }
+  .machine .who { color: #fff; font-weight: 600; min-width: 0; }
+  .machine .ver { display: block; font: 12px ui-monospace, Consolas, monospace; color: #787b86; font-weight: 400; }
+  .machine .state { font-size: 13px; font-weight: 600; text-align: right; }
+  .machine .why { grid-column: 2 / -1; font-size: 13px; color: #9598a1; margin-top: 3px; }
+  .state.good { color: #4fd1c5; } .state.bad { color: #ff8a93; } .state.wait { color: #8fb0ff; } .state.off { color: #787b86; }
+  label.btn { position: relative; }
+  label.btn input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+  label.btn:focus-within { outline: 2px solid #2962ff; outline-offset: 2px; }
+  label.btn.busy { opacity: 0.55; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -43,6 +61,12 @@
 
   <div id="msg" class="msg wait" role="status">Asking GitHub what's new…</div>
 
+  <div id="cutCard" class="card cut" role="alert" hidden>
+    <div class="big">Tailscale isn't connected</div>
+    <div id="cutWhy" class="muted"></div>
+    <button id="reconnect">Reconnect</button>
+  </div>
+
   <div class="card">
     <div class="label">Running now</div>
     <div id="now" class="big">…</div>
@@ -52,26 +76,32 @@
   <div id="newCard" class="card" hidden>
     <div class="label" id="newLabel">New on GitHub</div>
     <ul id="list"></ul>
+    <button id="drop" class="quiet" hidden>Don't use this file</button>
   </div>
 
-  <div id="autoCard" class="card" hidden>
-    <label class="switch"><input type="checkbox" id="auto"> Install updates by themselves</label>
-    <div class="muted lines">
-      <div>Only while futures are closed, so it never restarts while you trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. Each version has to pass its own tests first, and you get a Discord message after (Settings &gt; Alerts to my phone). Your cloud copy is brought along too, open pages load the new version by themselves, and NinjaTrader's add-on is updated in the same hours when it changed.</div>
-      <div id="autoNext"></div>
-      <div id="autoLast"></div>
-      <div id="autoCloud"></div>
-      <div id="autoAddon"></div>
-    </div>
+  <div id="machinesCard" class="card" hidden>
+    <div class="label">Your machines</div>
+    <div id="machines"></div>
   </div>
 
   <button id="go" hidden>Update now</button>
   <button id="anyway" class="quiet" hidden>Install anyway, without the tests</button>
+  <label id="fileBtn" class="btn quiet" hidden><span>Install from a file…</span><input type="file" id="file" accept=".mjs" aria-label="Choose an update file"></label>
   <button id="again" class="quiet" hidden>Check again</button>
   <button id="back" class="quiet" hidden>Go back to the version before</button>
-  <a class="btn quiet" href="/">Back to the charts</a>
+  <a class="btn quiet" href="/" style="margin-bottom:14px">Back to the charts</a>
 
-  <p class="muted" style="margin-top:18px">This page is the same on every device and link. Updates are done by your PC, which keeps the copy from GitHub, so it has to be on; right after, it brings your public link (the cloud copy) to the same version, so everything runs one version. Updating takes a minute or two: the new version's tests run on a separate copy, it has to start, then Quant Terminal restarts for a moment. If a test fails, nothing changes; if the new version won't start, it goes back by itself. Your charts, views and settings aren't touched.</p>
+  <div id="autoCard" class="card" hidden>
+    <label class="switch"><input type="checkbox" id="auto"> Install updates by themselves</label>
+    <div class="muted lines">
+      <div>Only while futures are closed, so it never restarts while you trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM. Each version has to pass its own tests first, and you get a Discord message after (Settings &gt; Alerts to my phone). Your PC brings your other machines along too, open pages load the new version by themselves, and NinjaTrader's add-on is updated in the same hours when it changed.</div>
+      <div id="autoNext"></div>
+      <div id="autoLast"></div>
+      <div id="autoAddon"></div>
+    </div>
+  </div>
+
+  <p class="muted" style="margin-top:18px">Your PC goes first. It runs the new version's own tests on a separate copy, which takes a minute or two; if one fails, nothing changes. Then it restarts for a moment and brings the machines you ticked to the same version itself. One that's off gets it when it's back on. If a new version won't start, that machine goes back to the one before by itself. Your charts, views and settings aren't touched. Update files, the ticks and Reconnect work on your private links (PRI) only.</p>
 </main>
 <script src="/js/update.js"></script>
 </body>

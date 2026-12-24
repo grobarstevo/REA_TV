@@ -344,3 +344,114 @@ test("QT_GIT names git directly", { skip: process.platform === "win32" }, () => 
 });
 
 test.after(() => tidy(tmp));
+
+// ---------- without GitHub: a file, or the laptop's from the PC ----------
+const bundleOf = (dir, sha, since) => {
+  const f = path.join(tmp, `b-${sha.slice(0, 7)}-${since.slice(0, 7)}.bundle`);
+  git(dir, "update-ref", "refs/quant/update", sha);
+  git(dir, "bundle", "create", f, "refs/quant/update", `^${since}`);
+  return fs.readFileSync(f);
+};
+const fileText = (sha, bundle) => `// an update\nconst SHA = "${sha}";\nconst BRANCH = "refs/quant/update";\nconst BUNDLE = "${bundle.toString("base64")}";\nthrow new Error("never run");\n`;
+const fresh = (name) => {
+  const dir = path.join(tmp, name);
+  git(tmp, "clone", "-q", "--config", "core.autocrlf=false", hub, dir);
+  return { dir, app: path.join(dir, "app"), head: () => git(dir, "rev-parse", "HEAD") };
+};
+// a version made here and not sent to GitHub
+const local = (dir, msg, files) => {
+  for (const [f, t] of Object.entries(files)) write(dir, f, t);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", msg);
+  return git(dir, "rev-parse", "HEAD");
+};
+
+test("an update file: read, not run; shown, then installed without GitHub; and Go back works", async () => {
+  store.write("update", {});
+  const maker = fresh("maker");
+  const me = fresh("by-file");
+  const before = me.head();
+  const sha = local(maker.dir, "Not on GitHub yet", { "app/lib/two.js": "export const two = () => 8 / 4;\n" });
+  const text = fileText(sha, bundleOf(maker.dir, sha, before));
+  await assert.rejects(U.stageFile("const SHA = 'x'", me.app), /isn't a Quant Terminal update file/);
+  await assert.rejects(U.stageFile(fileText("e".repeat(40), bundleOf(maker.dir, sha, before)), me.app), /doesn't hold the version it says/);
+  await assert.rejects(U.stageFile(fileText(sha, Buffer.from("junk")), me.app), /couldn't be read/);
+  await assert.rejects(U.apply(me.app, { file: true }), (e) => e.status === 400 && /Choose an update file first/.test(e.message));
+
+  const st = await U.stageFile(text, me.app);
+  assert.equal(st.canUpdate, true, st.reason);
+  assert.deepEqual(st.commits, ["Not on GitHub yet"]);
+  assert.equal(me.head(), before, "nothing changed yet");
+  git(me.dir, "remote", "set-url", "origin", path.join(tmp, "no-such-hub"));
+  const r = await U.apply(me.app, { file: true });
+  assert.equal(r.sha, sha);
+  assert.equal(me.head(), sha);
+  assert.match((await U.fileStatus(me.app)).reason, /already runs that version/);
+  assert.equal((await U.stageFile(text, me.app)).canUpdate, false, "chosen again: said, not installed twice");
+  await U.undo(me.app);
+  assert.equal(me.head(), before);
+  await U.stageFile(text, me.app);
+  await U.dropFile(me.app);
+  assert.equal((await U.fileStatus(me.app)).ok, false);
+});
+
+test("a file's version that fails its tests, or that this copy can't move to, changes nothing", async () => {
+  store.write("update", {});
+  const maker = fresh("maker2");
+  const me = fresh("by-file2");
+  const before = me.head();
+  const pkg = '{ "type": "module", "scripts": { "test": "node --test test/a.test.js" } }\n';
+  const bad = local(maker.dir, "Fails its test", { "app/package.json": pkg, "app/test/a.test.js": 'import { test } from "node:test";\ntest("two is two", () => { throw new Error("no"); });\n' });
+  await U.stageFile(fileText(bad, bundleOf(maker.dir, bad, before)), me.app);
+  await assert.rejects(U.apply(me.app, { file: true }), /failed its own tests/);
+  assert.equal(me.head(), before);
+  assert.match((await U.fileStatus(me.app)).testsFailed, /two is two/, "and the page can offer Install anyway");
+  // made for a copy newer than this one
+  const next = local(maker.dir, "Later", { "app/lib/two.js": "export const two = () => 3 - 1;\n" });
+  const older = fresh("by-file3");
+  await assert.rejects(U.stageFile(fileText(next, bundleOf(maker.dir, next, bad)), older.app), /made for a newer version than this computer has/);
+  // this copy has work of its own
+  local(older.dir, "Mine", { "app/mine.txt": "x\n" });
+  const st = await U.stageFile(fileText(next, bundleOf(maker.dir, next, before)), older.app);
+  assert.equal(st.canUpdate, false);
+  assert.match(st.reason, /changes of its own/);
+});
+
+test("the laptop takes the PC's version forward only; one that won't load leaves it where it was", async () => {
+  store.write("update", {});
+  const from = fresh("sender");
+  const lap = fresh("laptop");
+  const before = lap.head();
+  assert.equal(await U.compare(before, from.app), "same");
+  const next = local(from.dir, "Next", { "app/lib/two.js": "export const two = () => 4 - 2;\n" });
+  assert.equal(await U.compare(before, from.app), "older");
+  assert.equal(await U.compare("f".repeat(40), from.app), "unknown");
+  assert.equal(await U.onGitHub(from.app), false);
+  const v = await U.bundleFor(before, from.app);
+  assert.equal(v.sha, next);
+  const r = await U.receive(v, lap.app);
+  assert.equal(r.sha, next);
+  assert.equal(lap.head(), next);
+  assert.equal(U.previous(), before, "Go back works there too");
+  assert.equal((await U.receive(v, lap.app)).already, true);
+
+  const broken = local(from.dir, "Broken", { "app/lib/two.js": "export const two = () => {\n" });
+  await assert.rejects(U.receive(await U.bundleFor(next, from.app), lap.app), /wouldn't start|doesn't start|didn't|mistake|error/i);
+  assert.equal(lap.head(), next, "put back");
+  assert.notEqual(broken, next);
+  // the PC went back: an older version isn't put over a newer one
+  await assert.rejects(U.receive({ sha: before, bundle: bundleOf(from.dir, next, before) }, lap.app), (e) => e.status >= 400);
+  assert.equal(lap.head(), next);
+  // changes made on the laptop are never put over
+  local(lap.dir, "Mine", { "app/mine.txt": "x\n" });
+  const fixed = local(from.dir, "Fixed", { "app/lib/two.js": "export const two = () => 2;\n" });
+  await assert.rejects(U.receive({ sha: fixed, bundle: bundleOf(from.dir, fixed, next) }, lap.app), /changes of its own/);
+});
+
+test("scripts/pack-update.js makes a file the Updates page takes, with nothing but the update in it", async () => {
+  const shell = fs.readFileSync(new URL("../scripts/update-file.mjs", import.meta.url), "utf8");
+  for (const name of ["SHA", "BRANCH", "BUNDLE"]) assert.equal(shell.split(`const ${name} = "";`).length, 2, `one place for ${name}`);
+  const r = U.readFile(shell.replace('const SHA = "";', `const SHA = "${"a".repeat(40)}";`).replace('const BUNDLE = "";', 'const BUNDLE = "QUJD";').replace(/\n/g, "\r\n"));
+  assert.deepEqual([r.sha, r.bundle.toString()], ["a".repeat(40), "ABC"], "even if Windows changed its line endings");
+  assert.throws(() => U.readFile(shell), /isn't a Quant Terminal update file/, "the empty shell");
+});

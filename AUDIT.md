@@ -38,6 +38,23 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Updates for every machine from one page, 24 Dec 2026
+
+Asked for after an update by file took an evening: a wrong window, a wrong Windows account, and Tailscale disconnected without anything saying so.
+
+1. **Settings > Updates lists the PC, the laptop and the cloud copy**, with a tick, a version and a state each. One press: the PC tests the version once, installs it, then brings the ticked ones along. The laptop now gets it from the PC directly, not only from GitHub.
+2. **Install from a file** on the page, for the same machines. The file is only read, never run.
+3. **A machine that's off waits** and gets the version when it's back; so do both when Tailscale was disconnected on the PC.
+4. **Tailscale disconnected** is said on the page and as the app opens, with **Reconnect**.
+
+**Safety.** The key the three copies share is on the cloud server too, so it isn't enough to put code on the laptop: each version is signed (Ed25519) by a key that stays on the PC, and the laptop asks the PC itself for the public half, once. Files, ticks and Reconnect are refused over the public link and for people let in. Every machine still goes back by itself if a version won't start.
+
+**Found and fixed on the way**
+- *Update now* that failed said only "Something went wrong on the PC", not why (a failed test, say). The reason comes through now.
+- In the seconds between installing a version and restarting on it, the PC could have sent the others a version it hadn't started on yet. Only a version the PC runs goes further.
+
+**Checked**: 684 tests and 13 screens pass. Three stand-in machines with the real page in a browser: file to all three, laptop off and back, a refused cloud copy, a version that won't start, Go back, Tailscale off and Reconnect, forged and public-link requests. **Not checked**: real Windows, the real laptop, the real cloud copy and real Tailscale with this version.
+
 ## Trades off the charts, and a clearer replay, 23 Dec 2026 (night)
 
 1. **Your trades stay off the charts** unless you tick **Show my trades on the charts** (Today's trades, or the order ticket). The tick covers past trades, the open position and working orders.

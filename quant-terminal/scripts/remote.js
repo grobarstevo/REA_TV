@@ -13,32 +13,18 @@
 // Needs Tailscale installed and signed in on this computer (https://tailscale.com/download), and
 // Quant Terminal running (node scripts/launch.js).
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import { remoteHosts, remotePublic, setRemoteHosts } from "../lib/remote.js";
+import { statusSync, tailscaleCmd } from "../lib/tailscale.js";
 import { localHeaders, myPort } from "./local-key.js";
 
-
-// The Tailscale command line: on the PATH, or where the Windows and Mac apps put it.
-function tailscaleCmd() {
-  const candidates = ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
-  for (const c of candidates) {
-    if (c.includes(path.sep) || c.includes("\\") ? fs.existsSync(c) : true) {
-      const r = spawnSync(c, ["version"], { encoding: "utf8" });
-      if (!r.error && r.status === 0) return c;
-    }
-  }
-  return null;
-}
 const run = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8" });
 
 const appPort = () => myPort({ timeout: 3000 });
 
 function tailnetName(ts) {
-  const r = run(ts, ["status", "--json"]);
-  if (r.status !== 0) return { error: (r.stderr || r.stdout || "").trim() };
-  const j = JSON.parse(r.stdout);
-  if (j.BackendState !== "Running") return { error: `Tailscale is ${j.BackendState || "not running"}. Open the Tailscale app and sign in.` };
+  const st = statusSync(ts);
+  if (st.state !== "connected") return { error: st.text };
+  const j = st.data;
   const name = String(j.Self?.DNSName || "").replace(/\.$/, "").toLowerCase();
   if (!name.endsWith(".ts.net")) return { error: "Turn on MagicDNS in the Tailscale admin page (DNS tab), then run this again." };
   return { name };

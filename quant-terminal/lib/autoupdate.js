@@ -14,6 +14,9 @@
 //   version as the PC, and a cloud copy that was off catches up too. Turning this off stops the
 //   updates and the catching up in those hours; a version you install yourself is still brought along.
 //
+// - So does your laptop, straight from the PC (lib/machines.js), in the same hours and after each
+//   update. Untick either on the Updates page and the PC leaves it alone.
+//
 // Only on a git copy that isn't the cloud copy (that one has no git; the PC brings it its updates).
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -75,7 +78,8 @@ export function deployCloud(name, root = update.ROOT) {
     child.on("error", (e) => (out += e.message));
     child.on("close", (code) => {
       clearTimeout(kill);
-      const lines = out.trim().split("\n").filter(Boolean);
+      // (not Node's own warnings, which can come in between)
+      const lines = out.trim().split("\n").filter((l) => l && !/^\(node:\d+\)|^\(Use `node --/.test(l));
       const said = lines.filter((l) => !/^\d+\. /.test(l)); // what went wrong, not the steps before it
       resolve({ ok: code === 0, text: code === 0 ? "" : (said.length ? said : lines).slice(-2).join(" ") || "It didn't finish in 6 minutes (Tailscale may want you to confirm it's you)." });
     });
@@ -98,6 +102,8 @@ export function autoUpdater({
   peerUrl = () => null,
   cloudBuild = async () => undefined, // the cloud copy's version (sha), null when it has none, undefined when it's off
   deploy = deployCloud,
+  cloudWanted = () => true, // the cloud copy's tick on the Updates page
+  laptopFollow = async () => null, // lib/machines.js followLaptop
 } = {}) {
   const say = (text, kind = "info") => {
     remember({ last: { at: now().toISOString(), text, kind } });
@@ -125,16 +131,23 @@ export function autoUpdater({
   }
 
   // force: asked for on the Updates page, so a recent failed try doesn't hold it back
-  async function cloudFollow(force = false) {
-    if (peerRole() !== "primary") return null;
+  // (one at a time: a second copy over the first would break both)
+  let cloudNow = null;
+  let copying = false;
+  const cloudFollow = (force = false) => (cloudNow ??= bringCloud(force).finally(() => (cloudNow = null)));
+  async function bringCloud(force) {
+    if (peerRole() !== "primary" || !cloudWanted()) return null;
     const me = await current();
     const name = cloudName(peerUrl());
     if (!me || !name) return null;
+    const ran = await runningBuild(); // only a version that's proven to start here goes any further
+    if (ran?.sha && ran.sha !== me.sha) return null;
     const theirs = await cloudBuild();
     if (theirs === undefined || theirs === me.sha) return null; // off, or already the same
     const tried = settings().cloud;
     if (!force && tried?.sha === me.sha && !tried.ok && now() - new Date(tried.at) < CLOUD_RETRY_MS) return null;
-    const r = await deploy(name, root);
+    copying = true;
+    const r = await deploy(name, root).finally(() => (copying = false));
     remember({ cloud: { sha: me.sha, ok: r.ok, at: now().toISOString(), text: r.text } });
     if (!r.ok) await notify(`Your cloud copy didn't take version ${me.short}: ${r.text} At the PC, run: node scripts/cloud.js deploy`).catch(() => {});
     return r;
@@ -181,6 +194,7 @@ export function autoUpdater({
         return "restarted";
       }
       await cloudFollow();
+      await laptopFollow();
       return null;
     } finally {
       running = false;
@@ -193,10 +207,14 @@ export function autoUpdater({
     tick,
     afterRestart,
     cloudFollow,
+    cloudGoing: () => copying,
     start() {
       afterRestart().catch(() => {});
-      // the cloud copy to this version, once this one is settled in
-      soon = setTimeout(() => cloudFollow().catch(() => {}), Number(process.env.QT_CLOUD_SOON_MS) || 20000);
+      // the cloud copy and the laptop to this version, once this one is settled in
+      soon = setTimeout(() => {
+        cloudFollow().catch(() => {});
+        laptopFollow().catch(() => {});
+      }, Number(process.env.QT_CLOUD_SOON_MS) || 20000);
       soon.unref?.();
       const loop = () => {
         timer = setTimeout(() => tick().catch(() => {}).finally(loop), EVERY_MS);

@@ -206,6 +206,9 @@ test("deployCloud reports what the deploy said when it didn't work", async () =>
   fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("1. Packing"); console.log("NOT READY: " + process.argv.slice(2).join(" ")); process.exitCode = 1;\n');
   const r = await A.deployCloud("qt-cloud", root);
   assert.deepEqual(r, { ok: false, text: "NOT READY: deploy qt-cloud --auto" }, "what went wrong, not the steps before it");
+  // a warning Node prints on its own isn't a reason
+  fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("NOT READY: it is off."); console.error("(node:123) ExperimentalWarning: something\\n(Use `node --trace-warnings ...` to show where the warning was created)"); process.exitCode = 1;\n');
+  assert.deepEqual(await A.deployCloud("qt-cloud", root), { ok: false, text: "NOT READY: it is off." });
   fs.writeFileSync(path.join(root, "scripts", "cloud.js"), 'console.log("READY.");\n');
   assert.deepEqual(await A.deployCloud("qt-cloud", root), { ok: true, text: "" });
   tidy(root);
@@ -257,4 +260,36 @@ test("files pulled by hand that don't load: it keeps running and says why, once"
   assert.match(r.notes[0], /files on this PC changed to ddddddd, but it kept running the version before: .*SyntaxError/);
   assert.equal(await r.u.tick(), null, "said once");
   assert.equal(r.notes.length, 1);
+});
+
+// ---------- the ticks on the Updates page ----------
+test("the cloud copy unticked is left alone, one copy goes at a time, and never a version not started here yet", async () => {
+  let wanted = false;
+  let ran = "a".repeat(40);
+  let copies = 0;
+  let going = 0;
+  const u = A.autoUpdater({
+    current: async () => ({ sha: "b".repeat(40), short: "bbbbbbb" }),
+    runningBuild: async () => ({ sha: ran }),
+    peerRole: () => "primary",
+    peerUrl: () => "https://qt-cloud.tail1.ts.net",
+    cloudBuild: async () => "0".repeat(40),
+    cloudWanted: () => wanted,
+    deploy: async () => {
+      copies++;
+      assert.equal(++going, 1, "two at once");
+      assert.equal(u.cloudGoing(), true);
+      await new Promise((ok) => setTimeout(ok, 20));
+      going--;
+      return { ok: true, text: "" };
+    },
+    notify: async () => {},
+  });
+  assert.equal(await u.cloudFollow(true), null, "unticked");
+  wanted = true;
+  assert.equal(await u.cloudFollow(true), null, "this PC still runs the one before");
+  ran = "b".repeat(40);
+  await Promise.all([u.cloudFollow(true), u.cloudFollow(), u.cloudFollow(true)]);
+  assert.equal(copies, 1);
+  assert.equal(u.cloudGoing(), false);
 });

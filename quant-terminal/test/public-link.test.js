@@ -130,6 +130,29 @@ test("over the public link, even the owner can't change what runs on the PC", as
   assert.notEqual(own.status, 403);
 });
 
+test("updates from a file, the machines' ticks and Tailscale's Reconnect: never over the public link, nor for a friend", async () => {
+  const cookie = cookieOf(people.startSession("owner"));
+  const ana = cookieOf(people.startSession(people.list().people.find((p) => p.name === "Ana").id));
+  const all = [["POST", "/api/machines"], ["POST", "/api/tailscale"], ["POST", "/api/update/file"], ["DELETE", "/api/update/file"], ["POST", "/api/update/file/install"]];
+  for (const [method, p] of all) {
+    const body = method === "POST" ? {} : undefined;
+    const net = await call(method, p, { body, cookie, headers: funnel("203.0.113.9") });
+    assert.equal(net.status, 403, `${method} ${p} over the public link`);
+    assert.match((await net.json()).error, /can't be done over the public link/);
+    assert.equal((await call(method, p, { body, cookie: ana, headers: tailnet("100.64.0.3") })).status, 403, `${method} ${p} by a friend`);
+    assert.equal((await call(method, p, { body, headers: tailnet("100.64.0.4") })).status, 401, `${method} ${p} signed out`);
+  }
+  assert.equal((await call("GET", "/api/machines", { cookie: ana, headers: tailnet("100.64.0.3") })).status, 403);
+  // you, on your own private link: it gets to the route, and what's wrong is said in its own words
+  const mine = await call("POST", "/api/update/file/install", { body: {}, cookie, headers: tailnet("100.64.0.2") });
+  assert.equal(mine.status, 400);
+  assert.equal((await mine.json()).error, "Choose an update file first.");
+  const st = await (await call("GET", "/api/update", { cookie, headers: tailnet("100.64.0.2") })).json();
+  assert.equal(st.canFile, true);
+  const far = await (await call("GET", "/api/update", { cookie, headers: funnel("203.0.113.9") })).json();
+  assert.equal(far.canFile, undefined, "the page has no file button on the public link");
+});
+
 test("the sign-in cookie through the public link stays on HTTPS", async () => {
   people._reset();
   const r = await login("Me", "owner-pass-1", funnel("198.51.100.7"));

@@ -52,7 +52,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 | Calendars | Economic events by impact, plus US earnings and dividends for the next five trading days |
 | News and financials | Headlines for crypto and US stocks; income statement, balance sheet, cash flow, ratios and key stats for US companies; market cap, supply, volume and all-time high for coins |
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
-| Updates | When you open the app, it checks GitHub once. If a newer Quant Terminal is there, a note says so with an **Update…** button (Settings > Updates); when you're up to date, nothing shows. Only you see it, not people you let in |
+| Updates | When you open the app, it checks GitHub once. If a newer Quant Terminal is there, a note says so with an **Update…** button (Settings > Updates); when you're up to date, nothing shows. Settings > Updates lists your machines (PC, laptop, cloud copy) with their versions: tick the ones you want, press **Update now** once, and the PC brings them along. **Install from a file** does the same without GitHub. If Tailscale isn't connected on this computer, a note says so with **Reconnect**. Only you see any of it, not people you let in |
 | Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes. Every panel (watchlist, alerts, drawing tools, tester, screener...) opens from the icons down the right edge and folds away for full-screen charts. Mouse wheel zooms, Ctrl+drag moves a chart any way |
 
 ## Where the data comes from
@@ -170,6 +170,7 @@ Add `--listen` to either one to print alerts as they fire.
 | `npm run serve` | Start without opening a browser |
 | `npm run doctor` | Check Node and which data sources you can reach |
 | `node scripts/pc.js` | Check this PC is set up to run smoothly: Git and the branch it follows, the running copy is this folder's current version (not an old one, not two), automatic updates, starting with Windows, old scheduled tasks in the way, NinjaTrader's add-on. `node scripts/pc.js fix` puts right what it can and says what it did |
+| `node scripts/pack-update.js` | Pack this folder's version into one `quant-update-….mjs` file, for Settings > Updates > **Install from a file** (for a version that isn't on GitHub) |
 | `npm test` | Offline tests (indicators, backtester, server) |
 | `npm run smoke` | Start the server and check it serves live data |
 | `npm run compare -- BTCUSDT 1D 2026-10-10` | Print indicator values for one bar, to check against another charting tool |

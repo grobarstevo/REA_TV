@@ -22,6 +22,7 @@ import { remoteHosts, setRemoteHosts } from "../lib/remote.js";
 import { DATA_DIR } from "../lib/store.js";
 import * as people from "../lib/people.js";
 import { current } from "../lib/update.js";
+import { statusSync, tailscaleCmd } from "../lib/tailscale.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AUTO = process.argv.includes("--auto"); // run by the PC itself: nobody to answer a question
@@ -44,20 +45,11 @@ export function sshFailure(r, what) {
   return `Couldn't ${what}${last ? ` (${last.slice(0, 200)})` : ""}. Is the server on, with Tailscale started with --ssh (CLOUD.md step 3)?`;
 }
 
-function tailscaleCmd() {
-  for (const c of ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]) {
-    if ((c.includes("\\") || c.includes("/")) && !fs.existsSync(c)) continue;
-    const r = run(c, ["version"]);
-    if (!r.error && r.status === 0) return c;
-  }
-  return null;
-}
-
 // This PC's and the server's Tailscale names.
 function names(ts, server) {
-  const r = run(ts, ["status", "--json"]);
-  if (r.status !== 0) return { error: "Tailscale isn't running on this PC. Open it and sign in." };
-  const j = JSON.parse(r.stdout);
+  const st = statusSync(ts);
+  if (st.state !== "connected") return { error: st.text };
+  const j = st.data;
   const clean = (n) => String(n || "").replace(/\.$/, "").toLowerCase();
   const me = clean(j.Self?.DNSName);
   const peer = Object.values(j.Peer || {}).find((p) => String(p.HostName).toLowerCase() === server || clean(p.DNSName).startsWith(`${server}.`));

@@ -6,6 +6,7 @@
 // goes over the public link, and unlinking makes it a Quant Terminal of its own again.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -212,6 +213,42 @@ test("each copy knows where the others are, for your devices to switch", async (
   assert.deepEqual(await (await fetch(`${url(laptopPort)}/api/peer/public`, { headers: TAILNET })).json().catch(() => ({})), {});
 });
 
+test("the laptop takes a version from the PC only: the key all three share isn't enough", async () => {
+  const peerH = { "x-qt-peer": token, "x-qt-copy": "pc" };
+  // it says it can be sent versions; the PC lists it and the cloud copy, all on this version
+  assert.equal((await get(...LAPTOP, "/api/peer/ping", { headers: peerH })).direct, 1);
+  const { list } = await until(async () => {
+    const r = await get(...PC, "/api/machines");
+    return r.list?.length === 3 && r.list[1].on && r.list[2].on && r;
+  });
+  assert.deepEqual(list.map((m) => [m.id, m.state, m.want]), [["pc", "same", true], ["laptop", "same", true], ["cloud", "same", true]]);
+  // only the PC has the key to ask for, and it gives the public half
+  const { key } = await get(...PC, "/api/peer/key", { headers: peerH });
+  assert.match(key, /^-----BEGIN PUBLIC KEY-----/);
+  assert.equal((await req(...CLOUD, "/api/peer/key", { headers: peerH })).status, 404);
+
+  const bundle = Buffer.from("not a real update");
+  const [sha, have] = ["e".repeat(40), "f".repeat(40)];
+  const said = Buffer.from(`quant-terminal update\n${sha}\n${have}\n${crypto.createHash("sha256").update(bundle).digest("hex")}`);
+  const install = async (where, privateKey, headers = {}) => {
+    const r = await req(...where, "/api/peer/install", { method: "POST", headers: { ...peerH, ...headers }, body: { sha, have, bundle: bundle.toString("base64"), signature: crypto.sign(null, said, privateKey).toString("base64") } });
+    return [r.status, (await r.json()).error];
+  };
+  const mine = JSON.parse(fs.readFileSync(path.join(pcDir, "update-key.json"), "utf8")).private;
+  const forged = await install(LAPTOP, crypto.generateKeyPairSync("ed25519").privateKey);
+  assert.equal(forged[0], 403);
+  assert.match(forged[1], /only takes versions from your PC/);
+  assert.equal((await install(LAPTOP, mine, FUNNEL))[0], 403, "never over the public link");
+  assert.equal((await install(LAPTOP, mine, { "x-qt-peer": "x".repeat(48) }))[0], 403, "nor without the shared key");
+  assert.equal((await install(PC, mine))[0], 403);
+  assert.equal((await install(CLOUD, mine))[0], 403);
+  // signed by the PC it gets as far as reading the update, which here isn't one: nothing changes
+  const signed = await install(LAPTOP, mine);
+  assert.equal(signed[0], 400);
+  assert.match(signed[1], /couldn't be read/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "machines.json"), "utf8")).pcKey, key, "the PC's key, kept");
+});
+
 test("the laptop never runs alerts: the PC or the cloud copy sends them", async () => {
   const h = await until(async () => {
     const x = await get(...LAPTOP, "/api/health");
@@ -266,6 +303,7 @@ test("unlinked, the laptop is a Quant Terminal of its own again", async () => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /Unlinked/);
   assert.equal(fs.existsSync(path.join(laptopDir, "peer.json")), false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(laptopDir, "machines.json"), "utf8")).pcKey, undefined, "and forgets the PC's key");
   await until(async () => (await (await fetch(`${url(laptopPort)}/api/here`)).json()).copy === "pc");
   // and it sends nothing more
   await put(LAPTOP, { savedAt: Date.now() + 5000, activeView: "Laptop alone again", views: { "Laptop alone again": { layout: "1", panes: [] } } });

@@ -10,18 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA_DIR } from "../lib/store.js";
+import { tailscaleCmd } from "../lib/tailscale.js";
 
 export const OLD_SHARE_FILE = path.join(DATA_DIR, "share-ninjatrader.json");
 const OLD_HTTPS_PORT = 8443;
-
-function tailscaleCmd() {
-  for (const c of ["tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]) {
-    if ((c.includes("\\") || c.includes("/")) && !fs.existsSync(c)) continue;
-    const r = spawnSync(c, ["version"], { encoding: "utf8" });
-    if (!r.error && r.status === 0) return c;
-  }
-  return null;
-}
 
 // Whether the old sharing was set up here.
 export const oldSharingHere = () => fs.existsSync(OLD_SHARE_FILE);

@@ -8,6 +8,10 @@
 // scripts/restart.js starts the new version on the same port, and if that doesn't answer, goes back
 // to the one before and starts that. "Go back" puts the version before the last update back.
 //
+// A version can also come without GitHub: from an update file you choose on that page (readFile,
+// stageFile; scripts/pack-update.js makes them), or on the laptop from your PC (receive;
+// lib/machines.js). Those only move forward too, and never over changes made here.
+//
 // It needs this copy to be a git copy (git clone) with git on the PC, and GitHub to let git in
 // without asking (the sign-in Git remembered when the copy was made). Each check says plainly what's
 // missing if not.
@@ -392,11 +396,30 @@ const once = (fn) => async (...args) => {
   }
 };
 
+// Moved to a new version: it has to load, or this goes back to the one before. Returns the new one.
+async function loadsOrBack(root, before) {
+  const after = await current(root);
+  // where this copy lives inside the repository (quant-terminal/), to name its changed files
+  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root }).catch(() => "")).trim();
+  const files = (await git(["diff", "--name-only", before, after.sha, "--", "."], { cwd: root }).catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f));
+  try {
+    await startupCheck(root, files);
+  } catch (e) {
+    await git(["reset", "--keep", "--quiet", before], { cwd: root }).catch(() => {});
+    throw e;
+  }
+  return after;
+}
+
 // Move to what's on GitHub. Returns { from, to, commits, tests }; throws with plain words if it
 // can't. skipTests: only for a version whose tests already failed here, when you choose to install
 // it anyway (the start-up check and going back by itself still apply).
-export const apply = once(async (root = ROOT, { skipTests = false } = {}) => {
-  const st = await check(root);
+// file: to the version an update file brought (stageFile) instead, without asking GitHub.
+export const apply = once(async (root = ROOT, { skipTests = false, file = false } = {}) => {
+  const st = file ? await fileStatus(root) : await check(root);
   if (!st.ok || !st.canUpdate) throw fail(st.reason || "You're already up to date.", st.ok ? 409 : 400);
   if (skipTests && !st.testsFailed) throw fail("Installing without the tests is only for a version that failed them here. Press Update now.", 409);
   const before = st.current.sha;
@@ -415,19 +438,7 @@ export const apply = once(async (root = ROOT, { skipTests = false } = {}) => {
   } catch (e) {
     throw fail(why(e));
   }
-  const after = await current(root);
-  // where this copy lives inside the repository (quant-terminal/), to name its changed files
-  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root }).catch(() => "")).trim();
-  const files = (await git(["diff", "--name-only", before, after.sha, "--", "."], { cwd: root }).catch(() => ""))
-    .split("\n")
-    .filter(Boolean)
-    .map((f) => (prefix && f.startsWith(prefix) ? f.slice(prefix.length) : f));
-  try {
-    await startupCheck(root, files);
-  } catch (e) {
-    await git(["reset", "--keep", "--quiet", before], { cwd: root }).catch(() => {});
-    throw e;
-  }
+  const after = await loadsOrBack(root, before);
   store.write("update", { previous: before, at: new Date().toISOString(), to: after.sha, tests: tested.tests, ...(tested.again ? { passedOnSecondTry: tested.again } : {}) });
   return { from: before.slice(0, 7), to: after.short, sha: after.sha, commits: st.commits, tests: tested.tests };
 });
@@ -444,6 +455,131 @@ export const undo = once(async (root = ROOT) => {
   }
   store.write("update", { previous: null, undone: now?.sha || null, at: new Date().toISOString() });
   return { to: prev.slice(0, 7), sha: prev };
+});
+
+// ---------- a version without GitHub: from an update file, or from the PC ----------
+const SHA = /^[0-9a-f]{40}$/;
+const ancestor = (root, a, b) => git(["merge-base", "--is-ancestor", a, b], { cwd: root, timeout: 20000 }).then(() => true, () => false);
+const known = (root, sha) => git(["cat-file", "-e", `${sha}^{commit}`], { cwd: root, timeout: 20000 }).then(() => true, () => false);
+
+// An update file (scripts/pack-update.js makes them: a script that can also be run by hand). It's
+// only read here, never run: the version it brings, and the changes themselves (a git bundle).
+export function readFile(text) {
+  const t = String(text || "");
+  const sha = /^const SHA = "([0-9a-f]{40})";$/m.exec(t)?.[1];
+  const b64 = /^const BUNDLE = "([A-Za-z0-9+/=]+)";$/m.exec(t)?.[1];
+  if (!sha || !b64) throw fail("That isn't a Quant Terminal update file. They're called quant-update-….mjs: choose one of those, as it was downloaded.");
+  return { sha, bundle: Buffer.from(b64, "base64") };
+}
+
+// Take a version's changes from a bundle into this copy's git (nothing here changes yet) under a
+// name of its own, so git keeps them. The bundle has to hold exactly the version it says.
+async function takeBundle(root, { sha, bundle }, ref) {
+  if (!SHA.test(String(sha || "")) || !Buffer.isBuffer(bundle) || !bundle.length) throw fail("That update came incomplete. Try it again.");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-in-"));
+  try {
+    const file = path.join(tmp, "update.bundle");
+    fs.writeFileSync(file, bundle);
+    const heads = (await git(["bundle", "list-heads", file], { cwd: root })).split("\n").map((l) => l.trim().split(/\s+/));
+    const name = heads.find(([s]) => s === sha)?.[1];
+    if (!name) throw fail("That update doesn't hold the version it says it does, so it wasn't used.");
+    await git(["fetch", "--quiet", "--no-tags", file, `+${name}:${ref}`], { cwd: root, timeout: 120000 });
+  } catch (e) {
+    if (e.status) throw e;
+    if (/prerequisite commits/i.test(String(e.out))) throw fail("That update is made for a newer version than this computer has. Update this computer from GitHub first, then use it.");
+    throw fail(`That update couldn't be read: ${why(e)}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+// The update file you chose, checked and kept ready for Update. Returns fileStatus().
+const FILE_REF = "refs/quant/file";
+export async function stageFile(text, root = ROOT) {
+  const f = readFile(text);
+  try {
+    await git(["rev-parse", "--is-inside-work-tree"], { cwd: root, timeout: 10000 });
+  } catch (e) {
+    throw fail(why(e));
+  }
+  await takeBundle(root, f, FILE_REF);
+  store.write("update-file", { sha: f.sha, at: new Date().toISOString() });
+  const st = await fileStatus(root);
+  if (!st.canUpdate) await dropFile(root);
+  return st;
+}
+export async function dropFile(root = ROOT) {
+  store.write("update-file", {});
+  await git(["update-ref", "-d", FILE_REF], { cwd: root }).catch(() => {});
+}
+// What the chosen file would bring: { ok, canUpdate, reason, current, latest, commits, testsFailed },
+// as check() says it for GitHub. { ok: false } when there's none.
+export async function fileStatus(root = ROOT) {
+  const sha = (store.read("update-file", {}) || {}).sha;
+  if (!SHA.test(String(sha || "")) || !(await known(root, sha))) return { ok: false, canUpdate: false, reason: "Choose an update file first.", commits: [] };
+  const now = await current(root);
+  const [short, date] = (await git(["log", "-1", "--format=%h%n%cI", sha], { cwd: root })).split("\n");
+  const latest = { sha, short, date };
+  const upd = store.read("update", {}) || {};
+  const base = { ok: true, current: now, latest, commits: [], testsFailed: upd.testsFailed?.sha === sha ? upd.testsFailed.why : "" };
+  if (await ancestor(root, sha, "HEAD")) return { ...base, canUpdate: false, reason: now.sha === sha ? `This computer already runs that version (${short}).` : `This computer already runs a newer version than that file's (${short}).` };
+  if (!(await ancestor(root, "HEAD", sha))) return { ...base, canUpdate: false, reason: "This computer has changes of its own that the file doesn't know, so it won't put it over them. Tell Claude: \"the update file says my copy has changes of its own\"." };
+  const commits = (await git(["log", "--format=%s", "-n", "30", `HEAD..${sha}`], { cwd: root })).split("\n").filter(Boolean);
+  if (upd.failed === sha) return { ...base, commits, canUpdate: false, reason: `That version (${short}) didn't start on this PC before, so it went back to this one. It needs a fixed one.` };
+  return { ...base, commits, canUpdate: true, reason: "" };
+}
+
+// The version Go back would put back, or null.
+export const previous = () => (store.read("update", {}) || {}).previous || null;
+
+// How another of your machines' version stands to this one's: "same", "older" (it can be brought
+// here), "newer", or "unknown" (this computer has never seen it, or they've gone separate ways).
+export async function compare(theirs, root = ROOT) {
+  const me = await current(root);
+  if (!me || !SHA.test(String(theirs || ""))) return "unknown";
+  if (theirs === me.sha) return "same";
+  if (!(await known(root, theirs))) return "unknown";
+  return (await ancestor(root, theirs, me.sha)) ? "older" : (await ancestor(root, me.sha, theirs)) ? "newer" : "unknown";
+}
+// Whether this computer's version is on GitHub too (as of the last time it asked).
+export async function onGitHub(root = ROOT) {
+  const up = await upstream(root).catch(() => null);
+  return !!up && ancestor(root, "HEAD", up);
+}
+
+// This computer's version for one that runs `have`: { sha, bundle }, only what it's missing.
+export async function bundleFor(have, root = ROOT) {
+  const me = await current(root);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qt-update-out-"));
+  try {
+    const file = path.join(tmp, "update.bundle");
+    await git(["update-ref", "refs/quant/send", me.sha], { cwd: root });
+    await git(["bundle", "create", file, "refs/quant/send", `^${have}`], { cwd: root, timeout: 120000 });
+    return { sha: me.sha, bundle: fs.readFileSync(file) };
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+// On the laptop: the version your PC sends (its signature already checked, lib/machines.js). The PC
+// has run its tests; here it has to load, and restart.js goes back if it won't start. Returns
+// { to, sha, already } like apply().
+export const receive = once(async ({ sha, bundle }, root = ROOT) => {
+  const before = await current(root);
+  if (!before || !(await known(root, "HEAD"))) throw fail(why({ out: "not a git repository" }));
+  if (before.sha === sha) return { already: true, to: before.short, sha };
+  await takeBundle(root, { sha, bundle }, "refs/quant/received");
+  if (!(await ancestor(root, "HEAD", sha)))
+    throw fail((await ancestor(root, sha, "HEAD")) ? `This laptop already runs a newer version (${before.short}).` : "This laptop has changes of its own that the PC doesn't know, so nothing was put over them.", 409);
+  if ((store.read("update", {}) || {}).failed === sha) throw fail(`Version ${sha.slice(0, 7)} didn't start on this laptop before, so it kept the one it has.`, 409);
+  try {
+    await git(["merge", "--ff-only", "--quiet", sha], { cwd: root });
+  } catch (e) {
+    throw fail(why(e));
+  }
+  const after = await loadsOrBack(root, before.sha);
+  store.write("update", { previous: before.sha, at: new Date().toISOString(), to: after.sha, tests: 0, from: "PC" });
+  return { to: after.short, sha: after.sha };
 });
 
 // Start the version now on disk in place of this one, on the same port. scripts/restart.js outlives

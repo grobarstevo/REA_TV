@@ -22,6 +22,7 @@ import { tidyOldSharing, oldSharingHere } from "./share-ninjatrader.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LINKS_FILE = path.join(DATA_DIR, "peer-links.json");
+const MACHINES_FILE = path.join(DATA_DIR, "machines.json");
 const TS_URL = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/;
 const LOCAL_URL = /^http:\/\/127\.0\.0\.1:\d{2,5}$/; // tests only (QT_PEER_ALLOW_LOCAL=1)
 const okUrl = (u) => TS_URL.test(u) || (process.env.QT_PEER_ALLOW_LOCAL === "1" && LOCAL_URL.test(u));
@@ -32,6 +33,13 @@ const readJson = (file) => {
     return null;
   }
 };
+// The PC this laptop took versions from (lib/machines.js): asked anew by the PC it's linked with now.
+function forgetPcKey() {
+  const m = readJson(MACHINES_FILE);
+  if (!m?.pcKey) return;
+  delete m.pcKey;
+  fs.writeFileSync(MACHINES_FILE, JSON.stringify(m, null, 2));
+}
 const notReady = (text) => {
   console.log(`NOT READY: ${text}`);
   process.exitCode = 1;
@@ -92,6 +100,7 @@ async function link(code) {
   const self = selfUrl();
   fs.mkdirSync(path.dirname(PEER_FILE), { recursive: true });
   fs.writeFileSync(PEER_FILE, `${JSON.stringify({ role: "laptop", peer: link.peer, token: link.token }, null, 2)}\n`, { mode: 0o600 });
+  forgetPcKey();
   await ping(link, self); // the cloud copy learns where the laptop is now, and tells the PC
   // the running app takes your PC's workspace and sign-ins within a few seconds (lib/peer.js join)
   // the old QTNT- sharing, if it was set up here, isn't needed any more (the PC reads this one directly)
@@ -133,6 +142,7 @@ function off() {
   const c = readJson(PEER_FILE);
   if (c?.role !== "laptop") return console.log(c?.role ? `This is your ${c.role === "primary" ? "PC" : "cloud copy"}: nothing to undo here.` : "Not linked: nothing to undo.");
   fs.unlinkSync(PEER_FILE);
+  forgetPcKey();
   const l = readJson(LINKS_FILE);
   if (l) {
     delete l.joined;
