@@ -103,7 +103,7 @@ function why(e) {
     return "GitHub wants a sign-in, and it can't ask for one from here. Once, at the PC, ask Claude Code: \"make Git remember my GitHub sign-in for REA_TV so Quant Terminal can update itself\".";
   if (/Could not resolve host|unable to access|timed out|Connection/i.test(out) || e.killed) return "GitHub didn't answer from the PC. Check the PC's internet connection and try again.";
   if (/would be overwritten|Please commit your changes|untracked working tree files/i.test(out))
-    return `Some files changed on this PC would be overwritten by the update, so nothing changed. Once, at the PC, ask Claude Code to save those changes to GitHub first. (${out.split("\n").filter((l) => /^\s+\S/.test(l)).map((l) => l.trim()).slice(0, 5).join(", ")})`;
+    return `Some files changed on this computer would be overwritten by the update, so nothing changed. Tell Claude, so those changes are kept: copy this line. (${out.split("\n").filter((l) => /^\s+\S/.test(l)).map((l) => l.trim()).slice(0, 5).join(", ")})`;
   if (/Not possible to fast-forward|diverged/i.test(out)) return "This PC has changes saved in git that aren't on GitHub, so it won't overwrite them. Once, at the PC, ask Claude Code to put this PC's changes on GitHub.";
   return out.split("\n").slice(-3).join(" ") || "Git didn't say why.";
 }
@@ -127,6 +127,19 @@ export function buildInfo(root = ROOT) {
   }
   return null;
 }
+
+// Files edited on this computer that version sha changes too: git won't put it over them, so an
+// update says so at once, before minutes of tests. (An edit in any other file is no obstacle.)
+export async function editedHere(sha, root = ROOT) {
+  const list = (t) => t.split("\n").filter(Boolean);
+  // (from the top of the repository, so the names of both are alike; a file whose line endings alone
+  // differ isn't listed)
+  const edited = list(await git(["diff", "--name-only", "HEAD"], { cwd: root }));
+  if (!edited.length) return [];
+  const theirs = new Set(list(await git(["diff", "--name-only", "HEAD", sha], { cwd: root })));
+  return edited.filter((f) => theirs.has(f));
+}
+const editedText = (files) => why({ out: `would be overwritten\n${files.map((f) => `\t${f}`).join("\n")}` });
 
 // Where updates come from: this branch's GitHub copy (origin/<branch>), or GitHub's main branch.
 async function upstream(root) {
@@ -424,6 +437,8 @@ export const apply = once(async (root = ROOT, { skipTests = false, file = false 
   if (skipTests && !st.testsFailed) throw fail("Installing without the tests is only for a version that failed them here. Press Update now.", 409);
   const before = st.current.sha;
   const target = st.latest.sha;
+  const mine = await editedHere(target, root);
+  if (mine.length) throw fail(editedText(mine), 409);
   let tested = { tests: 0 };
   try {
     if (!skipTests) tested = await testCheck(root, target);

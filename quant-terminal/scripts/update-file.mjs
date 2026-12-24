@@ -107,6 +107,11 @@ if (!has(SHA, "HEAD")) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   if (!has("HEAD", SHA)) end(1, `NOT FINISHED, nothing changed. This copy has changes of its own that the update doesn't know. ${paste}`);
+  // files edited on this computer that the update changes too: said now, not after minutes of tests
+  const files = (...a) => git("diff", "--name-only", ...a).split("\n").filter(Boolean);
+  const theirs = files("HEAD", SHA);
+  const edited = files("HEAD").filter((f) => theirs.includes(f));
+  if (edited.length) end(1, `NOT FINISHED, nothing changed. These files were edited on this computer, and the update changes them too: ${edited.join(", ")}. The edits have to be kept somewhere first. ${paste}`);
   if (args.includes("--without-tests")) say("1. Skipping the tests, as asked.");
   else {
     say("1. Testing the new version on a separate copy (a few minutes)...");

@@ -17,11 +17,12 @@ import { initPhone, onPhone } from "./phone.js";
 import { deletedBox } from "./deleted.js";
 import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
-import { privateUrl, answers, candidates, lanPermission, whyPublic } from "./links.js";
+import { privateUrl, answers, candidates, elsewhere, lanPermission, whyPublic } from "./links.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
+const GONE_MS = 30000; // no answer for this long: the computer behind the page is off (leaveGone)
 const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 // The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
 // minutes, hours, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes
@@ -283,7 +284,10 @@ class App {
       if (was <= (Number(this.state.savedAt) || 0) + 1500) this.state.savedAt = Math.max(Number(this.state.savedAt) || 0, now);
     };
     const flush = () => this.saveTimer && this.putState({ leaving: true });
-    document.addEventListener("visibilitychange", () => document.hidden && flush());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) flush();
+      else this.goneSince = 0; // back in view: the wait before leaving starts over (leaveGone)
+    });
     addEventListener("pagehide", flush);
     setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
     // Installable as an app from Chrome on a phone (through Tailscale), with a plain page when the PC can't be reached.
@@ -357,8 +361,9 @@ class App {
   // (Tailscale on here), go there, your PC's first, then your laptop's. Private links are full
   // speed and use none of Google's free data, and the PC and the laptop are each live from either
   // one's NinjaTrader, so a page on one stays there. When the one a page is on can't be reached,
-  // its can't-reach page opens the other, else the public link (offline.js). Checked as the app
-  // opens and every 2 minutes; people you let in stay where they are.
+  // the page goes to the other, else the public link: leaveGone while it's open, its can't-reach
+  // page as the app opens (offline.js). Checked as the app opens and every 2 minutes; people you let
+  // in stay where they are.
   // asked: you tapped the button, so it says what it found when it stays here.
   async preferPrivate({ asked = false } = {}) {
     if (!this.me?.owner || this.leaving || this.looking) return;
@@ -403,12 +408,54 @@ class App {
     return false;
   }
 
+  // The computer behind this page (your PC, or your laptop) went off with the page open: to your
+  // other private link, else the public one, as opening the app then does (offline.js). Only after
+  // GONE_MS of no answer with the page in view (an update restarts Quant Terminal for some seconds,
+  // and a phone waking up needs a moment), and only to a link that answers from this device, so one
+  // that's itself offline stays where it is.
+  async leaveGone() {
+    const now = Date.now();
+    if (document.hidden || navigator.onLine === false) return void (this.goneSince = 0);
+    this.goneSince ||= now;
+    if (!this.me?.owner || !this.elsewhere || this.leaving || this.looking || now - this.goneSince < GONE_MS || now < (this.lookAgain || 0)) return;
+    this.looking = true;
+    try {
+      if (await answers(location.origin, this.copy, 5000)) return void (this.goneSince = 0); // slow, not gone
+      const who = this.copy === "laptop" ? "Your laptop" : "Your PC";
+      for (const [u, copy, words] of elsewhere(this.elsewhere)) {
+        if (!(await answers(u, copy, copy === "cloud" ? 10000 : 4000))) continue;
+        if (this.leaving || document.hidden) return;
+        // a change made here can't be saved with that computer off: yours to decide
+        if (this.saveTimer) {
+          this.toast(`${who} isn't answering, and your last change here isn't saved yet. It saves by itself when it's back, if you keep this page open.`, "err", 20000, { label: copy === "cloud" ? "Open the public link instead" : `Open your ${copy === "pc" ? "PC" : "laptop"}'s link instead`, run: () => location.assign(u) });
+          return;
+        }
+        this.leaving = true;
+        this.toast(`${who} isn't answering: ${words}.`, "", 8000);
+        setTimeout(() => location.replace(u), 2000);
+        return;
+      }
+    } finally {
+      this.looking = false;
+      this.lookAgain = Date.now() + 25000;
+    }
+  }
+
   async checkBridge() {
     let s;
     try {
-      s = await api.get("/api/bridge");
-    } catch {
-      s = { setUp: true, connected: false, reason: "Quant Terminal isn't answering" };
+      s = await api.get("/api/bridge", { timeout: 15000 });
+      this.goneSince = 0;
+      // where your other links are, kept for when this computer goes off
+      if (s.copy && s.copy !== "cloud" && !s.guest && Date.now() - (this.elsewhereAt || 0) > 10 * 60000) {
+        this.elsewhereAt = Date.now();
+        api.get("/api/peer/public").then((j) => (this.elsewhere = j || null), () => (this.elsewhereAt = 0));
+      }
+    } catch (e) {
+      // (still the copy this page came from: PRI or PUB stays on the button)
+      s = { setUp: true, connected: false, silent: true, copy: this.copy };
+      // nothing came back, or Tailscale answering for it (502): not an error of its own
+      if (this.copy && this.copy !== "cloud" && (!e.status || (e.status >= 502 && e.status <= 504))) this.leaveGone().catch(() => {});
     }
     // Quant Terminal was updated (it restarted on a new version): reload, so this page runs it too.
     // Not while a change made here is waiting to be saved; the next check tries again.
@@ -444,7 +491,7 @@ class App {
     const [cls, main, note] = {
       live: ["on", "BRIDGE ON", (s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`) + saving],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
-      down: ["off", "BRIDGE OFF", s.standby || s.partner ? `10-minute delay · Bridge disconnected. NinjaTrader isn't logged in on your PC or your laptop (or ${s.standby ? "they're off" : `your ${s.partner} is off`}), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is.` + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      down: ["off", "BRIDGE OFF", s.silent ? `${{ pc: "Your PC", laptop: "Your laptop" }[s.copy] || "Quant Terminal"} isn't answering, so the charts have stopped. ${s.copy === "cloud" || !this.elsewhere ? "They carry on by themselves when it's back." : "If it stays off, this page opens your other link by itself."}` : s.standby || s.partner ? `10-minute delay · Bridge disconnected. NinjaTrader isn't logged in on your PC or your laptop (or ${s.standby ? "they're off" : `your ${s.partner} is off`}), so futures charts are about 10 minutes behind. Live data comes back by itself as soon as one is.` + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are about 10 minutes behind. Open NinjaTrader and log in to your data; it reconnects by itself."],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are about 10 minutes behind. Run: node scripts/ninjatrader.js setup"],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are about 10 minutes behind. Crypto and the rest are as usual." + saving],
     }[state];

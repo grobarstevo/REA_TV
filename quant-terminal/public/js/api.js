@@ -1,7 +1,8 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
 // leaving: the page is being closed, and a request marked keepalive still goes through (browsers
-// allow up to 64 KB that way).
-async function req(method, url, body, { leaving = false } = {}) {
+// allow up to 64 KB that way). timeout: give up after so many ms (a computer that went to sleep
+// doesn't refuse, it just never answers).
+async function req(method, url, body, { leaving = false, timeout = 0 } = {}) {
   const sent = body !== undefined ? JSON.stringify(body) : undefined;
   const res = await fetch(url, {
     method,
@@ -11,6 +12,7 @@ async function req(method, url, body, { leaving = false } = {}) {
         ? { "Content-Type": "application/json", "x-qt": "1" }
         : { "x-qt": "1" },
     body: sent,
+    ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
   });
   // this request moved the workspace's time stamp on the server: "<before> <now>"
   const stamp = /^(\d+) (\d+)$/.exec(res.headers?.get("x-qt-stamp") || "");
@@ -32,7 +34,7 @@ async function req(method, url, body, { leaving = false } = {}) {
 }
 
 export const api = {
-  get: (u) => req("GET", u),
+  get: (u, opts) => req("GET", u, undefined, opts),
   post: (u, b) => req("POST", u, b ?? {}),
   put: (u, b, opts) => req("PUT", u, b ?? {}, opts),
   patch: (u, b) => req("PATCH", u, b ?? {}),

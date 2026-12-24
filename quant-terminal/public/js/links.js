@@ -39,6 +39,16 @@ export const candidates = (j, here) =>
     [j?.laptop, "laptop", "Your laptop"],
   ].filter(([u]) => privateUrl(u, here));
 
+// Where a page left open goes when the computer behind it doesn't answer any more, in order: your
+// other private link, else the public one. `j` is what that computer last said (/api/peer/public).
+// [[url, copy, words]]
+export const elsewhere = (j, here) =>
+  [
+    [j?.primary, "pc", "opening your PC's private link"],
+    [j?.laptop, "laptop", "opening your laptop's private link"],
+    [j?.standby, "cloud", "opening the public link (futures about 10 minutes delayed). It goes back to your private link by itself when one is on again"],
+  ].filter(([u]) => privateUrl(u, here));
+
 // Why this page stays on the public link, in words, with the link to open by hand if there's one.
 // `perm`: lanPermission's answer.
 export function whyPublic(j, perm, here) {

@@ -479,12 +479,13 @@ async function ntAsk(src, pathname, params, timeoutMs = TIMEOUT_MS) {
 }
 
 // With NinjaTrader on more than one computer, the one to use: the first whose NQ prices are coming
-// in (a last trade in the past two minutes), else the first that answers. One NinjaTrader login
-// streams to one computer at a time, so this follows whichever computer you're logged in on.
-// Chosen again every 10 seconds, and at once when the one in use stops answering.
+// in (a last trade in the past two minutes), else the first that has a price at all (one that's open
+// but not logged in has none), else the first that answers. One NinjaTrader login streams to one
+// computer at a time, so this follows whichever computer you're logged in on. Chosen again every 10
+// seconds, and at once when the one in use stops answering.
 const PICK_MS = Number(process.env.QT_NT_PICK_MS) || 10000;
 const FRESH_MS = 120000;
-let picked = { at: 0, key: "", src: null, up: false };
+let picked = { at: 0, key: "", src: null, up: false, live: false, others: [] };
 let picking = null;
 async function ntSource(again = false) {
   const list = ntSources();
@@ -498,15 +499,16 @@ async function ntSource(again = false) {
           const q = await ntAsk(src, "/quote", { root: "NQ" }, 3000);
           const t = Number(q.time);
           const ms = t > 1e12 ? t : t * 1000;
-          return { src, up: true, fresh: Number.isFinite(ms) && ms > 0 && Date.now() - ms < FRESH_MS };
+          const priced = Number.isFinite(ms) && ms > 0;
+          return { src, up: true, priced, fresh: priced && Date.now() - ms < FRESH_MS };
         } catch (e) {
           if (e.unreachable) return { src, up: false };
           return { src, up: true, fresh: false }; // it answers, without an NQ price yet
         }
       }),
     );
-    const best = seen.find((x) => x.fresh) || seen.find((x) => x.up);
-    picked = { at: Date.now(), key, src: (best || seen[0]).src, up: !!best };
+    const best = seen.find((x) => x.fresh) || seen.find((x) => x.priced) || seen.find((x) => x.up);
+    picked = { at: Date.now(), key, src: (best || seen[0]).src, up: !!best, live: !!best?.fresh, others: seen.filter((x) => x.up && x !== best).map((x) => x.src) };
     return picked.src;
   })().finally(() => (picking = null));
   return picking;
@@ -521,9 +523,30 @@ async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
     // the computer in use stopped answering: another may have taken over
     if (!e.unreachable || ntSources().length < 2) throw e;
     const next = await ntSource(true);
-    if (next === src) throw e;
+    if (next.url === src.url) throw e;
     return ntAsk(next, pathname, params, timeoutMs);
   }
+}
+
+// A chart's bars. While prices come in on one computer, that one is asked and no other: another's
+// bars could end earlier. With none live (the market closed, say), a NinjaTrader that has nothing for
+// this chart, or can't load it, doesn't leave it empty when your other computer's has it.
+async function ntBars(params) {
+  let bars = null;
+  let failed = null;
+  try {
+    bars = await ntGet("/bars", params, NT_BARS_TIMEOUT_MS);
+    if (bars.bars?.length) return bars;
+  } catch (e) {
+    failed = e;
+  }
+  const others = ntSources().length > 1 && !picked.live ? picked.others : [];
+  for (const src of others) {
+    const got = await ntAsk(src, "/bars", params, NT_BARS_TIMEOUT_MS).catch(() => null);
+    if (got?.bars?.length) return got;
+  }
+  if (failed) throw failed;
+  return bars;
 }
 
 const ntTarget = (root, instrument = null) => {
@@ -548,7 +571,7 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
   const step = type === "second" ? value : type === "minute" ? value * 60 : 0; // an intraday bar's size
   const perBar = native ? 1 : unit === "W" ? 5 * n : unit === "M" ? 23 * n : n; // trading days in one bar
   const count = Math.min(limit * perBar + (native ? 0 : perBar + 5), 50000);
-  const j = await ntGet("/bars", { ...ntTarget(root, instrument), type, value, count, merge: ntCfg().merge }, NT_BARS_TIMEOUT_MS);
+  const j = await ntBars({ ...ntTarget(root, instrument), type, value, count, merge: ntCfg().merge });
   if (j.instrument) NT_LAST.set(instrument || root, { name: String(j.instrument), demo: Boolean(j.demo) });
   const out = [];
   for (const r of Array.isArray(j.bars) ? j.bars : []) {

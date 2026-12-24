@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## An open page moves by itself, and the laptop's empty charts, 24 Dec 2026
+
+- **A page left open stayed on a computer that had gone off**, with stopped charts and BRIDGE OFF, until it was refreshed; only opening the app moved on. Now it goes to the other private link, else the public one, after 30 seconds of no answer. It stays put for an update's restart, when the device itself is offline, and when a change isn't saved yet (it offers a button). After one missed answer the page also forgot which copy it was on, so PRI vanished from the button: fixed.
+- **NinjaTrader open but empty on one computer** (not logged in, or the market closed) could leave futures charts without NinjaTrader's bars although the other computer had them. Now the other one's are used. While prices are live on one, only that one is asked, so a chart never jumps to older bars.
+- **An update over files edited on that computer** was refused only after all the tests (six minutes on the laptop). It's said at once now, with the files' names.
+
+**Checked**: ten cases in a real browser with three stand-in machines (each computer off, asleep, restarting, back on; the device offline; a change not saved), and five new tests with two pretend NinjaTraders. Not checked: real NinjaTrader on both computers, a real phone.
+
 ## Updates for every machine from one page, 24 Dec 2026
 
 Asked for after an update by file took an evening: a wrong window, a wrong Windows account, and Tailscale disconnected without anything saying so.

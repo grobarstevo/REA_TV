@@ -271,11 +271,20 @@ test("files changed on the PC are never overwritten", async () => {
   assert.deepEqual((await U.check(PC)).changed, ["app/lib/two.js"]); // named in full
   commit(dev, "Touch two.js", { "app/lib/two.js": "export const two = () => 2 * 1;\n" });
   const before = head();
-  await assert.rejects(U.apply(PC), /changed on this PC would be overwritten/);
+  const t0 = store.read("update")?.testsFailed;
+  await assert.rejects(U.apply(PC), (e) => e.status === 409 && /changed on this computer would be overwritten.*app\/lib\/two\.js/.test(e.message));
+  assert.deepEqual(store.read("update")?.testsFailed, t0); // said before the tests, not after them
   assert.equal(head(), before);
   assert.match(fs.readFileSync(path.join(PC, "lib/two.js"), "utf8"), /changed on the PC/);
   git(pc, "checkout", "--", "app/lib/two.js");
   await U.apply(PC);
+  // an edit in a file the update leaves alone is no obstacle, and stays
+  write(PC, "lib/two.js", "export const two = () => 2 * 1; // mine\n");
+  commit(dev, "Another file", { "app/other.txt": "x\n" });
+  assert.equal((await U.check(PC)).canUpdate, true);
+  await U.apply(PC);
+  assert.match(fs.readFileSync(path.join(PC, "lib/two.js"), "utf8"), /mine/);
+  git(pc, "checkout", "--", "app/lib/two.js");
 });
 
 test("work saved in git on the PC but not on GitHub stops it, in plain words", async () => {

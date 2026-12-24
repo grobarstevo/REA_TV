@@ -25,7 +25,7 @@ fetch("/api/peer/public")
     j = j || {};
     if (ok(j.primary) && (await answers(j.primary, "pc"))) return go(j.primary, "Opening your PC", "Your PC is on: opening its private link.");
     if (ok(j.laptop) && (await answers(j.laptop, "laptop")))
-      return go(j.laptop, "Opening your laptop", "Your PC is off and your laptop is on: opening the laptop's private link. It switches back to your PC by itself when it's on again.");
+      return go(j.laptop, "Opening your laptop", "Your PC is off and your laptop is on: opening the laptop's private link. Everything works there as on the PC's.");
     if (ok(j.standby))
       return go(j.standby, "Your PC is off", "Opening your always-on copy, with futures about 10 minutes delayed. It switches back to your PC by itself when it's on again.");
     note.hidden = false;
