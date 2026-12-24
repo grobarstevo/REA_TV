@@ -9,8 +9,9 @@ import path from "node:path";
 process.env.QT_OFFLINE = "1";
 process.env.HOST = "127.0.0.1";
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-trades-")));
-const { roundTrips, groupTrades, tradeFor, chartFamily, chartSymbol, signed, money } = await import("../public/lib/trades.js");
-const { tradeKeeper, dayStart, nextErase, stepFor } = await import("../lib/trades.js");
+const { roundTrips, groupTrades, tradeFor, dayTotals, roundTurn, COMMISSION, chartFamily, chartSymbol, signed, money } = await import("../public/lib/trades.js");
+const { CONTRACTS } = await import("../public/lib/contracts.js");
+const { tradeKeeper, settings, dayStart, nextErase, stepFor } = await import("../lib/trades.js");
 const MIN = 60000,
   H = 3600000;
 
@@ -46,6 +47,42 @@ test("a copied trade is one trade, micros with the mini; getting back in is anot
   assert.equal(tradeFor(g[0], "A3").root, "MNQ");
   assert.equal(tradeFor(g[1], "A3"), null, "not on that account");
   assert.equal("ids" in t, false);
+});
+
+test("commission: the usual rate for the market, or yours, for every contract in and out", () => {
+  assert.deepEqual([roundTurn("NQ"), roundTurn("MNQ"), roundTurn("GC"), roundTurn("MGC")], [5.14, 1.88, 5.68, 2.58]);
+  assert.deepEqual([roundTurn("NQ", { mini: 4, micro: null }), roundTurn("MNQ", { mini: 4, micro: null }), roundTurn("NQ", { mini: 0 })], [4, 1.88, 0]);
+  assert.equal(roundTurn("XX"), null);
+  for (const k of Object.keys(CONTRACTS)) assert.ok(COMMISSION[k] > 0, `${k} has a rate`);
+  const of = (fills, own) => tradeFor(groupTrades(roundTrips(fills))[0], "", own);
+  // 2 NQ, 20 points: $800, less two round turns
+  const two = [fill(1, "B", 2, 100), fill(2, "S", 1, 115), fill(3, "S", 1, 125)];
+  assert.deepEqual([of(two).points, of(two).pnl, of(two).fees, of(two).net], [20, 800, 10.28, 789.72]);
+  assert.deepEqual([of(two, { mini: 3.5 }).fees, of(two, { mini: 3.5 }).net], [7, 793]);
+  // added to and taken off along the way: 3 contracts in and out in all, whatever the most held was
+  const adds = [fill(1, "B", 2, 100), fill(2, "S", 1, 101), fill(3, "B", 1, 100), fill(4, "S", 2, 101)];
+  assert.deepEqual([of(adds).qty, of(adds).fees, of(adds).net], [2, 15.42, 44.58]);
+  // a tick won on a micro is still a dollar lost
+  const tick = of([fill(1, "S", 1, 100, "A1", "MNQ 03-27"), fill(2, "B", 1, 99.75, "A1", "MNQ 03-27")]);
+  assert.deepEqual([tick.points, tick.pnl, tick.net], [0.25, 0.5, -1.38]);
+  // still open: what's out so far, and nothing at all before that
+  assert.deepEqual([of([fill(1, "B", 2, 100), fill(2, "S", 1, 104)]).net, of([fill(1, "B", 2, 100)]).net, of([fill(1, "B", 2, 100)]).fees], [74.86, null, null]);
+  // a market whose dollars aren't known: points only
+  const odd = of([fill(1, "B", 1, 100, "A1", "XX 03-27"), fill(2, "S", 1, 101, "A1", "XX 03-27")]);
+  assert.deepEqual([odd.points, odd.net, odd.fees], [1, null, null]);
+});
+
+test("the day so far: dollars after commission, and points market by market", () => {
+  const f = [];
+  const trade = (at, inst, side, p1, p2, q = 1, acc = "A1") => f.push(fill(at, side, q, p1, acc, inst), fill(at + 1000, side === "B" ? "S" : "B", q, p2, acc, inst));
+  trade(1e6, "NQ 03-27", "B", 100, 120.25, 1); // +20.25: +$405, net 399.86
+  trade(2e6, "MNQ 03-27", "S", 100, 110, 5); // -10: -$100, net -109.40
+  trade(3e6, "GC 02-27", "B", 2600, 2603.1, 1); // +3.1: +$310, net 304.32
+  trade(3e6 + 500, "GC 02-27", "B", 2600, 2603.1, 1, "A2"); // the copy of it
+  f.push(fill(4e6, "B", 1, 100)); // still open: not counted
+  const d = dayTotals(groupTrades(roundTrips(f)).map((g) => tradeFor(g)));
+  assert.deepEqual(d, { count: 3, wins: 2, net: 594.78, fees: 20.22, totalNet: 899.1, points: [{ market: "NQ", points: 10.25 }, { market: "GC", points: 3.1 }] });
+  assert.deepEqual(dayTotals([]), { count: 0, wins: 0, net: null, fees: 0, totalNet: 0, points: [] });
 });
 
 test("which chart a trade goes on", () => {
@@ -196,6 +233,22 @@ test("an older add-on, NinjaTrader closed, no second candles, no candles at all,
   assert.equal(r.keep.list().trades.length, 2, "back on: today's come back from NinjaTrader");
   assert.equal(r.keep.set({ lead: 7, tail: 15 }).settings.lead, 30, "only the choices there are");
   assert.equal(r.keep.list().settings.tail, 15);
+});
+
+test("your own commission is kept and used in the list and the replay; empty goes back to the usual rate", async () => {
+  wipe();
+  const r = rig();
+  r.fills = [fill(NOON - 40 * MIN, "B", 1, 100), fill(NOON - 35 * MIN, "S", 1, 110)];
+  await r.keep.tick();
+  const [t] = r.keep.list().trades;
+  assert.deepEqual([t.pnl, t.fees, t.net], [200, 5.14, 194.86]);
+  const mine = r.keep.set({ mini: 3.98 });
+  assert.deepEqual([mine.settings.mini, mine.settings.micro, mine.trades[0].net], [3.98, null, 196.02]);
+  assert.equal(r.keep.replay(t.id).trade.net, 196.02);
+  assert.equal(settings().mini, 3.98, "still there after a restart");
+  for (const odd of ["x", -1, 1e6, {}]) assert.equal(r.keep.set({ mini: odd }).settings.mini, null, `${odd} isn't a rate`);
+  assert.equal(r.keep.set({ mini: 0 }).trades[0].net, 200, "no commission at all");
+  assert.equal(r.keep.set({ mini: null }).trades[0].net, 194.86);
 });
 
 test("the day ends at midnight or when the futures day does", () => {

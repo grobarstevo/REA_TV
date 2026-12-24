@@ -16,6 +16,22 @@ export function chartFamily(symbol) {
   return root ? familyOf(root) : null;
 }
 
+// What a contract usually costs to trade, one way, everything included (commission, exchange, NFA and
+// clearing): NinjaTrader's published all-in rates on its Free plan, 24 December 2026
+// (ninjatrader.com/pricing/commissions). NinjaTrader doesn't say what each fill cost, so a trade's
+// commission here is an estimate; Today's trades takes your own rate instead.
+export const COMMISSION = {
+  ...{ NQ: 2.57, ES: 2.57, YM: 2.57, RTY: 2.57, CL: 2.69, NG: 2.79, GC: 2.84, SI: 2.84, HG: 2.84, ZN: 1.99, ZB: 2.06, "6E": 2.79, "6B": 2.79 },
+  ...{ MNQ: 0.94, MES: 0.94, MYM: 0.94, M2K: 0.94, MCL: 1.19, MGC: 1.29 },
+};
+const MICROS = new Set(["MNQ", "MES", "MYM", "M2K", "MCL", "MGC", "SIL"]);
+const cents = (v) => Number(v.toFixed(2));
+// In and out for one contract, in dollars. own: { mini, micro }, your rates in and out (null: the usual one).
+export function roundTurn(root, own = {}) {
+  const mine = own?.[MICROS.has(root) ? "micro" : "mini"];
+  return mine ?? (COMMISSION[root] == null ? null : cents(COMMISSION[root] * 2));
+}
+
 const MONTH_CODES = "FGHJKMNQUVXZ";
 // "MNQ 03-27" as a chart symbol: the front month (CME:MNQ1!) when `front` (NinjaTrader's name for
 // it) says so or isn't known, else that contract (CME:MNQH2027).
@@ -52,7 +68,8 @@ function finish(t) {
     entry: clean(entry),
     exit: closed ? clean(exit) : null,
     points: points == null ? null : clean(points),
-    pnl: points == null || !pv ? null : Number((points * closed * pv).toFixed(2)), // before fees
+    pnl: points == null || !pv ? null : cents(points * closed * pv), // before commission (see tradeFor)
+    closed, // how many contracts are back out
     entries: t.entries,
     exits: t.exits,
     ids: t.ids,
@@ -110,18 +127,44 @@ export function groupTrades(trips, { windowMs = 10000 } = {}) {
 }
 
 // What the page gets for each group: the trade on `account` ("" for the first one in), and what it
-// came to on all of them. A group that isn't on `account` gives null.
-export function tradeFor(group, account = "") {
+// came to on all of them. A group that isn't on `account` gives null. Dollars come twice: pnl and
+// totalPnl before commission, net and totalNet after it (own: your rates, see roundTurn).
+export function tradeFor(group, account = "", own = {}) {
   const lead = account ? group.trips.find((t) => t.account === account) : group.trips[0];
   if (!lead) return null;
-  const { ids, ...t } = lead;
-  const pnls = group.trips.map((x) => x.pnl).filter((x) => x != null);
+  const feeOf = (x) => (x.pnl == null || roundTurn(x.root, own) == null ? null : cents(x.closed * roundTurn(x.root, own)));
+  const netOf = (x) => (x.pnl == null ? null : cents(x.pnl - (feeOf(x) || 0)));
+  const total = (of) => {
+    const list = group.trips.map(of).filter((x) => x != null);
+    return list.length ? cents(list.reduce((s, x) => s + x, 0)) : null;
+  };
+  const { ids, closed, ...t } = lead;
   return {
     id: group.id,
     ...t,
+    fees: feeOf(lead),
+    net: netOf(lead),
     accounts: group.trips.length,
     stillOpen: group.trips.filter((x) => x.open).length,
-    totalPnl: pnls.length ? Number(pnls.reduce((s, x) => s + x, 0).toFixed(2)) : null,
+    totalPnl: total((x) => x.pnl),
+    totalNet: total(netOf),
+  };
+}
+
+// The day so far, from the trades that ended: dollars after commission, and the points taken, market by
+// market (an NQ point and a gold point aren't the same thing, so they're never added together).
+export function dayTotals(trades) {
+  const done = (trades || []).filter((t) => !t.open);
+  const sum = (k) => cents(done.reduce((s, t) => s + (t[k] || 0), 0));
+  const points = new Map();
+  for (const t of done) if (t.points != null) points.set(t.family, clean((points.get(t.family) || 0) + t.points));
+  return {
+    count: done.length,
+    wins: done.filter((t) => (t.net ?? t.points) > 0).length,
+    net: done.some((t) => t.net != null) ? sum("net") : null, // null: a market whose dollars aren't known
+    fees: sum("fees"),
+    totalNet: sum("totalNet"),
+    points: [...points].map(([market, pts]) => ({ market, points: pts })),
   };
 }
 

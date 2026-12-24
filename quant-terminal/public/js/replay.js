@@ -14,7 +14,7 @@ import { bucketStart, parseTf } from "../lib/series.js";
 import { anchorOf } from "../lib/sessions.js";
 import { chartFamily, legsOf, replayTf, signed, money } from "../lib/trades.js";
 import { timeText } from "./extras.js";
-import { lasted, zoneOf } from "./trades.js";
+import { facts, feeText, lasted, resultHtml, zoneOf } from "./trades.js";
 
 const TFS = ["1m", "2m", "3m", "5m", "15m"];
 const FPS = 20;
@@ -169,8 +169,13 @@ function paint(canvas, pane, { css }) {
   if (ended) {
     ctx.font = '700 22px -apple-system, "Segoe UI", Roboto, sans-serif';
     ctx.textAlign = "right";
+    const points = `${signed(t.points)} pts`;
     ctx.fillStyle = css(t.points >= 0 ? "--up" : "--down");
-    ctx.fillText(`${signed(t.points)} pts${t.pnl != null ? `  ${money(t.pnl)}` : ""}`, W - 18, head / 2);
+    ctx.fillText(points, W - 18, head / 2);
+    if (t.net != null) {
+      ctx.fillStyle = css(t.net >= 0 ? "--up" : "--down");
+      ctx.fillText(`${money(t.net)} net`, W - 18 - ctx.measureText(points).width - 20, head / 2); // after commission
+    }
   }
 }
 
@@ -255,7 +260,7 @@ export async function openTradeReplay(app, id) {
   const card = app.modal(
     `${t.root} ${long ? "long" : "short"} ${t.qty}`,
     `<div class="rp-legs">${leg("Entry", "entry", "in", entry, entry.from)}${exit ? leg("Exit", "exit", t.points >= 0 ? "win" : "loss", exit, exit.to) : ""}</div>
-    <div class="rp-facts"><b class="${t.points >= 0 ? "up" : "down"}">${signed(t.points)} pts${t.pnl != null ? ` · ${money(t.pnl)}` : ""}</b><span class="muted">${lasted(t.exitTime - t.entryTime)}${t.accounts > 1 ? ` · on ${t.accounts} accounts` : ""}</span></div>
+    <div class="rp-facts">${resultHtml(t)}<span class="muted">${facts([feeText(t), `held ${lasted(t.exitTime - t.entryTime)}`, t.accounts > 1 ? `on ${t.accounts} accounts${t.totalNet == null ? "" : `: ${money(t.totalNet)}`}` : ""])}</span></div>
     <div class="rp-stage"><div class="pane"></div></div>
     <div class="rp-track"><input type="range" class="rp-seek" min="0" step="1" value="0" aria-label="Where in the replay"><i class="in"></i><i class="${t.points >= 0 ? "win" : "loss"}"></i></div>
     <div class="rp-bar">

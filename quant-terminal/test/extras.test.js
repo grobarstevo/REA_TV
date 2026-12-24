@@ -23,7 +23,7 @@ test("only price levels are drawn as alert lines", () => {
   assert.deepEqual(priceAlerts(null), []);
 });
 
-const trade = { id: "NQ-1-long", family: "NQ", dir: 1, qty: 2, points: 10, accounts: 4, open: false, entryTime: 600e3, exitTime: 1200e3, entries: [{ t: 600e3, p: 100, q: 2 }], exits: [{ t: 1200e3, p: 110, q: 2 }] };
+const trade = { id: "NQ-1-long", family: "NQ", dir: 1, qty: 2, points: 10, net: 389.72, accounts: 4, open: false, entryTime: 600e3, exitTime: 1200e3, entries: [{ t: 600e3, p: 100, q: 2 }], exits: [{ t: 1200e3, p: 110, q: 2 }] };
 function layer(over = {}) {
   const texts = [];
   const ctx = new Proxy({}, { get: (o, k) => (k === "measureText" ? (s) => ({ width: s.length * 6 }) : k === "fillText" ? (s) => texts.push(s) : (o[k] ?? (() => {}))), set: (o, k, v) => ((o[k] = v), true) });
@@ -104,7 +104,7 @@ test("in a trade's replay, the entry and the exit are tagged with what you did, 
   assert.equal(entry.text, `MY ENTRY 100.00\n${timeText(600e3, "UTC")}`, "short on a narrow chart");
   assert.ok(entry.y > 210, "a buy's tag is under the candles");
   const exit = tags(1200e3)[1];
-  assert.match(exit.text, /^MY EXIT 110\.00\n.* · \+10 pts$/);
-  assert.ok(exit.y + 32 < 180, "a sell's is over them");
+  assert.match(exit.text, /^MY EXIT 110\.00\n[^\n]+\n\+\$389\.72  \+10 pts$/, "the points and the dollars after commission");
+  assert.ok(exit.y + 45 < 180, "a sell's is over them");
   assert.ok([entry, exit].every((c) => c.must));
 });

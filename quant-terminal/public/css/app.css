@@ -1477,9 +1477,17 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .hold-chip button.danger { background: var(--down); color: #fff; }
 /* a long press on the chart is ours: no text selection or browser menu under it */
 .pane .chart { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.trade-sum { display: flex; align-items: baseline; gap: 10px; }
-.trade-sum > b { font-size: 20px; }
-.trade-sum span { font-size: 12px; line-height: 1.4; }
+.trade-sum .nums { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.trade-sum .nums b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.trade-sum .nums small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.trade-sum span { display: block; margin-top: 2px; font-size: 12px; line-height: 1.4; }
+.trade-sum .nums i { flex-basis: 100%; }
+.fact { white-space: nowrap; }
+.trade-sum .fact { display: inline; margin: 0; }
+.trade-res { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 12px; font-variant-numeric: tabular-nums; }
+.trade-rates { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.trade-rates label { display: flex; align-items: center; gap: 5px; }
+.trade-rates input { width: 72px; }
 .trade-card .row-flex { margin-top: 6px; }
 .trade-set { display: grid; gap: 8px; }
 .trade-set .check-row { margin: 0; }
@@ -1645,7 +1653,9 @@ body.phone .trade-card .leg-tag { font-size: 14px; line-height: 20px; }
 body.phone .trade-show { min-height: 44px; padding-left: 16px; font-size: 15px; }
 body.phone .trade-card .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
 body.phone .trade-card .sim-tag { font-size: 12px; }
-body.phone .trade-sum > b { font-size: 26px; }
+body.phone .trade-sum .nums b { font-size: 26px; }
+body.phone .trade-sum .nums small { font-size: 14px; }
+body.phone .trade-rates input { width: 92px; }
 body.phone .trade-sum span { font-size: 15px; }
 body.phone .trades-panel h4 { font-size: 15px; }
 body.phone .trades-panel .hint-text, body.phone .trade-set .field, body.phone .trade-set .check-row { font-size: 15px; line-height: 1.45; }

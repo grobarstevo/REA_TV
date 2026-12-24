@@ -22,11 +22,14 @@ const CLIPS = path.join(store.DATA_DIR, "trade-clips");
 const DAY = 86400e3;
 export const CHOICES = { lead: [15, 30, 60], tail: [2, 5, 15], erase: ["midnight", "futures"] };
 const DEFAULTS = { on: true, account: "", lead: 30, tail: 5, erase: "midnight" };
+// your own commission for one contract, in and out, in dollars; null: the usual rate for that market
+const RATES = ["mini", "micro"];
+const rate = (v) => (v == null || v === "" || !(Number(v) >= 0 && Number(v) <= 100) ? null : Number(Number(v).toFixed(2)));
 
 export function settings() {
   const s = { ...DEFAULTS, ...(store.read(SETTINGS, {}) || {}) };
   for (const k of Object.keys(CHOICES)) if (!CHOICES[k].includes(s[k])) s[k] = DEFAULTS[k];
-  return { on: s.on !== false, account: String(s.account || ""), lead: s.lead, tail: s.tail, erase: s.erase };
+  return { on: s.on !== false, account: String(s.account || ""), lead: s.lead, tail: s.tail, erase: s.erase, mini: rate(s.mini), micro: rate(s.micro) };
 }
 
 // The start of the day now is in (ms): what ended before it is erased.
@@ -178,7 +181,7 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
     list() {
       const trades = groups
         .map((g) => {
-          const t = tradeFor(g, cfg.account);
+          const t = tradeFor(g, cfg.account, cfg);
           return t && { ...t, symbol: chartSymbol(t.instrument, front(rootOf(t.instrument))), replay: clips[g.id]?.until ? (clips[g.id].done ? "ready" : "partial") : (clips[g.id]?.failed || 0) >= 5 ? "none" : "waiting" };
         })
         .filter(Boolean);
@@ -190,13 +193,14 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
       const g = name && groups.find((x) => x.id === name);
       const clip = g && store.read(`trade-clips/${name}`, null);
       if (!clip) return null;
-      return { ...clip, trade: tradeFor(g, cfg.account) || tradeFor(g) };
+      return { ...clip, trade: tradeFor(g, cfg.account, cfg) || tradeFor(g, "", cfg) };
     },
     set(patch = {}) {
       const next = { ...cfg };
       if ("on" in patch) next.on = patch.on !== false;
       if ("account" in patch) next.account = String(patch.account || "").slice(0, 80);
       for (const k of Object.keys(CHOICES)) if (CHOICES[k].includes(patch[k])) next[k] = patch[k];
+      for (const k of RATES) if (k in patch) next[k] = rate(patch[k]);
       store.write(SETTINGS, next);
       cfg = settings();
       if (cfg.on && status === "off") status = "waiting";

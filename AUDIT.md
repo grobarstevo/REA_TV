@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Trades after commission, 24 Dec 2026
+
+Today's trades and their replays show dollars after commission next to the points, for each trade and for the day. Before, dollars were before fees.
+
+- The commission is an **estimate**: NinjaTrader's published all-in rate for each market on its Free plan (commission, exchange, NFA and clearing; read 24 Dec 2026), for every contract in and out: $5.14 for NQ, $1.88 for MNQ, $5.68 for GC, $2.58 for MGC. NinjaTrader's add-on doesn't send what a fill really cost. Firms charge different rates, so your own can be typed in, under Settings in Today's trades.
+- A trade counts as won when it made money after commission. The day's points are added market by market, never NQ and gold together.
+- Checked with the demo bridge's made-up trades on a desktop and a phone screen. Not checked against a real account statement.
+
 ## Plain version numbers, 24 Dec 2026
 
 Versions were named by random codes (4c0b036, 3db6529), so nobody could tell which was newer. Each now has a number: how many changes led up to it (`numberOf` in `lib/update.js`). A newer version always has a higher one, every computer works out the same, and nobody has to raise it. The first with numbers is 120; the one before it was 119.

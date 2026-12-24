@@ -238,7 +238,7 @@ export class ChartExtras {
     };
     // a buy is tagged under the candles and a sell over them, so the two never share a place
     this.tag(ctx, size, say(entry, "MY ENTRY", entry.from), { x: x1, y: y1 }, t.dir, ENTRY, 1);
-    if (exit) this.tag(ctx, size, say(exit, "MY EXIT", exit.to, done ? ` · ${signed(t.points)} pts` : ""), { x: xOf(exit.to), y: yOf(done ? exit.price : t.exits.findLast((f) => f.t <= until).p) }, -t.dir, color, 2);
+    if (exit) this.tag(ctx, size, say(exit, "MY EXIT", exit.to, done ? `\n${t.net == null ? "" : `${money(t.net)}  `}${signed(t.points)} pts` : ""), { x: xOf(exit.to), y: yOf(done ? exit.price : t.exits.findLast((f) => f.t <= until).p) }, -t.dir, color, 2);
   }
   line(ctx, x1, y1, x2, y2, color) {
     ctx.strokeStyle = color;
