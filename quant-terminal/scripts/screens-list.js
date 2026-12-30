@@ -122,6 +122,90 @@ async function removeTrade(page, wait, look) {
   await says(before.sum);
 }
 
+// Two people, each on their own Quant Terminal: one makes a code, the other puts it in, and an
+// indicator goes each way. What wasn't shared never shows on the other side.
+async function shareBothWays(page, friend, wait, shot) {
+  const editor = (p) => p.js(`window.app.panels.showBottom("editor")`);
+  const say = (p) => p.js(`document.querySelector("#shBox").textContent`);
+  const show = async (p, sel) => (await p.js(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`), await wait(250));
+  const press = async (p, sel) => (await show(p, sel), await p.press(sel));
+  const phone = page.touch;
+  const name = (n) => `${phone ? "phone" : "pc"}-share-${n}`;
+  await editor(page);
+  await page.until(`document.querySelector("#shName")`, 8000, "the place to connect");
+  ok(!(await page.js(`!!document.querySelector("[data-share]")`)), "a Share button with nobody to share with");
+  await show(page, "#shName");
+  await page.js(`document.querySelector("#shName").value = "Sam"; document.querySelector("#shMe").value = "Stevo"`);
+  if (phone) await fits(page);
+  await shot(name("1-connect"));
+  await press(page, '[data-sh="make"]');
+  await page.until(`document.querySelector("#shMade")`, 15000, "the code");
+  await show(page, "#shMade");
+  if (phone) await fits(page);
+  await shot(name("2-code"));
+  const code = await page.js(`document.querySelector("#shMade").value`);
+
+  await editor(friend);
+  await friend.until(`document.querySelector("#shCode")`, 8000, "the place for the code");
+  await friend.js(`document.querySelector("#shCode").value = ${JSON.stringify(code)}`);
+  // news from the other side meanwhile doesn't wipe it
+  await friend.js(`window.app.panels.sharedChanged()`);
+  await wait(300);
+  ok((await friend.js(`document.querySelector("#shCode").value`)) === code, "the typed code went away");
+  await press(friend, '[data-sh="join"]');
+  await friend.until(`/Connected with/.test(document.querySelector("#shBox").textContent)`, 15000, "the friend connected");
+  ok(!/Opening Drive|Secret/.test(await say(friend)), "something shown that nobody shared");
+  ok(/From Stevo/.test(await say(friend)), "whose they are isn't said");
+
+  await press(page, '[data-file="opening-drive.js"] [data-share="on"]');
+  await page.until(`document.querySelector('[data-file="opening-drive.js"] [data-share="off"]')`, 15000, "shared");
+  await show(page, '[data-file="opening-drive.js"]');
+  await wait(400);
+  if (phone) await fits(page);
+  await shot(name("3-shared"));
+  await friend.until(`document.querySelector('[data-in="opening-drive"]')`, 15000, "the friend seeing it");
+  ok(!/Secret/.test(await friend.js("document.body.textContent")), "the one that wasn't shared shows");
+  await press(friend, '[data-in="opening-drive"] [data-sh="look"]');
+  await friend.until(`document.querySelector(".sh-src")`, 8000, "the code to look at");
+  await wait(300);
+  if (phone) await fits(friend);
+  await friend.picture(name("4-look-first"));
+  await friend.press("[data-yes]");
+  await friend.until(`document.querySelector('[data-in="opening-drive"] [data-sh="chart"]')`, 15000, "added");
+  await press(friend, '[data-in="opening-drive"] [data-sh="chart"]');
+  await friend.until(`window.app.active.cfg.indicators.some((x) => /^custom:from_/.test(x.id))`, 8000, "on the chart");
+
+  await press(friend, '[data-file="lunch-range.js"] [data-share="on"]');
+  await page.until(`document.querySelector('[data-in="lunch-range"]')`, 15000, "the other way");
+  await show(page, '[data-in="lunch-range"]');
+  await wait(300);
+  if (phone) await fits(page);
+  await shot(name("5-from-sam"));
+  await press(page, '[data-in="lunch-range"] [data-sh="look"]');
+  await page.until(`document.querySelector(".sh-src")`, 8000, "their code to look at");
+  await page.press("[data-yes]");
+  await page.until(`document.querySelector('[data-in="lunch-range"] [data-sh="chart"]')`, 15000, "added here");
+  await press(page, '[data-in="lunch-range"] [data-sh="chart"]');
+  // a change here: the friend keeps what they have until they take the new version
+  await page.js(`fetch("/api/custom", { method: "POST", headers: { "x-qt": "1", "Content-Type": "application/json" }, body: JSON.stringify({ name: "Opening Drive", code: "// Opening Drive, wider\\nexport default { name: 'Opening Drive', outputs: [{ key: 'mid', label: 'Mid', kind: 'line', color: '#ff9800' }], calc(bars) { return { mid: bars.map((b) => (b.high + b.low) / 2) }; } };" }) }).then((r) => { if (!r.ok) throw new Error("not saved"); return window.app.panels.sharedChanged(); })`);
+  await page.until(`/changed it since you shared it/.test(document.querySelector('[data-file="opening-drive.js"]').textContent)`, 8000, "saying it changed");
+  await press(page, '[data-file="opening-drive.js"] [data-share="on"]');
+  await friend.until(`document.querySelector('[data-in="opening-drive"] .sh-changed')`, 15000, "the friend seeing the change");
+  await show(friend, '[data-in="opening-drive"]');
+  await wait(300);
+  if (phone) await fits(friend);
+  await friend.picture(name("6-changed"));
+  await press(friend, '[data-in="opening-drive"] [data-sh="look"]');
+  await friend.until(`/wider/.test(document.querySelector(".sh-src")?.textContent)`, 8000, "the new code to look at");
+  await friend.press("[data-yes]");
+  await friend.until(`document.querySelector('[data-in="opening-drive"] .sh-added')`, 15000, "updated");
+  await page.js(`window.app.openIndicatorPicker()`);
+  await wait(300);
+  ok(await page.js(`[...document.querySelectorAll("#indList .group")].some((g) => g.textContent === "From Sam")`), "not under From Sam in Indicators");
+  await page.js(`window.app.closeModal()`);
+  ok(!(await friend.js(`fetch("/api/state").then((r) => r.text())`)).includes("lunch_range"), "a chart of mine on their side");
+}
+
 // Swipe the list up until this is on the screen, as you would: an open trade at the top can push a
 // finished one's buttons under the edge of a small phone.
 async function reach(page, sel) {
@@ -302,6 +386,18 @@ export const SCENES = [
       ok(odd === 0, `${odd} candles don't start on the 90-minute grid`);
       await shot();
     },
+  },
+  {
+    name: "pc-share-indicator",
+    size: PC,
+    friend: true,
+    run: async ({ page, wait, shot, visit }) => shareBothWays(page, await visit(PC), wait, shot),
+  },
+  {
+    name: "phone-share-indicator",
+    size: PHONE,
+    friend: true,
+    run: async ({ page, wait, shot, visit }) => shareBothWays(page, await visit(PHONE), wait, shot),
   },
   {
     name: "phone-remove-trade",

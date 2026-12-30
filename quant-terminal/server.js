@@ -33,7 +33,8 @@ import * as ntaddon from "./lib/ntaddon.js";
 import * as watch from "./lib/watch.js";
 import { tradeKeeper } from "./lib/trades.js";
 import * as orders from "./lib/orders.js";
-import { registerIndicator, INDICATORS, withSession } from "./public/lib/indicators.js";
+import { registerIndicator, INDICATORS, BY_ID, withSession } from "./public/lib/indicators.js";
+import * as shared from "./lib/shared.js";
 import { sessionOf, isMarketOpen } from "./public/lib/sessions.js";
 import { conditionFn, backtest, magnifierTf } from "./public/lib/backtest.js";
 import { quantChecks } from "./public/lib/quant.js";
@@ -47,7 +48,7 @@ feeds.usePeerNinjaTraders(peer.peerNinjaTraders);
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, "public");
-const CUSTOM = path.join(ROOT, "custom");
+const CUSTOM = shared.CUSTOM_DIR; // your own indicators; the ones you added from a friend: shared.ADDED_DIR
 const VERSION = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ).version;
@@ -243,31 +244,143 @@ const customErrors = {};
 
 function listCustom() {
   fs.mkdirSync(CUSTOM, { recursive: true });
-  return fs
-    .readdirSync(CUSTOM)
-    .filter((f) => f.endsWith(".js"))
+  // People you let in get the ones that come with Quant Terminal; the rest is between you and
+  // whoever you shared it with (lib/shared.js).
+  const mine = !people.current().guest;
+  return shared
+    .files()
+    .filter((f) => mine || f.kind === "shipped")
     .map((f) => ({
-      file: f,
-      id: `custom:${f.replace(/\.js$/, "")}`,
-      mtime: fs.statSync(path.join(CUSTOM, f)).mtimeMs,
-      error: customErrors[f] || null,
+      file: f.file,
+      id: `custom:${f.file.replace(/\.js$/, "")}`,
+      name: BY_ID[`custom:${f.file.replace(/\.js$/, "")}`]?.name || null,
+      mtime: fs.statSync(f.path).mtimeMs,
+      kind: f.kind,
+      ...(f.from ? { from: f.from } : {}),
+      error: customErrors[f.file] || null,
     }));
 }
 
 async function loadCustom(file) {
   try {
-    const full = path.join(CUSTOM, file);
+    const full = shared.pathOf(file);
     const mod = await import(
       `${pathToFileURL(full).href}?v=${fs.statSync(full).mtimeMs}`
     );
     registerIndicator({
       ...mod.default,
+      ...(shared.isAdded(file) ? { name: `${mod.default?.name} · ${shared.files().find((f) => f.file === file)?.from}` } : {}),
       id: `custom:${file.replace(/\.js$/, "")}`,
     });
     delete customErrors[file];
   } catch (e) {
     customErrors[file] = e.message;
   }
+}
+
+// ---------- indicators shared with a friend (lib/shared.js) ----------
+// Who has the box: the one with a cloud copy asks it with its own key; the friend's copy goes to the
+// address in the code it was given.
+const sharesFromHere = () => ["primary", "laptop"].includes(peer.role());
+function askBox(body) {
+  const f = shared.friend();
+  return f?.side === "friend" ? shared.askFriend(f.url, "/api/friend/shared", { key: f.key, body }) : peer.ask("/api/peer/shared", { method: "POST", body, timeout: 15000 });
+}
+async function sharedNow() {
+  if (shared.friend()?.side !== "friend" && !sharesFromHere()) return [];
+  const news = await shared.check({ ask: askBox, copy: peer.copyName() });
+  const who = shared.friend()?.name;
+  for (const n of news) broadcast("shared", { text: n.state === "new" ? `${who} shared an indicator with you: ${n.name}. You choose whether to add it.` : `${who} changed an indicator they share: ${n.name}. Yours stays as it is until you update it.` }, "owner");
+  return news;
+}
+let sharedAt = 0;
+async function sharedRoutes(req, res, p, q) {
+  const is = (path, method) => p === path && req.method === method;
+  if (peer.isStandby()) return send(res, req.method === "GET" ? 200 : 409, { cloud: true, error: "Do this on your PC's or laptop's own link (PRI)." });
+  const show = (extra = {}) => send(res, 200, { ...shared.view(), can: sharesFromHere() ? "make" : "join", me: shared.friend()?.me || people.list().owner?.name || null, ...extra });
+  // the box is told at once; when it doesn't answer, it's told later by itself
+  const tell = () => sharedNow().catch(() => {});
+  if (is("/api/shared", "GET")) {
+    // opened: what's new on the other side now, at most every 15 seconds
+    if (q.check === "1" && Date.now() - sharedAt > 15000) {
+      sharedAt = Date.now();
+      await tell();
+    }
+    return show();
+  }
+  if (is("/api/shared/code", "GET")) {
+    const it = shared.received(q.id);
+    return it ? send(res, 200, it.code) : send(res, 404, { error: "It isn't shared any more." });
+  }
+  if (req.method !== "POST") return send(res, 404, { error: "Not found" });
+  const b = await readBody(req);
+  if (p === "/api/shared/friend") {
+    if (!sharesFromHere()) throw httpError(409, "Making a code needs a cloud copy of your own. Your friend can make one, and you put it in here.");
+    if (shared.friend()?.side === "friend" || shared.friend()?.joined) throw httpError(409, `You're connected with ${shared.friend().name}. Disconnect first.`);
+    const name = shared.personName(b.name);
+    if (!name) throw httpError(400, "Type your friend's name.");
+    const me = people.list().owner?.name || shared.personName(b.me) || shared.friend()?.me;
+    if (!me) throw httpError(400, "Type your own name too, so your friend sees who it's from.");
+    const secret = shared.newSecret();
+    let r;
+    try {
+      r = await peer.ask("/api/peer/friend", { method: "POST", body: { name, host: me, code: shared.secretHash(secret) }, timeout: 15000 });
+    } catch {
+      throw httpError(502, "Your cloud copy isn't answering right now. Try again in a minute.");
+    }
+    if (r.status !== 200) throw httpError(409, r.status === 404 ? "Your cloud copy runs an older version. Update it first (Settings > Updates)." : r.body.error || "Your cloud copy didn't take it.");
+    shared.hosting({ ...r.body, me });
+    return show({ code: shared.codeOf(peer.peerConfig().peer, secret) });
+  }
+  if (p === "/api/shared/join") {
+    if (shared.friend()) throw httpError(409, `You're connected with ${shared.friend().name}. Disconnect first.`);
+    const { url, secret } = shared.readCode(b.code);
+    const r = await shared.askFriend(url, "/api/friend/join", { body: { secret } });
+    if (r.status !== 200 || !r.body.key) throw httpError(409, r.body.error || "That code didn't work. Ask for a new one.");
+    shared.joined({ url, key: String(r.body.key), name: shared.personName(r.body.name) || "your friend" });
+    await tell();
+    return show();
+  }
+  if (p === "/api/shared/leave") {
+    const f = shared.friend();
+    // the box goes too, so nothing of yours stays there; not reachable now: it ends here all the same
+    if (f?.side === "friend") await shared.askFriend(f.url, "/api/friend/leave", { key: f.key }).catch(() => {});
+    else if (f) {
+      const r = await peer.ask("/api/peer/friend", { method: "POST", body: { end: true }, timeout: 15000 }).catch(() => null);
+      if (r?.status !== 200) throw httpError(502, "Your cloud copy isn't answering right now, and what you share is there. Try again in a minute.");
+    }
+    shared.disconnect();
+    return show();
+  }
+  if (p === "/api/shared/share") {
+    const file = path.basename(String(b.file || ""));
+    if (b.on === false) shared.unshare(file);
+    else {
+      // as it is on disk now: your agent may have put it there, or changed it, since the app started
+      if (shared.files().some((f) => f.file === file && f.kind === "mine")) await loadCustom(file);
+      if (customErrors[file]) throw httpError(400, `Fix it first, it doesn't load here either: ${customErrors[file]}`);
+      shared.share(file, BY_ID[`custom:${file.replace(/\.js$/, "")}`]?.name || file);
+    }
+    await tell();
+    return show();
+  }
+  if (p === "/api/shared/add") {
+    const file = await shared.add(String(b.id || ""), String(b.hash || ""));
+    await loadCustom(file);
+    if (customErrors[file]) throw httpError(400, customErrors[file]);
+    broadcast("indicators", {}, "owner");
+    tell(); // the cloud copy has it too then
+    return show({ file });
+  }
+  return send(res, 404, { error: "Not found" });
+}
+// Now and then by itself, only while connected: a check is about 1 KB, and it comes out of the cloud
+// copy's free data. Opening the Indicator editor checks at once.
+const SHARED_MS = Number(process.env.QT_SHARED_MS) || 3 * 3600e3;
+function keepShared() {
+  const again = () => shared.friend() && !peer.isStandby() && sharedNow().catch(() => {});
+  setTimeout(again, Math.min(30000, SHARED_MS)).unref();
+  setInterval(again, SHARED_MS).unref();
 }
 
 // ---------- server-sent events (alerts pop up in the browser) ----------
@@ -442,20 +555,21 @@ export function clientAddress(req) {
 // even signed in as you: a password stolen there can't run code on this PC or point it elsewhere.
 function pcOnly(p, method) {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  return p === "/api/custom" || p.startsWith("/api/custom/") || /^\/api\/(sync|shutdown|machines|tailscale|update\/file(\/install)?)$/.test(p);
+  return p === "/api/custom" || p.startsWith("/api/custom/") || p.startsWith("/api/shared/") || /^\/api\/(sync|shutdown|machines|tailscale|update\/file(\/install)?)$/.test(p);
 }
 
 // What answers without signing in: the sign-in page and the app's files (no data in them), and the
-// other Quant Terminal (the cloud copy), which shows its own key. Not your own indicators' code
-// (/custom/): that's for people you let in only.
+// other Quant Terminal (the cloud copy), which shows its own key, and the friend you share
+// indicators with (/api/friend/), whose copy shows a key of its own. Not your own indicators' code
+// (/custom/).
 function openToAll(p) {
   if (!p.startsWith("/api/")) return p !== "/" && p !== "/index.html" && !p.startsWith("/custom/");
-  return ["/api/login", "/api/login/new-password", "/api/login/recover", "/api/me", "/api/health", "/api/here"].includes(p) || p.startsWith("/api/peer/");
+  return ["/api/login", "/api/login/new-password", "/api/login/recover", "/api/me", "/api/health", "/api/here"].includes(p) || p.startsWith("/api/peer/") || p.startsWith("/api/friend/");
 }
 // Yours alone: your files and keys, imports, the sync folder, the cloud copy, the people list,
 // custom indicator code (it runs on this PC), stopping the app, and updating it.
 function ownerOnly(p, method) {
-  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|machines|tailscale|link-laptop|trades|orders)(\/|$)/.test(p)) return true;
+  if (/^\/api\/(probe|imports?|sync|shutdown|people|update|machines|tailscale|link-laptop|trades|orders|shared)(\/|$)/.test(p)) return true;
   if ((p === "/api/custom" && method !== "GET") || p.startsWith("/api/custom/")) return true;
   return p.startsWith("/api/peer/") && p !== "/api/peer/public";
 }
@@ -490,7 +604,11 @@ async function route(req, res, url, p, q, user) {
       return servePage(res);
     const kept = appFiles.find(p);
     if (kept) return serveStatic(res, PUBLIC, kept.rel, kept.keep);
-    if (p.startsWith("/custom/")) return serveStatic(res, CUSTOM, p.slice(8));
+    if (p.startsWith("/custom/")) {
+      const file = path.basename(p.slice(8));
+      if (!isOwner && !shared.SHIPPED.has(file)) return send(res, 404, "Not found"); // yours, not for people you let in
+      return shared.isAdded(file) ? serveStatic(res, shared.ADDED_DIR, path.basename(shared.pathOf(file))) : serveStatic(res, CUSTOM, file);
+    }
     return serveStatic(res, PUBLIC, p.slice(1));
   }
 
@@ -758,7 +876,7 @@ async function route(req, res, url, p, q, user) {
       return send(
         res,
         200,
-        INDICATORS.map((d) => ({
+        INDICATORS.filter((d) => isOwner || !d.id.startsWith("custom:") || shared.SHIPPED.has(`${d.id.slice(7)}.js`)).map((d) => ({
           id: d.id,
           name: d.name,
           inputs: (d.inputs || []).map(({ key, type, default: def, options }) => ({ key, type, default: def, ...(options ? { options } : {}) })),
@@ -834,6 +952,16 @@ async function route(req, res, url, p, q, user) {
     // Where your cloud copy is, for your devices' can't-reach-the-PC page. Not for guests: the
     // cloud copy has no sign-in of its own, so it stays yours alone.
     if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
+    // the friend you share indicators with, asking your cloud copy's box (lib/shared.js): their key
+    // is checked before anything they send is read, and it opens nothing else
+    if (p.startsWith("/api/friend/")) {
+      if (!peer.isStandby() || req.method !== "POST") return send(res, 404, { error: "Not found" });
+      if (p === "/api/friend/join") return send(res, 200, shared.join((await readBody(req, 2000)).secret));
+      if (!shared.opens(req.headers["x-qt-friend"])) return send(res, 403, { error: "This connection has ended.", gone: true });
+      if (p === "/api/friend/leave") return shared.closeBox(), send(res, 200, { ok: true });
+      if (p === "/api/friend/shared") return send(res, 200, shared.exchange("friend", await readBody(req, 7e6)));
+      return send(res, 404, { error: "Not found" });
+    }
     if (p.startsWith("/api/peer/")) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
@@ -848,6 +976,21 @@ async function route(req, res, url, p, q, user) {
           return res.end();
         }
         return send(res, 200, doc, { "Content-Type": "application/json", ETag: tag });
+      }
+      // your side of the indicators shared with a friend (lib/shared.js): this cloud copy has the box
+      if (p === "/api/peer/friend" || p === "/api/peer/shared") {
+        if (!peer.isStandby()) return send(res, 404, { error: "Only the cloud copy keeps these" });
+        const ask = await readBody(req, 7e6);
+        if (p === "/api/peer/friend") {
+          if (ask.end) return shared.closeBox(), send(res, 200, { ok: true });
+          if (!remotePublic()) return send(res, 409, { error: "Your public link is off, and your friend's copy needs it to reach your cloud copy. Turn it on first: node scripts/cloud.js public on" });
+          return send(res, 200, shared.openBox(ask));
+        }
+        const answer = shared.exchange(ask.device === "laptop" ? "laptop" : "pc", ask);
+        const { added, gone } = shared.mirror();
+        for (const f of added) await loadCustom(f);
+        if (added.length || gone.length) broadcast("indicators", {}, "owner");
+        return send(res, 200, answer);
       }
       // the PC, before it says live data stopped: has the cloud copy said so already? And telling the
       // cloud copy that the PC has (lib/watch.js)
@@ -1014,9 +1157,13 @@ async function route(req, res, url, p, q, user) {
     }
     if (p.startsWith("/api/custom/") && req.method === "DELETE") {
       const file = path.basename(p.slice(12));
-      fs.rmSync(path.join(CUSTOM, file), { force: true });
+      fs.rmSync(shared.pathOf(file), { force: true });
+      if (shared.isAdded(file)) shared.forget(file);
+      const unshared = shared.unshare(file); // gone here, so your friend's list doesn't offer it any more
+      if (unshared || shared.isAdded(file)) sharedNow().catch(() => {});
       return send(res, 200, { ok: true });
     }
+    if (p === "/api/shared" || p.startsWith("/api/shared/")) return await sharedRoutes(req, res, p, q);
     // Settings > Updates, the same from any of your devices: what's new, update to it, or go back a
     // version. The PC (a git copy) does it and restarts (scripts/restart.js), then brings your other
     // machines to the same version (lib/machines.js). The cloud copy's page and the laptop's ask the
@@ -1339,6 +1486,7 @@ if (isMain) {
   });
   updater.start();
   keeper.start();
+  keepShared();
   // A linked PC's or laptop's private link, put right by itself (lib/tailscale.js). Only the copy
   // with its data in its own folder: one with a data folder of its own (the tests') never touches
   // this computer's real Tailscale.

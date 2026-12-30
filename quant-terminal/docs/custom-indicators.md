@@ -130,6 +130,30 @@ This indicator doesn't follow the format (docs/custom-indicators.md):
 
 Once it's loaded, an indicator works everywhere a built-in one does: on charts, inside other indicators, in the strategy tester, alerts and the screener.
 
+Your own files in `custom/` stay on your computer: Git leaves them out, so an upload to GitHub never takes one along.
+
+## Sharing with a friend
+
+Two people, each with their own Quant Terminal and their own sign-in, can share indicators. Only indicators: layouts, favorites, watchlists, drawings, alerts, trades and sign-ins never go across.
+
+**Connect once** (one of you needs the cloud copy, [CLOUD.md](../../CLOUD.md), with its public link on; the other needs nothing but Quant Terminal):
+
+1. The one with the cloud copy opens the Indicator editor on the PC's own link, types both names under **Share with a friend**, and presses **Make a code**.
+2. Send that code to your friend yourself, by text for example. It works once, within 7 days.
+3. Your friend opens their Indicator editor, pastes it under **Share with a friend** (with a cloud copy of their own: under **I was given a code** there), and presses **Connect**.
+
+**Then**, in the Indicator editor on either side:
+
+- **Share with (name)** sends that indicator as it is now. Change it later and your friend keeps the old one until you press **Share the new version**. **Stop sharing** takes it off their list; one they've added stays with them.
+- **From (name)** lists what your friend shares. **Look and add** shows the code first; it runs only once you press **Add it**, and a changed one only once you press **Update it**. It's then under From (name) in Indicators too, with colours and inputs of your own.
+- **Disconnect** ends it on both sides and empties the box on the cloud copy. What each of you added stays.
+
+An indicator is still a program on the computer you trade on, so only connect with someone you trust. Quant Terminal refuses to share or add one whose code asks for the internet, files, the page or the app, and tries each one on its own first, stopped after 15 seconds. That catches mistakes and the obvious, not everything.
+
+They go through the cloud copy, so it works with either PC off. Each side looks every 3 hours and when the Indicator editor opens. That was 2 KB a look with ten indicators shared; with the connection itself, allow about 10 MB a month of the cloud copy's free 1 GB for both of you. Nothing goes to GitHub.
+
+People you let in on your own link see only the indicators that come with Quant Terminal, never yours or your friend's.
+
 ## Boxes, lines and labels (Pine's box.new, line.new, label.new)
 
 Return `shapes` to draw them on the price chart:

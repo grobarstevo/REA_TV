@@ -1825,3 +1825,22 @@ body.phone .ob-table td { padding: 5px 12px; }
   body.phone .side-head { height: 40px; }
   body.phone .toasts { left: 50%; right: auto; width: min(420px, 60vw); transform: translateX(-50%); }
 }
+
+/* Indicators shared with a friend (shared.js), in the Indicator editor */
+#shBox h4, #edList h4 { margin: 12px 0 4px; }
+.ed-card { margin: 8px 0; }
+.ed-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.ed-card .sub { margin-top: 3px; }
+.ed-card .row-flex { margin-top: 7px; flex-wrap: wrap; }
+.ed-card .sh-when { margin: 0 0 0 auto; }
+.ed-card .tag { font-size: 11px; }
+#shErr:not(:empty) { margin: 6px 0; }
+.sh-more { margin: 10px 0; }
+.sh-more summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.sh-more[open] summary { margin-bottom: 4px; }
+.sh-code { width: 100%; font: 11px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; resize: none; margin-bottom: 6px; }
+.sh-src { max-height: 40vh; overflow: auto; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre; }
+.tag.sh-new, .tag.sh-changed { color: var(--accent); border-color: var(--accent); }
+.tag.sh-added { color: var(--up); border-color: var(--up); }
+body.phone .sh-more summary { padding: 10px 0; }
+body.phone .ed-card .tag, body.phone .ed-card .sub { font-size: 13px; }

@@ -189,6 +189,7 @@ class App {
     this.active = null;
     this.tool = "cursor";
     this.prices = {};
+    this.customFrom = {}; // indicators added from a friend: file -> their name
     this.priceListeners = new Set();
     this.saveTimer = null;
   }
@@ -1044,6 +1045,7 @@ class App {
   async loadCustomIndicators() {
     try {
       const list = await api.get("/api/custom");
+      for (const c of list) if (c.from) this.customFrom[c.file] = c.from;
       for (const c of list) await this.importCustom(c.file, c.mtime);
     } catch {
       /* none */
@@ -1052,8 +1054,10 @@ class App {
   async importCustom(file, v = Date.now()) {
     try {
       const mod = await import(`/custom/${encodeURIComponent(file)}?v=${v}`);
+      const from = this.customFrom[file]; // added from a friend (shared.js): whose it is, in its name and group
       return registerIndicator({
         ...mod.default,
+        ...(from ? { name: `${mod.default?.name} · ${from}`, group: `From ${from}` } : {}),
         id: `custom:${file.replace(/\.js$/, "")}`,
       });
     } catch (e) {
@@ -1063,6 +1067,15 @@ class App {
       );
       return null;
     }
+  }
+
+  // One removed from this computer: off the lists, and the charts drawn without it
+  forgetCustom(file) {
+    const id = `custom:${file.replace(/\.js$/, "")}`;
+    const i = INDICATORS.findIndex((d) => d.id === id);
+    if (i >= 0) INDICATORS.splice(i, 1);
+    delete BY_ID[id];
+    for (const p of this.panes) p.render(false);
   }
 
   // ---------- layout ----------
@@ -2615,6 +2628,16 @@ class App {
       const { text } = JSON.parse(m.data);
       this.toast(text, "alert", 15000);
       this.beep();
+    });
+    // indicators shared with a friend: something new from them, or one added on another of your pages
+    es.addEventListener("shared", (m) => {
+      this.toast(JSON.parse(m.data).text, "", 12000, { label: "Look", run: () => this.panels?.showBottom("editor") });
+      this.panels?.sharedChanged?.();
+    });
+    es.addEventListener("indicators", async () => {
+      await this.loadCustomIndicators();
+      for (const p of this.panes) p.render(false);
+      this.panels?.sharedChanged?.();
     });
     es.addEventListener("trades", () => {
       if (this.copy !== "cloud") this.extras?.loadTrades();

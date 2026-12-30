@@ -321,6 +321,19 @@ test("files changed on the PC are never overwritten", async () => {
   git(pc, "checkout", "--", "app/lib/two.js");
 });
 
+test("an indicator of your own that Git leaves out is never overwritten by one that comes with an update", async () => {
+  const own = path.join(PC, "custom", "mine.js");
+  write(PC, "../.git/info/exclude", "app/custom/*.js\n");
+  write(PC, "custom/mine.js", "// mine\n");
+  commit(dev, "One of the same name", { "app/custom/mine.js": "// theirs\n" });
+  await assert.rejects(U.apply(PC), /would be overwritten.*app\/custom\/mine\.js/);
+  assert.equal(fs.readFileSync(own, "utf8"), "// mine\n");
+  fs.rmSync(own);
+  await U.apply(PC);
+  assert.equal(fs.readFileSync(own, "utf8"), "// theirs\n");
+  write(PC, "../.git/info/exclude", "");
+});
+
 test("work saved in git on the PC but not on GitHub stops it, in plain words", async () => {
   commit(dev, "From GitHub", { "app/a.txt": "a\n" });
   write(PC, "b.txt", "b\n");

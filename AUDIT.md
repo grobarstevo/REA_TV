@@ -38,6 +38,16 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Indicators shared with a friend, 30 Dec 2026
+
+Two people, each with their own Quant Terminal, share indicators and nothing else (`lib/shared.js`; how to use it: quant-terminal/docs/custom-indicators.md).
+
+- **Private until you press Share, and nothing of theirs runs until you press Add.** What's added is the exact text that was shown. A change goes across only when it's shared again, and in only when Update is pressed.
+- **The way across:** a box on the cloud copy, over its public link. The friend's copy has a key that opens the box and nothing else, made from a code that works once. The two never see each other's sign-ins, links or keys.
+- **What a shared indicator can do:** it runs with the app's access, like any indicator. Code that names the internet, files, the page or the app is refused on both sides, and each one is tried on its own first, stopped after 15 seconds. That isn't a guarantee: connect only with someone you trust.
+- **Found and closed on the way:** people let in on the owner's link could read the code of the owner's own indicators. They now get only the ones that come with Quant Terminal. And your own files in `custom/` could have gone to the public GitHub repository with an upload; Git now leaves them out, and an update never overwrites one.
+- **Checked:** `test/shared.test.js` runs three real servers (PC, cloud copy, the friend's PC), and `scripts/screens.js` does it by hand on a desktop and a phone screen, both ways. **Not checked:** two real computers over the real public link.
+
 ## Trim and Remove, joined with the held updates, 30 Dec 2026
 
 Trimming a replay and removing a trade from the day were built in another session, from the version on GitHub, and merged there (PR #5). The PC already ran eight newer changes that wait until January 1, so it rightly refused that update. Version 125 holds both sides.

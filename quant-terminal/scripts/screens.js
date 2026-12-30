@@ -183,12 +183,13 @@ class Page {
 }
 
 // ---------- the app, with everything made up ----------
-async function startApp(tmp, name) {
+async function startApp(tmp, name, { friend = false } = {}) {
   const [bridgePort, port] = [await freePort(), await freePort()];
   const data = path.join(tmp, "data");
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, "feeds.json"), JSON.stringify({ ninjatrader: { url: `http://127.0.0.1:${bridgePort}` } }));
   const env = { ...process.env, QT_NT_PORT: String(bridgePort), QT_DATA_DIR: data, QT_ORDERS_FILE: path.join(data, "QuantTerminalOrders.txt"), QT_NO_OPEN: "1", PORT: String(port), HOST: "127.0.0.1", QT_TRADES_MS: "1500" };
+  const more = friend ? await withFriend(tmp, port, env) : null;
   const log = fs.openSync(path.join(OUT, `${name}.server.log`), "w");
   const openBridge = () => spawn(process.execPath, [path.join(root, "ninjatrader", "mock-bridge.js")], { env, stdio: ["ignore", log, log] });
   let nt = openBridge();
@@ -201,7 +202,33 @@ async function startApp(tmp, name) {
     if (i > 100) throw new Error("Quant Terminal didn't start");
     await wait(150);
   }
-  return { url, bridge, stop: () => [nt, srv].forEach((p) => p.kill()) };
+  return { url, bridge, friend: more?.url, stop: () => [nt, srv, ...(more?.procs || [])].forEach((p) => p.kill()) };
+}
+// For the scenes with two people: this computer gets a cloud copy, and a friend has a computer of
+// their own. Each has its own folder for indicators, so nothing is written among the app's.
+async function withFriend(tmp, port, env) {
+  const [cloud, theirs] = [await freePort(), await freePort()];
+  const token = "screens".repeat(8);
+  const made = (name) => `// ${name}: the first 30 minutes after the open, with its middle.\nexport default {\n  name: "${name}",\n  overlay: true,\n  inputs: [{ key: "len", label: "Bars", type: "int", default: 20 }],\n  outputs: [\n    { key: "high", label: "High", kind: "line", color: "#ff9800" },\n    { key: "low", label: "Low", kind: "line", color: "#42a5f5" },\n  ],\n  calc(bars, p, ta) {\n    return { high: ta.highest(ta.source(bars, "high"), p.len), low: ta.lowest(ta.source(bars, "low"), p.len) };\n  },\n};\n`;
+  const folder = (n, own, files) => {
+    const [data, custom] = [path.join(tmp, `${n}-data`), path.join(tmp, `${n}-custom`)];
+    fs.mkdirSync(data, { recursive: true });
+    fs.cpSync(path.join(root, "custom"), custom, { recursive: true });
+    fs.writeFileSync(path.join(custom, "package.json"), '{"type":"module"}');
+    for (const x of own) fs.writeFileSync(path.join(custom, `${x.toLowerCase().replace(/ /g, "-")}.js`), made(x));
+    for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(data, f), JSON.stringify(v));
+    return { data, custom };
+  };
+  const mine = folder("mine", ["Opening Drive", "My Secret Setup"], {});
+  fs.writeFileSync(path.join(env.QT_DATA_DIR, "peer.json"), JSON.stringify({ role: "primary", peer: `http://127.0.0.1:${cloud}`, token }));
+  Object.assign(env, { QT_CUSTOM_DIR: mine.custom, QT_PEER_ALLOW_LOCAL: "1", QT_SHARED_MS: "4000" });
+  const start = (p, f) => spawn(process.execPath, [path.join(root, "server.js")], { env: { ...env, QT_DATA_DIR: f.data, QT_CUSTOM_DIR: f.custom, PORT: String(p) }, stdio: "ignore" });
+  const box = folder("cloud", [], { "peer.json": { role: "standby", peer: `http://127.0.0.1:${port}`, token }, "remote.json": { hosts: ["qt-cloud.example.ts.net"], public: true } });
+  const friend = folder("friend", ["Lunch Range"], { "feeds.json": { ninjatrader: { url: `http://127.0.0.1:${env.QT_NT_PORT}` } } });
+  const procs = [start(cloud, box), start(theirs, friend)];
+  const url = `http://127.0.0.1:${theirs}`;
+  for (let i = 0; i < 100 && !((await fetch(`${url}/api/health`).then((r) => r.ok, () => false)) && (await fetch(`http://127.0.0.1:${cloud}/api/health`).then((r) => r.ok, () => false))); i++) await wait(150);
+  return { url, procs };
 }
 
 const chrome = findChrome();
@@ -215,15 +242,26 @@ const browser = await Browser.open(chrome, tmp);
 const failed = [];
 // Each scene has a Quant Terminal of its own, so what one changes never shows in another; three at a time.
 async function play(s) {
-  const app = await startApp(path.join(tmp, s.name), s.name);
+  const app = await startApp(path.join(tmp, s.name), s.name, s);
   const p = await browser.page(s.size);
   const t = Date.now();
+  // the friend's own page, in a scene with two people
+  const others = [];
+  const visit = async (size) => {
+    const o = await browser.page(size);
+    others.push(o);
+    await o.go(app.friend);
+    await o.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the friend's charts loading");
+    await wait(1200);
+    return o;
+  };
   try {
     if (s.before) await s.before({ url: app.url, page: p, wait });
     await p.go(app.url);
     await p.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the charts loading");
     await wait(1800);
-    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, shot: (n = s.name) => p.picture(n), keep: (i) => p.keepSaved(i, s.name) });
+    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, visit, shot: (n = s.name) => p.picture(n), keep: (i) => p.keepSaved(i, s.name) });
+    p.errors.push(...others.flatMap((o) => o.errors.map((x) => `(friend) ${x}`)));
     if (p.errors.length) throw new Error(`The page reported: ${[...new Set(p.errors)].join(" | ").slice(0, 900)}`);
     console.log(`ok   ${s.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
   } catch (e) {
@@ -232,7 +270,7 @@ async function play(s) {
     if (process.env.GITHUB_ACTIONS) console.log(`::error title=${s.name}::${`${e.message} ${p.errors.join(" | ")}`.replace(/\s+/g, " ").slice(0, 900)}`);
     await p.picture(`FAILED ${s.name}`).catch(() => {});
   }
-  await p.close();
+  for (const o of [p, ...others]) await o.close();
   app.stop();
 }
 const queue = SCENES.filter((s) => s.name.includes(ONLY));

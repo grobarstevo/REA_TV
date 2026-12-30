@@ -475,7 +475,7 @@ export const apply = once(async (root = ROOT, { skipTests = false, file = false 
   }
   try {
     // exactly the version that was tested, even if GitHub moved on meanwhile
-    await git(["merge", "--ff-only", "--quiet", target], { cwd: root });
+    await git(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", target], { cwd: root });
   } catch (e) {
     throw fail(why(e));
   }
@@ -619,7 +619,7 @@ export const receive = once(async ({ sha, bundle }, root = ROOT) => {
     throw fail((await ancestor(root, sha, "HEAD")) ? `This laptop already runs a newer version (${before.number || before.short}).` : "This laptop has changes of its own that the PC doesn't know, so nothing was put over them.", 409);
   if ((store.read("update", {}) || {}).failed === sha) throw fail(`Version ${(await numberOf(sha, root)) || sha.slice(0, 7)} didn't start on this laptop before, so it kept the one it has.`, 409);
   try {
-    await git(["merge", "--ff-only", "--quiet", sha], { cwd: root });
+    await git(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", sha], { cwd: root });
   } catch (e) {
     throw fail(why(e));
   }

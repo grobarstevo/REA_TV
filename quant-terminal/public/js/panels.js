@@ -10,6 +10,7 @@ import {
   exchange,
 } from "./api.js";
 import { INDICATORS, BY_ID, registerIndicator, withSession } from "../lib/indicators.js";
+import { shareButtons, shareLine, shareTag, sharedHtml, sharedPress } from "./shared.js";
 import { sessionOf } from "../lib/sessions.js";
 import { contractOf, toTick, futuresPnl } from "../lib/contracts.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
@@ -1773,18 +1774,47 @@ export function initPanels(app) {
 };
 `;
   let edFile = null;
-  const edListHtml = (list) =>
-    list.map((c) => `<div class="card" data-file="${esc(c.file)}"><div class="top"><span>${esc(c.file)}</span><span class="row-flex"><button class="btn small" data-act="open">Edit</button><button class="btn small" data-act="add">Add to chart</button><button class="btn small danger owner-only" data-act="del">Delete</button></span></div>${c.error ? `<div class="sub down" style="white-space:pre-line">${esc(c.error)}</div>` : ""}</div>`).join("") || '<p class="hint-text">None yet.</p>';
+  let edShared = null; // what's shared with a friend, and what came in (shared.js); null for people you let in
+  const edCards = (list) =>
+    list.map((c) => `<div class="card ed-card" data-file="${esc(c.file)}"><div class="ed-name"><b title="${esc(c.file)}">${esc(c.name || c.file)}</b>${c.kind === "mine" ? shareTag(edShared, c.file) : ""}</div><div class="row-flex"><button class="btn small" data-act="open">Edit</button><button class="btn small" data-act="add">Add to chart</button>${c.kind === "mine" ? shareButtons(edShared, c.file) : ""}<button class="btn small danger owner-only" data-act="del">Delete</button></div>${c.kind === "mine" ? shareLine(edShared, c.file) : ""}${c.error ? `<div class="sub down" style="white-space:pre-line">${esc(c.error)}</div>` : ""}</div>`).join("");
+  // Yours, then what a friend shares, then the ones everyone has (folded away while you have your own)
+  const edMine = (list) => `<h4>Yours</h4>${edCards(list.filter((c) => c.kind === "mine")) || '<p class="hint-text">None yet. Write one on this page and press Save.</p>'}`;
+  const edStock = (list) => {
+    const rest = list.filter((c) => c.kind === "shipped");
+    return `<summary>Come with Quant Terminal (${rest.length})</summary>${edCards(rest)}`;
+  };
+  // Is this one of theirs on a chart in any of your views?
+  const onCharts = (x) => JSON.stringify([app.state.views, app.panes.map((p) => p.cfg)]).includes(`"custom:${x.wouldBe}"`);
+  const drawShared = (s = edShared) => {
+    edShared = s;
+    const box = $("#shBox");
+    if (box) {
+      // news can come in while you type a name or paste a code: what's typed stays
+      const typed = [...box.querySelectorAll("input")].map((i) => [i.id, i.value, i === document.activeElement]);
+      const open = box.querySelector("details")?.open;
+      box.innerHTML = sharedHtml(edShared, onCharts);
+      if (open && box.querySelector("details")) box.querySelector("details").open = true;
+      for (const [id, value, here] of typed) {
+        const i = box.querySelector(`#${id}`);
+        if (i && value) i.value = value;
+        if (i && here) i.focus();
+      }
+    }
+    renderEditorList();
+  };
+  P.sharedChanged = async () => {
+    if (!$("#shBox") || $("#shMade")) return; // a code being shown stays until it's copied
+    drawShared(await api.get("/api/shared").catch(() => edShared));
+  };
   async function renderEditor() {
     let list = [];
-    try {
-      list = await api.get("/api/custom");
-    } catch {
-      /* none */
-    }
+    const guest = document.body.classList.contains("is-guest");
+    [list, edShared] = await Promise.all([api.get("/api/custom").catch(() => []), guest ? null : api.get("/api/shared").catch(() => null)]);
     bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex owner-only"><button class="btn primary" id="edNew">New indicator</button></div>
-      <p class="hint-text guest-only">These indicators belong to the person who runs this Quant Terminal: add any of them to your charts. Only they can add new ones, since an indicator is a program that runs on their computer.</p>
-      <h4>Your indicators</h4><div id="edList">${edListHtml(list)}</div>
+      <p class="hint-text guest-only">Add any of these to your charts. Only the person who runs this Quant Terminal can add new ones, since an indicator is a program that runs on their computer.</p>
+      <div id="edList" class="owner-only">${edMine(list)}</div>
+      <div id="shBox" class="owner-only">${sharedHtml(edShared, onCharts)}</div>
+      <details class="sh-more" id="edRest" ${list.some((c) => c.kind === "mine") ? "" : "open"}>${edStock(list)}</details>
       <p class="hint-text">Each indicator is a small JavaScript file in the app's <code>custom</code> folder, in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). Each one is checked for format before it's saved. An indicator is a program that runs on your computer with the app's access to your files, so only add code you wrote, your agent wrote, or you've read. You can also ask your AI agent: "add an indicator to Quant Terminal that…" and it will write the file for you.</p></div>
       <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1"><button class="btn owner-only" id="edSave">Save</button><button class="btn primary owner-only" id="edSaveAdd">Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px"></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
     const code = $("#edCode");
@@ -1823,7 +1853,7 @@ export function initPanels(app) {
     };
     $("#edSave").onclick = () => save(false);
     $("#edSaveAdd").onclick = () => save(true);
-    $("#edList").onclick = async (e) => {
+    $("#edList").onclick = $("#edRest").onclick = async (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
       const file = btn.closest("[data-file]").dataset.file;
@@ -1843,10 +1873,33 @@ export function initPanels(app) {
         renderEditor();
       }
     };
+    $("#edList").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-share]");
+      if (!b) return;
+      const file = b.closest("[data-file]").dataset.file;
+      b.disabled = true;
+      try {
+        drawShared(await api.post("/api/shared/share", { file, on: b.dataset.share === "on" }));
+        app.toast(b.dataset.share === "on" ? `${edShared.friend.name} can see it now, and chooses whether to add it.` : `Not shared any more. If ${edShared.friend.name} added it before, that copy stays there.`);
+      } catch (x) {
+        b.disabled = false;
+        app.toast(x.message, "err", 12000);
+      }
+    });
+    $("#shBox").onclick = (e) => {
+      const b = e.target.closest("[data-sh]");
+      if (b) sharedPress(app, edShared, b, drawShared);
+    };
+    // what's new on the other side, asked now that you're looking
+    if (edShared && !edShared.cloud) api.get("/api/shared?check=1").then((s) => $("#shBox") && !$("#shMade") && drawShared(s), () => {});
   }
   const renderEditorList = async () => {
     const box = $("#edList");
-    if (box) box.innerHTML = edListHtml(await api.get("/api/custom").catch(() => []));
+    if (!box) return;
+    const list = await api.get("/api/custom").catch(() => null);
+    if (!list) return;
+    box.innerHTML = edMine(list);
+    $("#edRest").innerHTML = edStock(list);
   };
 
   // Limit and stop orders in the replay account fill when a replayed bar's range reaches them.

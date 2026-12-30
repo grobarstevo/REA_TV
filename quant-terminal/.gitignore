@@ -5,5 +5,8 @@ data/
 video/
 dist/
 target/
-custom/signal-*.js
+# Your own indicators stay on your computer: this repository is public. The ones that come with
+# Quant Terminal are in Git already, so changes to them still count. To add one for everyone:
+# git add -f custom/<name>.js, and its name in SHIPPED (lib/shared.js).
+custom/*.js
 build.json

@@ -96,6 +96,20 @@ Read from NinjaTrader (its add-on 1.2.0 or later) and erased at the end of the d
 | `PUT /api/trades/removed` | `{ id, removed: true }` takes a trade out of the day's list and total on this app, `removed: false` puts it back; answers like `GET /api/trades`. NinjaTrader isn't touched |
 | `GET /api/trades/replay?id=<id>` | One trade's candles: `minutes` for the day before it, `fine` (every `step` seconds) from the lead-up on, each `[time, open, high, low, close, volume]` |
 
+## Indicators shared with a friend
+
+Owner only; changes only on your private links. How it works: [custom-indicators.md](custom-indicators.md#sharing-with-a-friend).
+
+| Request | Does |
+|---|---|
+| `GET /api/shared` | `{ friend, out, in, can, me, checkedAt, trouble }`: who you're connected with, what you share, what they do (`state`: `new`, `added` or `changed`). `?check=1` looks on the other side first |
+| `GET /api/shared/code?id=ID` | The code of one your friend shares, as text |
+| `POST /api/shared/friend` | `{ name, me }`: a new code for your friend (needs a cloud copy) |
+| `POST /api/shared/join` | `{ code }`: connects with the friend who made it |
+| `POST /api/shared/share` | `{ file, on }`: shares one of yours as it is now, or stops |
+| `POST /api/shared/add` | `{ id, hash }`: adds one of theirs, or its new version: exactly the one with that `hash` |
+| `POST /api/shared/leave` | Ends the connection on both sides |
+
 ## Alerts and webhooks
 
 Alerts run inside the app every 15 seconds, as long as it's running.
