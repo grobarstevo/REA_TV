@@ -1477,23 +1477,48 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .hold-chip button.danger { background: var(--down); color: #fff; }
 /* a long press on the chart is ours: no text selection or browser menu under it */
 .pane .chart { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.trade-sum { display: flex; align-items: baseline; gap: 10px; }
-.trade-sum > b { font-size: 20px; }
-.trade-sum span { font-size: 12px; line-height: 1.4; }
+.trade-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.trade-sum > b { font-size: 20px; white-space: nowrap; }
+.trade-sum i { font-style: normal; white-space: nowrap; }
+.trade-sum span { flex: 1 1 170px; font-size: 12px; line-height: 1.4; }
 .trade-card .row-flex { margin-top: 6px; }
+.trades-panel .del-row .what { color: var(--text); font-size: 13px; }
+.trades-panel .del-row .sim-tag { font-size: 10px; }
+.trades-panel .del-box { border-bottom: 1px solid var(--border); margin-bottom: 8px; }
 .trade-set { display: grid; gap: 8px; }
 .trade-set .check-row { margin: 0; }
 .sim-tag { padding: 1px 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 700; }
 .rp-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin-bottom: 8px; }
 .rp-stage { height: clamp(200px, calc(78vh - 235px), 560px); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.trimming .rp-stage { height: clamp(150px, calc(78vh - 330px), 560px); }
 .rp-stage .pane, .replay-offscreen { position: relative; width: 100%; height: 100%; }
 .replay-offscreen { position: fixed; left: -4000px; top: 0; width: 1280px; height: 664px; pointer-events: none; }
 .rp-stage .legend, .replay-offscreen .legend { display: none; }
 .rp-seek { width: 100%; margin: 10px 0 6px; accent-color: var(--accent); }
 .rp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+/* Trim: two handles on one track, the part between them lit */
+.rp-trim { --a: 0; --b: 1; margin: 0 0 10px; }
+.rp-trim[hidden] { display: none; }
+.rt-track { position: relative; height: 36px; }
+.rt-track::before { content: ""; position: absolute; inset: 12px 0; border-radius: 6px; background: var(--hover); }
+.rt-track i { position: absolute; top: 12px; bottom: 12px; left: calc(11px + (100% - 22px) * var(--a)); right: calc(11px + (100% - 22px) * (1 - var(--b))); background: color-mix(in srgb, #f7a600 45%, transparent); }
+.rt-track input { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: none; -webkit-appearance: none; appearance: none; pointer-events: none; touch-action: none; }
+.rt-track input::-webkit-slider-runnable-track { height: 36px; background: none; }
+.rt-track input::-moz-range-track { height: 36px; background: none; }
+.rt-track input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 36px; border: 0; border-radius: 6px; background: #f7a600; box-shadow: inset 0 0 0 9px #f7a600, inset 0 0 0 20px #1b1300; cursor: ew-resize; pointer-events: auto; }
+.rt-track input::-moz-range-thumb { width: 22px; height: 36px; border: 0; border-radius: 6px; background: #f7a600; box-shadow: inset 0 0 0 9px #f7a600, inset 0 0 0 20px #1b1300; cursor: ew-resize; pointer-events: auto; }
+.rt-track input:focus-visible { outline: none; }
+.rt-track input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--text); }
+.rt-track input:focus-visible::-moz-range-thumb { outline: 2px solid var(--text); }
+.rt-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.rt-span { font-variant-numeric: tabular-nums; }
+.modal-foot .btn[hidden] { display: none; }
 .rp-clock { margin-left: auto; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
   .rp-stage { height: 46vh; }
+  .rp-card.trimming .rp-stage { height: clamp(140px, calc(92vh - 480px), 40vh); }
+  .rp-card .modal-foot { gap: 6px; }
+  .rp-card .modal-foot .btn { padding: 0 9px; }
   .rp-note { display: none; }
   .news-pill { top: 34px; }
 }
@@ -1554,6 +1579,10 @@ body.phone input, body.phone select, body.phone textarea { font-size: 16px !impo
 body.phone .grid { display: block; position: relative; background: var(--bg); }
 body.phone .pane { position: absolute; inset: 0; visibility: hidden; }
 body.phone .pane.active { visibility: visible; }
+/* a trade's replay is a chart of its own, over the page: always in view */
+body.phone .rp-stage .pane, body.phone .replay-offscreen { inset: auto; visibility: visible; }
+body.phone .rp-stage .pane { position: relative; }
+body.phone .replay-offscreen { position: fixed; left: -4000px; top: 0; }
 body.phone .pane.active::after, body.phone .pane-grip, body.phone .pane-split { display: none; }
 
 #phoneTop { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 8px 4px 10px; background: var(--bg); border-bottom: 1px solid var(--border); }
@@ -1620,7 +1649,10 @@ body.phone .trades-panel .card { padding: 14px 16px; }
 body.phone .trade-card .top { font-size: 18px; }
 body.phone .trade-card .sub { margin-top: 4px; font-size: 15px; line-height: 1.45; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-variant-numeric: tabular-nums; }
 body.phone .trade-card .btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
-body.phone .trade-card .sim-tag { font-size: 12px; }
+body.phone .trades-panel .sim-tag { font-size: 12px; }
+body.phone .trades-panel .del-row span, body.phone .trades-panel .del-row .btn { font-size: 15px; }
+body.phone .trades-panel .del-row .sim-tag { font-size: 12px; }
+body.phone .rt-row .btn { min-height: 44px; }
 body.phone .trade-sum > b { font-size: 26px; }
 body.phone .trade-sum span { font-size: 15px; }
 body.phone .trades-panel h4 { font-size: 15px; }

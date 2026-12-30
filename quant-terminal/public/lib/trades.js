@@ -125,6 +125,13 @@ export function tradeFor(group, account = "") {
   };
 }
 
+// What the day came to: ended trades only, on the account shown (`sum`) and on all of them (`all`).
+export function dayTotal(trades) {
+  const done = (trades || []).filter((t) => !t.open);
+  const add = (k) => Number(done.reduce((s, t) => s + (t[k] || 0), 0).toFixed(2));
+  return { count: done.length, won: done.filter((t) => t.pnl > 0).length, sum: add("pnl"), all: add("totalPnl") };
+}
+
 // "+27.75 pts" and "+$555.00"
 export const signed = (v, d = 2) => (v == null ? "" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: d })}`);
 export const money = (v) => (v == null ? "" : `${v >= 0 ? "+" : "−"}$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);

@@ -540,11 +540,17 @@ async function route(req, res, url, p, q, user) {
       return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
     }
     // ---------- your trades of the day and their replays (lib/trades.js) ----------
-    if (p === "/api/trades" || p === "/api/trades/replay") {
+    if (p === "/api/trades" || p === "/api/trades/replay" || p === "/api/trades/removed") {
       if (!tradesAllowed(req)) return send(res, 403, { error: TRADES_PRIVATE, privateOnly: true });
       if (!trades) return send(res, 503, { error: "Quant Terminal is still starting." });
       if (p === "/api/trades" && req.method === "GET") return send(res, 200, trades.list());
       if (p === "/api/trades" && req.method === "PUT") return send(res, 200, trades.set(await readBody(req)));
+      // out of the day's list and total, or back in: only what's shown here, never NinjaTrader
+      if (p === "/api/trades/removed" && req.method === "PUT") {
+        const { id, removed } = await readBody(req);
+        const day = trades.remove(String(id || ""), removed !== false);
+        return day ? send(res, 200, day) : send(res, 404, { error: "That trade isn't here any more. Trades are erased at the end of the day." });
+      }
       if (p === "/api/trades/replay" && req.method === "GET") {
         const clip = trades.replay(q.id);
         return clip ? send(res, 200, clip) : send(res, 404, { error: "That replay isn't here any more. Replays are erased at the end of the day." });
@@ -851,6 +857,10 @@ async function route(req, res, url, p, q, user) {
       if (ntPass && req.method === "GET") {
         if (ntPass[1] === "/fills" && (peer.isStandby() || !["pc", "laptop"].includes(req.headers["x-qt-copy"]))) return send(res, 403, { error: "Trades stay on your own computers" });
         const r = await feeds.passToLocalNinjaTrader(ntPass[1], q);
+        if (ntPass[1] === "/fills" && trades) {
+          trades.takeMarks(req.headers["x-qt-removed"]);
+          if (r.status === 200) r.body.removed = trades.marks();
+        }
         return send(res, r.status, r.body);
       }
       // the cloud copy's Updates page, asking the PC (updateViaPc)
@@ -1205,9 +1215,9 @@ if (isMain) {
   ]);
   // your trades of the day and their replays; not on the cloud copy
   trades = tradeKeeper({
-    fills: (since) => {
+    fills: (since, removed) => {
       if (peer.isStandby()) throw httpError(404, "Not on the cloud copy");
-      return feeds.ninjaTraderFills(since, peer.copyName());
+      return feeds.ninjaTraderFills(since, peer.copyName(), removed);
     },
     candles: async (symbol, tf, limit) => {
       const r = await data.getCandles(symbol, tf, limit, { live: true });

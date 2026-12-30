@@ -1,6 +1,7 @@
 // The replay of one of today's trades (Today's trades > Replay, or a tap on the trade on a chart):
 // your own chart, with the indicators you have on that market, played from the lead-up to the entry
-// until a little after the exit. Save it as a video or a picture before the day's are erased.
+// until a little after the exit. Save it as a video or a picture before the day's are erased:
+// the whole clip, or with Trim only the part between two handles.
 //
 // The candles come from the server's clip (lib/trades.js): 1-minute ones for the day before, so the
 // indicators have their history, and fine ones (5 seconds or so) from the lead-up on, so the
@@ -118,10 +119,11 @@ const clockAt = (t) => {
   const h = d.getUTCHours();
   return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"} NY`;
 };
-const fileName = (t, ext) => {
+const fileName = (t, ext, part = null) => {
   const d = new Date(t.entryTime);
   const two = (n) => String(n).padStart(2, "0");
-  return `${t.root}-${t.dir > 0 ? "long" : "short"}-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.${ext}`;
+  const hm = (x) => `${two(x.getHours())}${two(x.getMinutes())}`;
+  return `${t.root}-${t.dir > 0 ? "long" : "short"}-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${hm(d)}${part ? `-part-${part.map((s) => hm(new Date(s * 1000))).join("-")}` : ""}.${ext}`;
 };
 
 // One picture of the replay: a strip with the trade over the chart. No account names in it, so it's
@@ -159,7 +161,7 @@ function paint(canvas, pane, { css }) {
 }
 
 // An off-screen chart of its own, so the file is 1280 × 720 whatever the size of the screen.
-async function offscreen(app, clip, cfg, fn) {
+async function offscreen(app, clip, cfg, fn, start = 0) {
   const box = document.createElement("div");
   box.className = "pane replay-offscreen";
   document.body.appendChild(box);
@@ -170,7 +172,7 @@ async function offscreen(app, clip, cfg, fn) {
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   try {
     await wait(60); // it takes its size
-    pane.show(0);
+    pane.show(start);
     for (let i = 0; i < 40 && pane.waiting; i++) await wait(100);
     return await fn(pane, canvas, () => paint(canvas, pane, { css }));
   } finally {
@@ -178,9 +180,32 @@ async function offscreen(app, clip, cfg, fn) {
     box.remove();
   }
 }
+// A trimmed part is [first frame, last frame] of a clip of n. One end moved to frame k: it stays
+// inside the clip and at least a few frames from the other end, which doesn't move.
+const LEAST = 4;
+export function moveEnd([a, b], end, k, n) {
+  const least = Math.min(LEAST, n - 1);
+  return end ? [a, Math.min(n - 1, Math.max(a + least, k))] : [Math.max(0, Math.min(b - least, k)), b];
+}
+// The part Trim starts with: from 2 minutes before the entry to a minute after the exit.
+export function aroundTrade(pane, t) {
+  const n = pane.frames.length;
+  const s = (sec) => Math.ceil(sec / pane.fineStep);
+  const from = moveEnd([0, n - 1], 0, pane.frameAt(t.entryTime) - s(120), n);
+  return moveEnd(from, 1, t.exitTime ? pane.frameAt(t.exitTime) + s(60) : n, n);
+}
+// Which frames go in the video, and how many times each: about 18 seconds at most however long the
+// trade was, and a short part slowed down so there's something to see.
+export function videoFrames([a, b], rests = new Set()) {
+  const n = b - a + 1;
+  const stride = Math.max(1, Math.ceil(n / 360));
+  const list = [];
+  for (let k = a; k <= b; k++) if (!((k - a) % stride) || rests.has(k) || k === b) list.push(k);
+  return { list, times: Math.max(1, Math.min(6, Math.floor(160 / n))) };
+}
 export const videoType = () => ["video/mp4;codecs=avc1.42E01F", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((m) => window.MediaRecorder?.isTypeSupported?.(m)) || null;
 
-async function makeVideo(app, clip, cfg, progress, stopped) {
+async function makeVideo(app, clip, cfg, part, progress, stopped) {
   const type = videoType();
   if (!type) throw new Error("This browser can't make videos. Save the picture instead, or use Chrome.");
   return offscreen(app, clip, cfg, async (pane, canvas, draw) => {
@@ -189,24 +214,24 @@ async function makeVideo(app, clip, cfg, progress, stopped) {
     const parts = [];
     rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
     const ended = new Promise((r) => (rec.onstop = r));
-    const n = pane.frames.length;
-    const stride = Math.max(1, Math.ceil(n / 360)); // about 18 seconds, however long the trade was
     const t = clip.trade;
     // it rests a moment on the entry and on the exit
     const rests = new Set([pane.frameAt(t.entryTime), t.exitTime ? pane.frameAt(t.exitTime) : -1]);
+    const { list, times } = videoFrames(part, rests);
     draw();
     rec.start(1000);
     try {
       let due = performance.now();
-      for (let k = 0; k < n; k++) {
-        if (k % stride && !rests.has(k) && k !== n - 1) continue;
+      for (const [i, k] of list.entries()) {
         if (stopped()) return null;
         pane.show(k);
-        due += 1000 / FPS;
-        await wait(Math.max(4, due - performance.now()));
-        draw();
-        progress(k / n);
-        const rest = k === n - 1 ? 1500 : rests.has(k) ? 800 : 0;
+        for (let again = 0; again < times; again++) {
+          due += 1000 / FPS;
+          await wait(Math.max(4, due - performance.now()));
+          draw();
+        }
+        progress(i / list.length);
+        const rest = k === part[1] ? 1500 : rests.has(k) ? 800 : 0;
         // the picture is drawn again while it rests, or the recorder would skip the pause
         for (let i = 0; i < rest / 50; i++) {
           await wait(50);
@@ -220,7 +245,7 @@ async function makeVideo(app, clip, cfg, progress, stopped) {
       stream.getTracks().forEach((x) => x.stop());
     }
     return new Blob(parts, { type: type.split(";")[0] });
-  });
+  }, part[0]);
 }
 
 export async function openTradeReplay(app, id) {
@@ -239,26 +264,34 @@ export async function openTradeReplay(app, id) {
     `<div class="rp-facts"><span>${fmtPrice(t.entry)} → ${fmtPrice(t.exit)}</span><b class="${t.points >= 0 ? "up" : "down"}">${signed(t.points)} pts${t.pnl != null ? ` · ${money(t.pnl)}` : ""}</b><span class="muted">${lasted(t.exitTime - t.entryTime)}${t.accounts > 1 ? ` · on ${t.accounts} accounts` : ""}</span></div>
     <div class="rp-stage"><div class="pane"></div></div>
     <input type="range" class="rp-seek" min="0" step="1" value="0" aria-label="Where in the replay">
+    <div class="rp-trim" hidden>
+      <div class="rt-track"><i></i><input type="range" min="0" step="1" data-end="0" aria-label="Where the trimmed clip starts"><input type="range" min="0" step="1" data-end="1" aria-label="Where the trimmed clip ends"></div>
+      <div class="rt-row"><b class="rt-span"></b><button class="btn small" data-r="around" title="From 2 minutes before the entry to a minute after the exit">Around the trade</button></div>
+    </div>
     <div class="rp-bar">
       <button class="btn" data-r="entry" title="Back to just before the entry">Entry</button>
       <button class="btn primary" data-r="play" title="Play or pause (Space)">▶ Play</button>
       <select class="in" data-r="speed" title="Speed">${[0.5, 1, 2, 4].map((v) => `<option value="${v}" ${v === 1 ? "selected" : ""}>${v}x</option>`).join("")}</select>
       <select class="in" data-r="tf" title="Timeframe">${TFS.map((x) => `<option ${x === cfg.tf ? "selected" : ""}>${x}</option>`).join("")}</select>
       <label class="hint-text"><input type="checkbox" data-r="inds" checked> My indicators</label>
+      <button class="btn" data-r="trim" aria-pressed="false" title="Keep only a part of the clip">✂ Trim</button>
       <span class="muted rp-clock"></span>
     </div>`,
-    { foot: `<span class="hint-text rp-note" style="margin-right:auto">Erased at the end of the day. Save it to keep it.</span><button class="btn" data-r="picture">Save picture</button><button class="btn primary" data-r="video">Save video</button>` },
+    { foot: `<span class="hint-text rp-note" style="margin-right:auto">Erased at the end of the day. Save it to keep it.</span><button class="btn" data-r="picture">Save picture</button><button class="btn primary" data-r="video">Save video</button><button class="btn primary" data-r="part" hidden>Save trimmed</button>` },
   );
   card.style.width = "min(1040px, 98vw)";
   card.classList.add("rp-card");
   const $r = (n) => card.querySelector(`[data-r="${n}"]`);
   const seek = card.querySelector(".rp-seek"),
-    clock = card.querySelector(".rp-clock"),
-    note = card.querySelector(".rp-note");
+    clock = card.querySelector(".rp-clock");
   const pane = new ClipPane(app, card.querySelector(".pane"), clip, cfg);
   let timer = null,
     gone = false,
-    saving = false;
+    saving = null, // the button of the video being made
+    stop = false, // it was pressed again
+    part = null; // [first frame, last frame] while it's trimmed
+  const trim = card.querySelector(".rp-trim"),
+    ends = [...trim.querySelectorAll("input")];
   const at = (k) => {
     k = Math.max(0, Math.min(pane.frames.length - 1, k));
     pane.show(k);
@@ -272,16 +305,17 @@ export async function openTradeReplay(app, id) {
   };
   // 1x plays the whole of it in about 25 seconds
   const play = () => {
-    if (pane.k >= pane.frames.length - 1) at(0);
+    const [lo, hi] = part || [0, pane.frames.length - 1];
+    if (pane.k >= hi || pane.k < lo) at(lo);
     $r("play").textContent = "❚❚ Pause";
     const t0 = performance.now(),
       k0 = pane.k,
       speed = Number($r("speed").value) || 1;
     const go = () => {
       if (gone) return;
-      const k = k0 + Math.floor(((performance.now() - t0) / 1000) * (pane.frames.length / 25) * speed);
+      const k = Math.min(hi, k0 + Math.floor(((performance.now() - t0) / 1000) * (pane.frames.length / 25) * speed));
       if (k !== pane.k) at(k);
-      if (k >= pane.frames.length - 1) return pause();
+      if (k >= hi) return pause();
       timer = setTimeout(go, 1000 / 30);
     };
     go();
@@ -298,6 +332,24 @@ export async function openTradeReplay(app, id) {
     pane.build();
     seek.max = pane.frames.length - 1;
     at(pane.frameAt(ms));
+  };
+  // the handles, the part between them and what it says, as `part` has it
+  const showPart = () => {
+    card.classList.toggle("trimming", !!part);
+    trim.hidden = $r("part").hidden = !part;
+    $r("trim").textContent = part ? "✕ Trim off" : "✂ Trim";
+    $r("trim").setAttribute("aria-pressed", String(!!part));
+    if (!saving) $r("video").textContent = part ? "Save whole clip" : "Save video";
+    $r("video").classList.toggle("primary", !part);
+    if (!part) return;
+    const last = Math.max(1, pane.frames.length - 1);
+    ends.forEach((e, i) => ((e.max = last), (e.value = part[i])));
+    // both at the right end: the first one is on top, or it could never be pulled back
+    ends[0].style.zIndex = part[0] > last / 2 ? 3 : 1;
+    trim.style.setProperty("--a", part[0] / last);
+    trim.style.setProperty("--b", part[1] / last);
+    const [a, b] = part.map((k) => pane.frames[k].t);
+    trim.querySelector(".rt-span").textContent = `${clockAt(a).replace(/ [AP]M NY$/, "")} to ${clockAt(b)} · ${lasted((b - a) * 1000)}`;
   };
   app.modalGone = () => {
     gone = true;
@@ -317,6 +369,28 @@ export async function openTradeReplay(app, id) {
     pause();
     at(Number(seek.value));
   };
+  $r("trim").onclick = () => {
+    pause();
+    part = part ? null : aroundTrade(pane, t);
+    showPart();
+    if (part) at(part[0]);
+  };
+  $r("around").onclick = () => {
+    pause();
+    part = aroundTrade(pane, t);
+    showPart();
+    at(part[0]);
+  };
+  // the chart follows the handle, so you see where the clip will start or end
+  ends.forEach(
+    (e, i) =>
+      (e.oninput = () => {
+        pause();
+        part = moveEnd(part, i, Number(e.value), pane.frames.length);
+        showPart();
+        at(part[i]);
+      }),
+  );
   $r("play").onclick = toggle;
   $r("speed").onchange = () => timer && (pause(), play());
   $r("entry").onclick = () => {
@@ -345,22 +419,31 @@ export async function openTradeReplay(app, id) {
       app.toast(`Couldn't make the picture: ${e.message}`, "err");
     }
   };
-  $r("video").onclick = async () => {
-    if (saving) return (saving = false);
-    saving = true;
+  // The whole clip or the trimmed part; pressed again while it's being made, it stops.
+  const save = async (b, frames) => {
+    if (saving) return void (stop = true);
+    saving = b;
+    stop = false;
     pause();
-    const b = $r("video");
+    const others = [$r("video"), $r("part"), $r("trim"), $r("around"), ...ends].filter((x) => x !== b);
+    others.forEach((x) => (x.disabled = true));
     try {
-      const blob = await makeVideo(app, clip, cfgNow(), (p) => !gone && (b.textContent = `${Math.round(p * 100)}% · Stop`), () => gone || !saving);
+      const span = frames && frames.map((k) => pane.frames[k].t);
+      const blob = await makeVideo(app, clip, cfgNow(), frames || [0, pane.frames.length - 1], (p) => !gone && (b.textContent = `${Math.round(p * 100)}% · Stop`), () => gone || stop);
       if (blob) {
-        download(fileName(t, blob.type === "video/mp4" ? "mp4" : "webm"), blob);
-        if (!gone) note.textContent = "Saved to your downloads.";
+        download(fileName(t, blob.type === "video/mp4" ? "mp4" : "webm", span), blob);
+        if (!gone) app.toast(`${frames ? "The trimmed clip" : "The whole clip"} is in your downloads.`);
       }
     } catch (e) {
       app.toast(`Couldn't make the video: ${e.message}`, "err");
     }
-    saving = false;
-    if (!gone) b.textContent = "Save video";
+    saving = null;
+    if (gone) return;
+    others.forEach((x) => (x.disabled = false));
+    $r("part").textContent = "Save trimmed";
+    showPart();
   };
+  $r("video").onclick = () => save($r("video"), null);
+  $r("part").onclick = () => save($r("part"), [...part]);
   play();
 }

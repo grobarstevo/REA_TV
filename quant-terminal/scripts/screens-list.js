@@ -66,6 +66,109 @@ async function getBack(page, wait, open, look) {
   ok(!left.length, "still on the list after getting it back");
 }
 
+// Every word in Today's trades big enough to read on a phone
+async function readable(page) {
+  const tiny = await page.js(`(() => { const out = []; const w = document.createTreeWalker(document.querySelector(".trades-panel"), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const e = w.currentNode.parentElement; if (w.currentNode.data.trim() && e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < (e.closest(".sim-tag") ? 12 : 14)) out.push(w.currentNode.data.trim().slice(0, 30)); } return out; })()`);
+  ok(!tiny.length, `too small to read in Today's trades: ${tiny.join(" | ")}`);
+}
+
+// Take a trade out of the day and put it back: the total follows, on the page and on the server.
+// `look` gets a picture's name at each step.
+async function removeTrade(page, wait, look) {
+  const cards = `document.querySelectorAll(".trade-card").length`;
+  await page.until(`${cards} > 1`, 15000, "the made-up trades");
+  // one that has ended
+  const pick = `(() => { const d = window.app.extras.day; const t = d.trades.find((x) => !x.open && x.pnl); return { id: t.id, pnl: t.pnl, n: d.trades.length, sum: d.trades.filter((x) => !x.open).reduce((a, x) => a + (x.pnl || 0), 0) }; })()`;
+  const before = await page.js(pick);
+  const shown = `document.querySelector(".trade-sum b").textContent`;
+  const says = async (v) => ok((await page.js(shown)) === (await page.js(`import("/lib/trades.js").then((m) => m.money(${v}))`)), `the day says ${await page.js(shown)}, not ${v}`);
+  await says(before.sum);
+  ok(await page.js(`(() => { const b = document.querySelector(".trade-sum b"); return b.getBoundingClientRect().height < parseFloat(getComputedStyle(b).fontSize) * 1.8; })()`), "the day's total is broken over two lines");
+  await look("before");
+  await page.js(`document.querySelector('[data-trade="${before.id}"]').scrollIntoView({ block: "center" })`);
+  await page.press(`[data-trade="${before.id}"] [data-remove]`);
+  await page.until(`${cards} === ${before.n - 1}`, 8000, "the trade gone from the list");
+  await says(before.sum - before.pnl);
+  ok(await page.js(`/Removed\\. Today is now/.test(document.querySelector("#toasts").textContent)`), "what the day is now isn't said");
+  ok(await page.js(`!window.app.extras.trades.some((t) => t.id === "${before.id}")`), "still drawn on the charts");
+  await page.press(".trades-panel .del-box summary");
+  await wait(300);
+  await page.js(`document.querySelector(".trades-panel").parentElement.scrollTop = 0`);
+  await look("after");
+  await page.js(`document.querySelector('[data-back="${before.id}"]').scrollIntoView({ block: "center" })`);
+  await wait(200);
+  await look("list");
+  // opened again, as after a restart of the page: still out
+  await page.js(`window.app.extras.loadTrades()`);
+  await wait(500);
+  ok((await page.js(cards)) === before.n - 1, "back by itself");
+  await page.press(`[data-back="${before.id}"]`);
+  await page.until(`${cards} === ${before.n}`, 8000, "the trade back in the list");
+  await says(before.sum);
+}
+
+// Trim a replay, and save the part and the whole clip as real videos: the part has to be the shorter.
+async function trimReplay(page, wait, look, keep) {
+  await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
+  // files are looked at here instead of going to a downloads folder
+  await page.js(`(() => { window.saved = []; const make = URL.createObjectURL; URL.createObjectURL = (b) => { const u = make.call(URL, b); if (b.type.startsWith("video")) window.saved.push({ b }); return u; }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { if (window.saved.length) window.saved.at(-1).name ||= this.download; } else click.call(this); }; })()`);
+  await page.press("[data-replay]:not([disabled])");
+  await page.until(`document.querySelector(".rp-stage canvas") && Number(document.querySelector(".rp-seek").value) > 0`, 10000, "the replay playing");
+  ok(await page.js(`[...document.querySelectorAll(".rp-stage canvas")].some((c) => { const r = c.getBoundingClientRect(); return r.width > 200 && r.height > 100 && getComputedStyle(c).visibility === "visible"; })`), "the replay's chart isn't in view");
+  ok((await page.js(`document.querySelector('[data-r="video"]').textContent`)) === "Save video", "the whole clip is one press");
+  await page.press('[data-r="trim"]');
+  await wait(500);
+  await look("trim");
+  const at = () => page.js(`[...document.querySelectorAll(".rt-track input")].map((e) => Number(e.value))`);
+  const last = await page.js(`Number(document.querySelector(".rp-seek").max)`);
+  const [a, b] = await at();
+  ok(a > 0 && b < last && b > a, `Trim starts around the trade, not at ${a} to ${b} of ${last}`);
+  // drag each handle inwards, with a finger or the mouse
+  const box = await page.js(`(() => { document.querySelector(".rp-trim").scrollIntoView({ block: "center" }); const r = document.querySelector(".rt-track").getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; })()`);
+  const x = (k) => box.x + 11 + ((box.w - 22) * k) / last;
+  const pull = async (from, dx) => {
+    if (page.touch) return page.drag(from, box.y, dx, 0);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from, y: box.y });
+    await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from, y: box.y, button: "left", buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 6; i++) await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from + (dx * i) / 6, y: box.y, button: "left", buttons: 1 });
+    await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: from + dx, y: box.y, button: "left", clickCount: 1 });
+    await wait(200);
+  };
+  await pull(x(b), 30);
+  const [a2, b2] = await at();
+  ok(a2 === a && b2 > b, `the end handle moves the end only: ${a}-${b} became ${a2}-${b2}`);
+  await pull(x(a), -30);
+  const [a3, b3] = await at();
+  ok(a3 < a && b3 === b2, `the start handle moves the start only: ${a2}-${b2} became ${a3}-${b3}`);
+  ok((await page.js(`Number(document.querySelector(".rp-seek").value)`)) === a3, "the chart shows where the clip will start");
+  // another timeframe, and the same part
+  await page.js(`(() => { const s = document.querySelector('[data-r="tf"]'); s.value = "1m"; s.dispatchEvent(new Event("change")); })()`);
+  await wait(400);
+  ok(JSON.stringify(await at()) === JSON.stringify([a3, b3]), "the part moved with the timeframe");
+  await look("trimmed");
+  await page.press('[data-r="around"]');
+  const [from, to] = await at();
+  ok(from === a && to === b, "Around the trade goes back to it");
+  // both saves, looked at as videos
+  const length = (i) => page.js(`(async () => { const v = document.createElement("video"); v.muted = true; v.src = URL.createObjectURL(new Blob([window.saved[${i}].b], { type: "application/octet-stream" })); await new Promise((r, no) => ((v.onloadedmetadata = r), (v.onerror = () => no(new Error("the video doesn't open"))))); if (!Number.isFinite(v.duration)) { v.currentTime = 1e7; await new Promise((r) => (v.ontimeupdate = r)); } return { seconds: v.duration, w: v.videoWidth, h: v.videoHeight, name: window.saved[${i}].name, size: window.saved[${i}].b.size }; })()`);
+  await page.press('[data-r="part"]');
+  await page.until("window.saved.length === 1 && window.saved[0].name", 60000, "the trimmed video");
+  await wait(400);
+  const part = await length(0);
+  await look("saved");
+  await page.press('[data-r="video"]');
+  await page.until("window.saved.length === 2 && window.saved[1].name", 90000, "the whole video");
+  await wait(400);
+  const whole = await length(1);
+  console.log(`     trimmed: ${JSON.stringify(part)} whole: ${JSON.stringify(whole)}`);
+  ok(part.w === 1280 && part.h === 720 && part.size > 20000, "the trimmed video is empty");
+  ok(part.seconds > 2 && part.seconds < whole.seconds - 2, `the trimmed video (${part.seconds}s) isn't shorter than the whole one (${whole.seconds}s)`);
+  ok(/-part-\d{4}-\d{4}\.(mp4|webm)$/.test(part.name) && !/part/.test(whole.name), `the files' names: ${part.name}, ${whole.name}`);
+  await keep?.(0);
+  await page.press('[data-r="trim"]');
+  ok(!(await page.has(".rp-trim")) && (await page.js(`document.querySelector('[data-r="video"]').textContent`)) === "Save video", "Trim off is the whole clip again");
+}
+
 export const SCENES = [
   {
     name: "pc",
@@ -137,8 +240,7 @@ export const SCENES = [
       await page.press('#sideSeg [data-page="trades"]');
       await page.until(`document.querySelector(".trade-card")`, 15000, "the made-up trades");
       await fits(page);
-      const tiny = await page.js(`(() => { const out = []; const w = document.createTreeWalker(document.querySelector(".trades-panel"), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const e = w.currentNode.parentElement; if (w.currentNode.data.trim() && e.getClientRects().length && parseFloat(getComputedStyle(e).fontSize) < (e.closest(".sim-tag") ? 12 : 14)) out.push(w.currentNode.data.trim().slice(0, 30)); } return out; })()`);
-      ok(!tiny.length, `too small to read in Today's trades: ${tiny.join(" | ")}`);
+      await readable(page);
       await shot("phone-trades");
       await page.press(TAB("menu"));
       await fits(page);
@@ -152,6 +254,65 @@ export const SCENES = [
       await wait(1500);
       await noOverlap(page);
       await shot("phone-view-of-three");
+    },
+  },
+  {
+    name: "phone-remove-trade",
+    size: PHONE,
+    run: async ({ page, wait, shot }) => {
+      await page.press(TAB("book"));
+      await page.press('#sideSeg [data-page="trades"]');
+      await removeTrade(page, wait, async (n) => {
+        await fits(page);
+        await readable(page);
+        await shot(`phone-remove-${n}`);
+      });
+    },
+  },
+  {
+    name: "pc-remove-trade",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      await page.press('#rightbar [data-side="trades"]');
+      await removeTrade(page, wait, (n) => shot(`pc-remove-${n}`));
+    },
+  },
+  {
+    name: "phone-trim-replay",
+    size: PHONE,
+    run: async ({ page, wait, shot, keep }) => {
+      await page.press(TAB("book"));
+      await page.press('#sideSeg [data-page="trades"]');
+      await trimReplay(page, wait, async (n) => {
+        await fits(page);
+        await shot(`phone-replay-${n}`);
+      }, keep);
+    },
+  },
+  {
+    name: "phone-small-trim",
+    size: SMALL,
+    run: async ({ page, wait, shot }) => {
+      await page.js(`window.app.panels.openSide("trades")`);
+      await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
+      await page.press("[data-replay]:not([disabled])");
+      await wait(800);
+      await page.press('[data-r="trim"]');
+      await wait(400);
+      await fits(page);
+      await page.press('[data-r="part"]');
+      await wait(600);
+      await page.press('[data-r="part"]'); // pressed again, it stops
+      await page.until(`document.querySelector('[data-r="part"]').textContent === "Save trimmed"`, 8000, "Stop stopping it");
+      await shot();
+    },
+  },
+  {
+    name: "pc-trim-replay",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      await page.press('#rightbar [data-side="trades"]');
+      await trimReplay(page, wait, (n) => shot(`pc-replay-${n}`));
     },
   },
   {
