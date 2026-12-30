@@ -97,25 +97,32 @@ test("a second start of the same folder opens the copy already running instead o
   const port = await freePort();
   const env = { ...process.env, QT_DATA_DIR: data, PORT: String(port), QT_OFFLINE: "1", QT_NO_OPEN: "1", HOST: "127.0.0.1" };
   const server = fileURLToPath(new URL("../server.js", import.meta.url));
-  const first = spawn(process.execPath, [server], { env, stdio: "ignore" });
+  const first = spawn(process.execPath, [server], { env, stdio: ["ignore", "pipe", "ignore"] });
+  const gone = (p) => (p.exitCode !== null || p.signalCode !== null ? Promise.resolve(p.exitCode) : new Promise((r) => p.once("exit", r)));
+  let second = null;
   try {
-    let up = false;
-    for (let i = 0; i < 120 && !up; i++) { // up to 30 s: a busy PC runs many tests at once
+    // where it runs, in its own words: another test can take the port just before it does, and then
+    // it's on the next one (and asking the port would find the other test's server, not this)
+    let said = "";
+    first.stdout.on("data", (d) => (said += d));
+    let on = null;
+    for (let i = 0; i < 240 && !on; i++) { // up to 60 s: a busy PC runs many tests at once
       await new Promise((r) => setTimeout(r, 250));
-      up = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.ok, () => false);
+      on = /is running[\s\S]*?http:\/\/localhost:(\d+)/.exec(said)?.[1];
     }
-    assert.ok(up, "the first copy started");
-    const second = spawn(process.execPath, [server], { env, stdio: ["ignore", "pipe", "pipe"] });
+    assert.ok(on, "the first copy started");
+    second = spawn(process.execPath, [server], { env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     second.stdout.on("data", (d) => (out += d));
-    const code = await new Promise((r) => second.on("exit", r));
-    assert.equal(code, 0);
-    assert.match(out, new RegExp(`already running: http://localhost:${port}`));
+    const late = setTimeout(() => second.kill(), 60000); // it kept running: said below, rather than waited for
+    const code = await gone(second);
+    clearTimeout(late);
+    assert.equal(code, 0, "the second copy went on running");
+    assert.match(out, new RegExp(`already running: http://localhost:${on}`));
     // and starts nothing (not "is running" on some other port: the next port may hold another test's server)
     assert.doesNotMatch(out, /is running\n/, "no second copy");
   } finally {
-    first.kill();
-    await new Promise((r) => first.once("exit", r));
+    for (const p of [second, first]) if (p) (p.kill(), await gone(p));
     tidy(data);
   }
 });

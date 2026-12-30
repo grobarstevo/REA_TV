@@ -641,19 +641,19 @@ export const ninjaTraderQuote = (root, instrument = null) => ntGet("/quote", ntT
 export const ninjaTraderDepth = (root, levels = 10, instrument = null) => ntGet("/depth", { ...ntTarget(root, instrument), levels });
 
 // Today's fills on your NinjaTrader accounts (the add-on from 1.2.0 on, read-only), from this
-// computer's NinjaTrader and, once linked, your other computer's: { fills: [...] }, each account's
-// once. Throws when none answers, with status 404 when the only add-on answering is an older one.
+// computer's NinjaTrader and, once linked, your other computer's: { fills: [...], removed: [...] },
+// each account's once. The trades you removed on one go to the other with it (`removed`, lib/trades.js). Throws when none answers, with status 404 when the only add-on answering is an older one.
 // The copy that asks says which it is, and the cloud copy is refused (passToLocalNinjaTrader's caller
 // in server.js): trades stay on your own computers.
-export async function ninjaTraderFills(since, copy = "pc") {
+export async function ninjaTraderFills(since, copy = "pc", removed = "") {
   const list = ntSources();
   if (!list.length) throw feedError("NinjaTrader isn't set up");
   const got = await Promise.allSettled(
-    list.map((src) => ntAsk(src.local ? src : { ...src, headers: { ...src.headers, "x-qt-copy": copy } }, "/fills", { since: String(Math.floor(since)) }, 5000)),
+    list.map((src) => ntAsk(src.local ? src : { ...src, headers: { ...src.headers, "x-qt-copy": copy, "x-qt-removed": removed } }, "/fills", { since: String(Math.floor(since)) }, 5000)),
   );
   const ok = got.filter((r) => r.status === "fulfilled" && Array.isArray(r.value.fills));
   if (!ok.length) throw got.map((r) => r.reason).find((e) => e?.status === 404) || got[0].reason || feedError("NinjaTrader isn't answering");
-  return { fills: ok.flatMap((r) => r.value.fills) };
+  return { fills: ok.flatMap((r) => r.value.fills), removed: ok.map((r) => r.value.removed).filter((x) => typeof x === "string") };
 }
 
 // ---------- OANDA (forex, metals, your account's other instruments) ----------

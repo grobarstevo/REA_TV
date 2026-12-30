@@ -55,13 +55,14 @@ fs.writeFileSync(path.join(laptopDir, "state.json"), JSON.stringify({ savedAt: D
 // coming in (you're logged in there). This version's add-on, so nothing tries to update it.
 const ADDON = versionOf(fs.readFileSync(path.join(root, "ninjatrader", "QuantTerminalBridge.cs"), "utf8"));
 function addon(label) {
-  const a = { label, fresh: true };
+  const a = { label, fresh: true, fills: [] };
   a.server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     const send = (o, status = 200) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify(o)));
     const now = Math.floor(Date.now() / 1000);
     if (u.pathname === "/health") return send({ ok: true, app: "QuantTerminalBridge", version: ADDON, from: label });
     if (u.pathname === "/quote") return send({ instrument: "NQ 03-27", last: 21000, time: a.fresh ? now - 3 : now - 3600, from: label });
+    if (u.pathname === "/fills") return send({ fills: a.fills });
     if (u.pathname === "/depth") return send({ instrument: "NQ 03-27", bids: [[20999.75, 5]], asks: [[21000, 4]], from: label });
     send({ error: "Unknown path" }, 404);
   });
@@ -73,7 +74,7 @@ const laptopNt = addon("laptop");
 fs.writeFileSync(path.join(pcDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(pcNt.server)) } }));
 fs.writeFileSync(path.join(laptopDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(laptopNt.server)) } }));
 
-const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort), QT_NT_PICK_MS: "200", QT_NT_STATUS_MS: "0" });
+const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort), QT_NT_PICK_MS: "200", QT_NT_STATUS_MS: "0", QT_TRADES_MS: "300" });
 const procs = new Set();
 function run(port, dataDir) {
   const p = spawn(process.execPath, [path.join(root, "server.js")], { env: env(dataDir, port), stdio: "ignore" });
@@ -292,6 +293,26 @@ test("the laptop never runs alerts: the PC or the cloud copy sends them", async 
   });
   assert.equal(h.peer.alertsRunning, false);
   assert.equal((await get(...PC, "/api/health")).peer.alertsRunning, true);
+});
+
+test("a trade removed from the day on the PC or the laptop is out on both, and the cloud copy hears nothing", async () => {
+  const t = Date.now() - 1000; // over within the second, so it's today's whatever the time
+  const f = (id, account, side, price, at) => ({ id, account, sim: true, instrument: "NQ 03-27", side, qty: 1, price, time: at });
+  pcNt.fills = [f("a", "Made-up-1", "B", 100, t), f("b", "Made-up-1", "S", 110, t + 200), f("c", "Made-up-1", "S", 110, t + 300), f("d", "Made-up-1", "B", 115, t + 400)];
+  const day = (where) => get(...where, "/api/trades");
+  for (const where of [PC, LAPTOP]) await until(async () => (await day(where)).trades.length === 2);
+  const [won, lost] = (await day(PC)).trades.map((x) => x.id);
+  const move = (where, id, removed) => req(...where, "/api/trades/removed", { method: "PUT", body: { id, removed } });
+  assert.equal((await move(PC, lost, true)).status, 200);
+  await until(async () => (await day(LAPTOP)).removed.length === 1);
+  assert.deepEqual((await day(LAPTOP)).trades.map((x) => x.id), [won]);
+  assert.equal((await move(LAPTOP, won, true)).status, 200);
+  await until(async () => (await day(PC)).removed.length === 2);
+  assert.equal((await move(PC, won, false)).status, 200);
+  await until(async () => (await day(LAPTOP)).trades.some((x) => x.id === won));
+  assert.equal((await req(...CLOUD, "/api/trades")).status, 403);
+  assert.equal(fs.existsSync(path.join(cloudDir, "trades.json")) && /[0-9a-f]{16}\.\d/.test(fs.readFileSync(path.join(cloudDir, "trades.json"), "utf8")), false);
+  pcNt.fills = [];
 });
 
 test("the PC and the laptop are each live from either one's NinjaTrader", async () => {

@@ -91,8 +91,9 @@ Read from NinjaTrader (its add-on 1.2.0 or later) and erased at the end of the d
 
 | Request | Returns |
 |---|---|
-| `GET /api/trades` | `{ status, settings, choices, accounts, trades, erasesAt }`. One trade per round trip, a copied one once with `accounts` (how many it was on) and `totalPnl`. Times are Unix **milliseconds**; `pnl` and `totalPnl` are before commission, `net` and `totalNet` after it, and `fees` is that commission (an estimate). `status` is `ok`, `waiting`, `closed` (NinjaTrader isn't answering), `oldAddon` or `off` |
+| `GET /api/trades` | `{ status, settings, choices, accounts, trades, removed, erasesAt }`. One trade per round trip, a copied one once with `accounts` (how many it was on) and `totalPnl`. Times are Unix **milliseconds**; `pnl` and `totalPnl` are before commission, `net` and `totalNet` after it, and `fees` is that commission (an estimate). `status` is `ok`, `waiting`, `closed` (NinjaTrader isn't answering), `oldAddon` or `off`. `removed`: the ones you took out of the day, in the same shape |
 | `PUT /api/trades` | Changes its settings: `on`, `account`, `lead` (15, 30 or 60 minutes before the entry), `tail` (2, 5 or 15 after the exit), `erase` (`midnight` or `futures`), `mini` and `micro` (your commission for one contract in and out, in dollars; `null` for the usual rate). `on: false` erases what's kept |
+| `PUT /api/trades/removed` | `{ id, removed: true }` takes a trade out of the day's list and total on this app, `removed: false` puts it back; answers like `GET /api/trades`. NinjaTrader isn't touched |
 | `GET /api/trades/replay?id=<id>` | One trade's candles: `minutes` for the day before it, `fine` (every `step` seconds) from the lead-up on, each `[time, open, high, low, close, volume]` |
 
 ## Alerts and webhooks

@@ -1,5 +1,6 @@
 // Today's trades (left panel): what NinjaTrader filled today, one line per trade however many
-// accounts a copier put it on, with a replay of each. Erased at the end of the day.
+// accounts a copier put it on, with a replay of each. One you remove (an experiment, one that
+// wasn't copied) no longer counts, and waits under "Removed today". Erased at the end of the day.
 import { api, esc, fmtPrice } from "./api.js";
 import { legsOf, dayTotals, roundTurn, signed, money } from "../lib/trades.js";
 import { showsTrades, timeText } from "./extras.js";
@@ -30,6 +31,8 @@ export function emptyNote(day) {
   return "No trades yet today. Each one you take in NinjaTrader shows here by itself, with its replay.";
 }
 
+let open = false; // "Removed today" stays open while the panel draws itself again
+
 export function renderTrades(side, app) {
   const day = app.extras?.day;
   const scrolled = side.querySelector(":scope > .trades-panel") ? side.scrollTop : 0;
@@ -42,9 +45,12 @@ export function renderTrades(side, app) {
   }
   const list = [...(day.trades || [])].reverse();
   const s = day.settings || {};
+  const removed = [...(day.removed || [])].reverse();
   const sum = dayTotals(list);
   const copied = list.some((t) => t.accounts > 1);
   const zone = zoneOf(app.settings);
+  const what = (t) => `<b class="${t.dir > 0 ? "up" : "down"}">${t.dir > 0 ? "Long" : "Short"} ${t.qty}</b> <b>${esc(t.root)}</b>${t.sim ? ' <span class="sim-tag">SIM</span>' : ""}${t.accounts > 1 ? ` <span class="muted" title="The same trade on ${t.accounts} accounts">×${t.accounts}</span>` : ""}`;
+  const back = (t) => `<div class="del-row"><div><span class="what">${what(t)}</span><span>${facts([timeText(t.entryTime, zone), t.open ? "still open" : t.net == null ? "" : money(t.net), t.open ? "" : `${signed(t.points)} pts`])}</span></div><button class="btn" data-back="${esc(t.id)}">Put back</button></div>`;
   const row = (name, cls, l, list, at) =>
     `<span class="leg-tag ${cls}">${name}</span>${
       l
@@ -52,24 +58,24 @@ export function renderTrades(side, app) {
         : '<span class="muted leg-wait">Still open</span>'
     }`;
   const card = (t) => {
-    const long = t.dir > 0;
     const { entry, exit } = legsOf(t);
     const ready = t.replay === "ready" || t.replay === "partial";
     return `<div class="card trade-card" data-trade="${esc(t.id)}">
-      <div class="top"><span><b class="${long ? "up" : "down"}">${long ? "Long" : "Short"} ${t.qty}</b> <b>${esc(t.root)}</b>${t.sim ? ' <span class="sim-tag">SIM</span>' : ""}${t.accounts > 1 ? ` <span class="muted" title="The same trade on ${t.accounts} accounts">×${t.accounts}</span>` : ""}</span>
+      <div class="top"><span>${what(t)}</span>
       <span class="trade-res">${t.open ? '<b class="muted">Open</b>' : resultHtml(t)}</span></div>
       <div class="legs">${row("Entry", "in", entry, t.entries, entry?.from)}${row("Exit", t.points == null ? "" : t.points >= 0 ? "win" : "loss", exit, t.exits, exit?.to)}</div>
       ${t.points == null ? "" : `<div class="sub">${facts([t.open && t.net != null ? `${money(t.net)} so far` : "", feeText(t), t.exitTime ? `held ${lasted(t.exitTime - t.entryTime)}` : "", t.accounts > 1 && t.totalNet != null ? `${money(t.totalNet)} on all ${t.accounts}` : ""])}</div>`}
-      <div class="row-flex"><button class="btn small ${ready ? "primary" : ""}" data-replay ${ready ? "" : "disabled"}>${ready ? "▶ Replay" : t.open ? "Replay when it ends" : t.replay === "none" ? "No candles for it" : "Getting its replay…"}</button></div>
+      <div class="row-flex"><button class="btn small ${ready ? "primary" : ""}" data-replay ${ready ? "" : "disabled"}>${ready ? "▶ Replay" : t.open ? "Replay when it ends" : t.replay === "none" ? "No candles for it" : "Getting its replay…"}</button><button class="btn small" data-remove title="Take it out of today's list and total. You can put it back.">Remove</button></div>
     </div>`;
   };
   const rateBox = (k, label, root, s) => `<label>${label} $<input class="in" type="number" min="0" max="100" step="0.01" inputmode="decimal" data-rate="${k}" value="${s[k] ?? ""}" placeholder="${roundTurn(root).toFixed(2)}" aria-label="${label}: commission in and out, in dollars"></label>`;
   const opt = (v, label, cur) => `<option value="${esc(String(v))}" ${String(cur) === String(v) ? "selected" : ""}>${esc(label)}</option>`;
   el.innerHTML = `${
     sum.count
-      ? `<div class="pad trade-sum"><div class="nums">${sum.net == null ? "" : `<b class="${tone(sum.net)}">${money(sum.net)}</b>`}${sum.points.length > 1 ? "<i></i>" : ""}${sum.points.map((p) => `<b class="${tone(p.points)}">${sum.points.length > 1 ? `<small>${esc(p.market)}</small> ` : ""}${signed(p.points)} pts</b>`).join("")}</div><span class="muted">${facts([`${sum.count} trade${sum.count === 1 ? "" : "s"}`, `${sum.wins} won`, copied && `${money(sum.totalNet)} over all accounts`])}<br>${sum.fees ? `after about ${usd(sum.fees)} commission` : "no commission taken off"}</span></div>`
+      ? `<div class="pad trade-sum"><div class="nums">${sum.net == null ? "" : `<b class="${tone(sum.net)}">${money(sum.net)}</b>`}${sum.points.length > 1 ? "<i></i>" : ""}${sum.points.map((p) => `<b class="${tone(p.points)}">${sum.points.length > 1 ? `<small>${esc(p.market)}</small> ` : ""}${signed(p.points)} pts</b>`).join("")}</div><span class="muted">${facts([`${sum.count} trade${sum.count === 1 ? "" : "s"}`, `${sum.wins} won`, removed.length && `${removed.length} removed`, copied && `${money(sum.totalNet)} over all accounts`])}<br>${sum.fees ? `after about ${usd(sum.fees)} commission` : "no commission taken off"}</span></div>`
       : ""
-  }${day.settings ? `<label class="pad check-row trade-show"><input type="checkbox" data-marks ${showsTrades(app.settings) ? "checked" : ""}> Show my trades on the charts</label>` : ""}${list.map(card).join("") || `<div class="pad hint-text">${esc(emptyNote(day))}</div>`}
+  }${day.settings ? `<label class="pad check-row trade-show"><input type="checkbox" data-marks ${showsTrades(app.settings) ? "checked" : ""}> Show my trades on the charts</label>` : ""}${list.map(card).join("") || `<div class="pad hint-text">${esc(removed.length && day.status === "ok" ? "Nothing counts toward today: you removed every trade. They're below, to put back." : emptyNote(day))}</div>`}
+  ${removed.length ? `<details class="del-box" ${open ? "open" : ""}><summary>Removed today (${removed.length})</summary><div class="del-list">${removed.map(back).join("")}<p class="hint-text pad">Not counted, and not on your charts. NinjaTrader still has them. Erased with the rest of the day.</p></div></details>` : ""}
   ${list.length && day.status !== "ok" ? `<div class="pad hint-text">${esc(emptyNote(day))}</div>` : ""}
   ${
     day.settings
@@ -83,7 +89,27 @@ export function renderTrades(side, app) {
     <p class="hint-text">Erased ${esc(new Date(day.erasesAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}: download a replay before then to keep it. Trades stay on your own computers: nobody you let in sees them, and neither does the public link.</p></div>`
       : ""
   }`;
+  if (removed.length) el.querySelector(".del-box").ontoggle = (e) => (open = e.target.open);
+  const move = async (id, out) => {
+    try {
+      app.extras.day = await api.put("/api/trades/removed", { id, removed: out });
+      app.extras.applyTrades();
+      const now = dayTotals(app.extras.day.trades);
+      const today = !now.count ? "Nothing counts toward today now." : now.net == null ? "" : `Today is now ${money(now.net)}.`;
+      if (out) app.toast(`Removed. ${today}`, "", 8000, { label: "Undo", run: () => move(id, false) });
+      else app.toast(`It's back. ${today}`);
+    } catch (err) {
+      app.toast(err.message, "err");
+    }
+    if (el.isConnected) renderTrades(side, app);
+    else app.panels?.onTrades?.();
+  };
   el.onclick = (e) => {
+    const b = e.target.closest("[data-remove], [data-back]");
+    if (b) {
+      b.disabled = true;
+      return move(b.dataset.back || b.closest("[data-trade]").dataset.trade, !b.dataset.back);
+    }
     const id = e.target.closest("[data-replay]") && e.target.closest("[data-trade]")?.dataset.trade;
     if (id) app.openTradeReplay(id);
   };

@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Trim and Remove, joined with the held updates, 30 Dec 2026
+
+Trimming a replay and removing a trade from the day were built in another session, from the version on GitHub, and merged there (PR #5). The PC already ran eight newer changes that wait until January 1, so it rightly refused that update. Version 125 holds both sides.
+
+- The day's total counts dollars **after commission and without the removed trades**, and so does the message after Remove. A removed trade shows what it came to, after commission.
+- Trim says its times in your charts' time zone, like the rest of the replay, and a trimmed part still stops at your entry and exit.
+- `scripts/screens.js` removes and puts back a trade, and saves a trimmed and a whole video, on a desktop and a phone screen.
+
 ## Trades after commission, 24 Dec 2026
 
 Today's trades and their replays show dollars after commission next to the points, for each trade and for the day. Before, dollars were before fees.
