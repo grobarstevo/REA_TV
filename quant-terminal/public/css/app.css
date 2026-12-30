@@ -1173,7 +1173,7 @@ body:not(.is-guest) .guest-only { display: none !important; }
 /* Timeframe menu: every bar type, under the arrow after the quick timeframe buttons */
 .tf-menu-btn { width: 22px; min-width: 22px; padding: 0; }
 .tf-menu-btn svg { width: 14px; height: 14px; }
-.tf-pop { position: fixed; z-index: 60; width: 366px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
+.tf-pop { position: fixed; z-index: 60; width: 394px; max-width: calc(100vw - 16px); padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); font-size: 12px; }
 .tf-pop .tp-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
 .tf-pop .muted { color: var(--muted); font-weight: 400; font-size: 11px; }
 .tf-pop .tp-row { display: grid; grid-template-columns: 52px 1fr; align-items: start; gap: 6px; padding: 5px 0; border-top: 1px solid var(--border); }

@@ -30,7 +30,7 @@ There's no `npm install` step. Next time, double-click `start.command` (Mac), `s
 |---|---|
 | 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
 | Spreads and ratios | Type `BTCUSDT/ETHUSDT`, `AAPL - MSFT` or `SPY*2` to chart one symbol against another |
-| Any timeframe | One timeframe button lists every one in order: seconds (1 to 60), minutes (1 to 60), hours, day, week, month and year, with a box for others like 7m, 3D, 2W, or words ("15 min", "week"). On a phone, swipe up or down on it to step from 1m to 1M. Second charts on Binance crypto, and on futures with NinjaTrader |
+| Any timeframe | One timeframe button lists every one in order: seconds (1 to 60), minutes (1 to 60, and 90), hours, day, week, month and year, with a box for others like 7m, 3D, 2W, or words ("15 min", "week"). On a phone, swipe up or down on it to step from 1m to 1M. Second charts on Binance crypto, and on futures with NinjaTrader |
 | Up to 8 charts at once | 31 layouts from 1 to 8 charts, with TradingView's Sync in layout: symbol, interval, crosshair, time and date range |
 | 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
 | Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) without look-ahead |

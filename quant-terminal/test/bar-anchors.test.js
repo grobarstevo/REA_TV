@@ -37,6 +37,19 @@ test("2-hour and 3-hour CME candles start at 6pm New York too", () => {
   assert.equal(bucketStart(t, "15m", BAR_ANCHORS.cme), bucketStart(t, "15m"));
 });
 
+test("90-minute CME candles: from 6pm New York, 15 full ones and a last half hour to the 5pm close", () => {
+  for (const [y, m, d] of [[2026, 11, 29], [2026, 6, 7]]) {
+    const from = NY(y, m, d, 18);
+    const half = Array.from({ length: 46 }, (_, i) => ({ time: from + i * 1800, open: i, high: i + 1, low: i - 1, close: i + 0.5, volume: 1 }));
+    const bars = resample(half, "90m", BAR_ANCHORS.cme);
+    assert.equal(bars.length, 16);
+    assert.deepEqual(bars.slice(0, 3).map((b) => ny(b.time)), ["Sun 18:00", "Sun 19:30", "Sun 21:00"]);
+    assert.ok(bars.some((b) => ny(b.time) === "Mon 09:00"), "the New York open is in the 9:00 candle, as on TradingView");
+    assert.deepEqual([ny(bars.at(-1).time), bars.at(-1).volume, bars.at(-1).close], ["Mon 16:30", 1, 45.5]);
+    assert.equal(ny(barEnd(bars.at(-1).time, 5400, BAR_ANCHORS.cme)), "Mon 17:00", "its countdown ends at the close");
+  }
+});
+
 test("forex from 5pm New York, US stocks from 9:30, crypto from midnight UTC", () => {
   const fx = Array.from({ length: 24 }, (_, i) => ({ time: NY(2026, 12, 1, 17) + i * 3600, open: 1, high: 1, low: 1, close: 1 }));
   assert.deepEqual(resample(fx, "4h", BAR_ANCHORS.fx).map((b) => ny(b.time)), ["Tue 17:00", "Tue 21:00", "Wed 01:00", "Wed 05:00", "Wed 09:00", "Wed 13:00"]);

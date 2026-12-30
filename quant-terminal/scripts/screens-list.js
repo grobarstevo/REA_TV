@@ -29,6 +29,7 @@ const noOverlap = async (page) => {
 };
 // A trade's replay: the chart is really there, and both the entry and the exit are tagged on it
 async function replayed(page, wait, shot, name) {
+  await reach(page, "[data-replay]:not([disabled])");
   await page.press("[data-replay]:not([disabled])");
   await page.until(`document.querySelector(".rp-stage canvas")`, 8000, "the replay's chart");
   await wait(700);
@@ -121,11 +122,23 @@ async function removeTrade(page, wait, look) {
   await says(before.sum);
 }
 
+// Swipe the list up until this is on the screen, as you would: an open trade at the top can push a
+// finished one's buttons under the edge of a small phone.
+async function reach(page, sel) {
+  for (let k = 0; k < 6; k++) {
+    const under = await page.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return Math.round(r.bottom - (innerHeight - 80)); })()`);
+    if (under <= 0) return;
+    if (page.touch) await page.drag(page.width / 2, page.height * 0.7, 0, -Math.min(page.height * 0.5, under + 30));
+    else await page.js(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`);
+    await page.js(`new Promise((r) => setTimeout(r, 300))`);
+  }
+}
 // Trim a replay, and save the part and the whole clip as real videos: the part has to be the shorter.
 async function trimReplay(page, wait, look, keep) {
   await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
   // files are looked at here instead of going to a downloads folder
   await page.js(`(() => { window.saved = []; const make = URL.createObjectURL; URL.createObjectURL = (b) => { const u = make.call(URL, b); if (b.type.startsWith("video")) window.saved.push({ b }); return u; }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { if (window.saved.length) window.saved.at(-1).name ||= this.download; } else click.call(this); }; })()`);
+  await reach(page, "[data-replay]:not([disabled])");
   await page.press("[data-replay]:not([disabled])");
   await page.until(`document.querySelector(".rp-stage canvas") && Number(document.querySelector(".rp-seek").value) > 0`, 10000, "the replay playing");
   ok(await page.js(`[...document.querySelectorAll(".rp-stage canvas")].some((c) => { const r = c.getBoundingClientRect(); return r.width > 200 && r.height > 100 && getComputedStyle(c).visibility === "visible"; })`), "the replay's chart isn't in view");
@@ -274,6 +287,23 @@ export const SCENES = [
     },
   },
   {
+    name: "pc-90-minutes",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      await page.press("#tfBtn");
+      await wait(300);
+      await shot("pc-timeframes");
+      ok(await page.js(`(() => { const r = document.querySelectorAll(".tf-pop .tp-row")[1].querySelectorAll("button"); return r[0].offsetTop === r[r.length - 1].offsetTop; })()`), "1 to 90 minutes are on one line");
+      await page.press('.tf-pop [data-tf="90m"]');
+      await page.until(`window.app.active.cfg.tf === "90m" && window.app.active.bars.length > 20 && window.app.active.bars.at(-1).time - window.app.active.bars.at(-2).time >= 1800`, 15000, "90-minute candles");
+      await wait(1500);
+      // each opens a whole number of 90 minutes after 6 PM New York, or is where the day starts again
+      const odd = await page.js(`Promise.all([import("/lib/sessions.js"), import("/lib/series.js")]).then(([s, r]) => window.app.active.bars.filter((b) => r.bucketStart(b.time, "90m", s.anchorOf(window.app.active.cfg.symbol)) !== b.time).length)`);
+      ok(odd === 0, `${odd} candles don't start on the 90-minute grid`);
+      await shot();
+    },
+  },
+  {
     name: "phone-remove-trade",
     size: PHONE,
     run: async ({ page, wait, shot }) => {
@@ -312,6 +342,7 @@ export const SCENES = [
     run: async ({ page, wait, shot }) => {
       await page.js(`window.app.panels.openSide("trades")`);
       await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
+      await reach(page, "[data-replay]:not([disabled])");
       await page.press("[data-replay]:not([disabled])");
       await wait(800);
       await shot("phone-small-replay");
@@ -370,6 +401,10 @@ export const SCENES = [
       const at = await page.at('[data-pb="tf"]');
       await page.drag(at.x, at.y, 0, -28);
       await page.until(`window.app.active.cfg.tf === "30m"`, 5000, "a swipe up on the timeframe is the next one");
+      await page.js(`window.app.setTf("1h")`);
+      await page.until(`window.app.active.cfg.tf === "1h"`, 5000, "1h picked");
+      await page.drag(at.x, at.y, 0, -28);
+      await page.until(`window.app.active.cfg.tf === "90m"`, 5000, "a swipe up from 1h is 90 minutes");
       const sy = await page.at('[data-pb="symbol"]');
       await page.js(`window.app.setSymbol("CME:NQ1!")`);
       await page.drag(sy.x, sy.y, 0, -28);

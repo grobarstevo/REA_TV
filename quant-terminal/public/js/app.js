@@ -24,13 +24,13 @@ const $ = (s, el = document) => el.querySelector(s);
 // The common timeframes, in order: a swipe up or down on the timeframe button steps through these.
 const TS_AGAIN_MS = 25000; // Tailscale looked off: looked at again before saying so (tailscaleNote)
 const GONE_MS = 30000; // no answer for this long: the computer behind the page is off (leaveGone)
-const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
+const TF_QUICK = ["1m", "3m", "5m", "15m", "30m", "1h", "90m", "4h", "1D", "1W", "1M"];
 // The timeframe menu (a click on the timeframe button), in order: NinjaTrader's seconds and
 // minutes, hours, then day, week, month and year. 60 seconds is the 1-minute chart and 60 minutes
 // the 1-hour chart.
 const TF_MENU = [
   ["Second", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}s`), n, `${n} second${n > 1 ? "s" : ""}`])],
-  ["Minute", [1, 2, 3, 4, 5, 10, 15, 30, 60].map((n) => [normTf(`${n}m`), n, `${n} minute${n > 1 ? "s" : ""}`])],
+  ["Minute", [1, 2, 3, 4, 5, 10, 15, 30, 60, 90].map((n) => [normTf(`${n}m`), n, `${n} minute${n > 1 ? "s" : ""}`])],
   ["Hour", [1, 2, 3, 4, 6, 8, 12].map((n) => [`${n}h`, n, `${n} hour${n > 1 ? "s" : ""}`])],
   ["Day", [["1D", 1, "1 day"]]],
   ["Week", [["1W", 1, "1 week"]]],
@@ -1726,7 +1726,7 @@ class App {
   indicatorSettingsCard(pane, ind, def, fields, colors) {
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">${fields || '<span class="hint-text">No inputs.</span>'}<label class="field">Timeframe<select data-tf>${["", "5m", "15m", "1h", "90m", "4h", "1D", "1W", "1M"].map((t) => `<option value="${t}" ${(ind.tf || "") === t ? "selected" : ""}>${t || `Same as chart (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.</p>${colors ? `<h4>Colours</h4><div class="form-grid">${colors}</div>` : ""}`,
       {
         foot: '<button class="btn" data-reset>Defaults</button><button class="btn primary" data-ok>Apply</button>',
       },

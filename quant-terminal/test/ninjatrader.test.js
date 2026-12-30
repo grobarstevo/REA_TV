@@ -100,8 +100,11 @@ test("with NinjaTrader on, CME charts come from it at the chart's own bar size",
   assert.deepEqual(ntCalls()[1].q, { root: "CL", type: "minute", value: "240", count: "30", merge: "plain" });
   await P.getCandles("GC1!", "15s", 30);
   assert.deepEqual(ntCalls()[2].q, { root: "GC", type: "second", value: "15", count: "30", merge: "plain" });
+  const n90 = await P.getCandles("NQ1!", "90m", 30);
+  assert.deepEqual(ntCalls()[3].q, { root: "NQ", type: "minute", value: "90", count: "30", merge: "plain" });
+  assert.equal(n90.provider, "NinjaTrader");
   const d = await P.getCandles("ES1!", "1D", 20);
-  assert.deepEqual(ntCalls()[3].q, { root: "ES", type: "day", value: "1", count: "20", merge: "plain" });
+  assert.deepEqual(ntCalls()[4].q, { root: "ES", type: "day", value: "1", count: "20", merge: "plain" });
   assert.equal(d.candles.at(-1).time % 86400, 0, "daily bars sit on UTC midnight");
   assert.ok(!calls.some((c) => c.host === "query1.finance.yahoo.com"), "Yahoo isn't asked when NinjaTrader answers");
 });
