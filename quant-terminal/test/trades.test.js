@@ -9,8 +9,8 @@ import path from "node:path";
 process.env.QT_OFFLINE = "1";
 process.env.HOST = "127.0.0.1";
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-trades-")));
-const { roundTrips, groupTrades, tradeFor, chartFamily, chartSymbol, signed, money } = await import("../public/lib/trades.js");
-const { tradeKeeper, dayStart, nextErase, stepFor } = await import("../lib/trades.js");
+const { roundTrips, groupTrades, tradeFor, chartFamily, chartSymbol, signed, money, dayTotal } = await import("../public/lib/trades.js");
+const { tradeKeeper, dayStart, nextErase, stepFor, marksFrom, marksText } = await import("../lib/trades.js");
 const MIN = 60000,
   H = 3600000;
 
@@ -74,9 +74,10 @@ function rig(t = NOON) {
   };
   r.keep = tradeKeeper({
     now: () => r.t,
-    fills: async (since) => {
+    fills: async (since, removed) => {
       if (r.fail) throw r.fail;
-      return { fills: r.fills.filter((f) => f.time >= since) };
+      r.told = removed;
+      return { fills: r.fills.filter((f) => f.time >= since), removed: r.theirs ? [r.theirs()] : [] };
     },
     candles,
     onChange: () => r.changes++,
@@ -144,6 +145,94 @@ test("the app being off at midnight changes nothing: erased when it starts, stra
   const again = rig(NOON + 24 * H);
   assert.deepEqual(clips(), []);
   assert.equal(again.keep.list().trades.length, 0);
+});
+
+// two trades of the day: +$200 copied to a second account, and a −$100 experiment on simulation
+const twoTrades = () => [
+  fill(NOON - 50 * MIN, "B", 1, 100), fill(NOON - 50 * MIN + 900, "B", 1, 100, "A2"),
+  fill(NOON - 45 * MIN, "S", 1, 110), fill(NOON - 45 * MIN + 900, "S", 1, 110, "A2"),
+  fill(NOON - 30 * MIN, "B", 1, 110, "Sim101"), fill(NOON - 25 * MIN, "S", 1, 105, "Sim101"),
+];
+
+test("a trade you remove leaves the list and the day's total, stays out, and can be put back", async () => {
+  wipe();
+  const r = rig();
+  r.fills.push(...twoTrades());
+  await r.keep.tick();
+  let day = r.keep.list();
+  assert.deepEqual(dayTotal(day.trades), { count: 2, won: 1, sum: 100, all: 300 });
+  const sim = day.trades[1].id;
+  day = r.keep.remove(sim);
+  assert.deepEqual(dayTotal(day.trades), { count: 1, won: 1, sum: 200, all: 400 });
+  assert.deepEqual(day.removed.map((t) => [t.id, t.account, t.replay]), [[sim, "Sim101", "ready"]]);
+  const changes = r.changes;
+  r.keep.remove(sim);
+  assert.equal(r.changes, changes, "removed already: nothing to tell anyone");
+  // the same fills read again, after a restart, and after turning trades off and on
+  await r.keep.tick();
+  assert.equal(r.keep.list().trades.length, 1);
+  const again = rig();
+  again.fills = r.fills;
+  assert.deepEqual([again.keep.list().trades.length, again.keep.list().removed.length], [1, 1]);
+  again.keep.set({ on: false });
+  assert.doesNotMatch(fs.readFileSync(path.join(DATA, "trades.json"), "utf8"), /A1|A2|Sim101/);
+  again.keep.set({ on: true });
+  await again.keep.tick();
+  assert.deepEqual([again.keep.list().trades.length, again.keep.list().removed.length], [1, 1]);
+  // back, with its replay
+  assert.ok(again.keep.replay(sim), "its replay is still there");
+  day = again.keep.remove(sim, false);
+  assert.deepEqual([day.removed.length, dayTotal(day.trades).sum], [0, 100]);
+  assert.equal(again.keep.remove("NQ-1700000000000-long"), null);
+  assert.deepEqual(dayTotal(null), { count: 0, won: 0, sum: 0, all: 0 });
+});
+
+test("removing a trade on one account's list takes the copies with it, and an open one stays out when it ends", async () => {
+  wipe();
+  const r = rig();
+  r.fills.push(...twoTrades().slice(0, 4), fill(NOON - MIN, "B", 1, 100));
+  r.keep.set({ account: "A2" });
+  await r.keep.tick();
+  const copied = r.keep.list().trades[0].id;
+  r.keep.remove(copied);
+  const day = r.keep.set({ account: "" });
+  assert.deepEqual([day.trades.length, day.trades[0].open, day.removed[0].accounts], [1, true, 2]);
+  r.keep.remove(day.trades[0].id);
+  r.fills.push(fill(NOON, "S", 1, 90));
+  r.t = NOON + 5000;
+  await r.keep.tick();
+  assert.equal(r.keep.list().trades.length, 0, "it ended, and still doesn't count");
+  assert.equal(r.keep.list().removed.length, 2);
+  // forgotten with the day
+  r.t = NOON + 24 * H;
+  await r.keep.tick();
+  assert.equal(r.keep.marks(), "");
+});
+
+test("the PC and the laptop tell each other what you removed; the newest word counts", async () => {
+  wipe();
+  const fills = twoTrades();
+  const pc = rig(),
+    laptop = rig();
+  pc.fills = laptop.fills = fills;
+  laptop.theirs = () => (pc.keep.takeMarks(laptop.told), pc.keep.marks()); // as server.js does it
+  await pc.keep.tick();
+  await laptop.keep.tick();
+  const [first, sim] = pc.keep.list().trades.map((t) => t.id);
+  pc.keep.remove(sim);
+  await laptop.keep.tick();
+  assert.deepEqual(laptop.keep.list().removed.map((t) => t.id), [sim], "PC to laptop");
+  laptop.keep.remove(first);
+  const heard = pc.changes;
+  await laptop.keep.tick();
+  assert.equal(pc.keep.list().trades.length, 0, "laptop to PC");
+  assert.equal(pc.changes, heard + 1, "its open pages are told");
+  laptop.keep.remove(sim, false);
+  await laptop.keep.tick();
+  assert.deepEqual(pc.keep.list().trades.map((t) => t.id), [sim], "put back on both");
+  assert.deepEqual(marksFrom(marksText(marksFrom(pc.keep.marks()))), marksFrom(pc.keep.marks()));
+  assert.deepEqual(marksFrom("nonsense,<b>.1.1,0123456789abcdef.1"), {}, "only codes and times are taken");
+  assert.doesNotMatch(pc.keep.marks(), /A1|Sim/);
 });
 
 test("a trade held over midnight stays, with its entry", async () => {
@@ -237,5 +326,10 @@ test("only you, and only on a private link", async () => {
   }
   assert.ok([200, 503].includes((await call("/api/trades", { cookie: mine })).status));
   assert.equal((await call("/api/trades", { method: "PUT", cookie: sam, body: { on: false } })).status, 403);
+  const out = { method: "PUT", body: { id: "NQ-1700000000000-long", removed: true } };
+  assert.equal((await call("/api/trades/removed", { ...out, cookie: sam })).status, 403, "a guest can't remove one");
+  assert.equal((await call("/api/trades/removed", out)).status, 401);
+  assert.equal((await call("/api/trades/removed", { ...out, cookie: mine, headers: funnel })).status, 403);
+  assert.ok([404, 503].includes((await call("/api/trades/removed", { ...out, cookie: mine })).status), "one that isn't there");
   assert.equal((await call("/api/peer/nt/fills", { headers: { "x-qt-copy": "cloud" } })).status, 403, "the cloud copy never gets them");
 });

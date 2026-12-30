@@ -172,6 +172,11 @@ class Page {
     const { data } = await this.send("Page.captureScreenshot", { format: "jpeg", quality: 88 });
     fs.writeFileSync(path.join(OUT, `${name}.jpg`), Buffer.from(data, "base64"));
   }
+  // a video the page made (window.saved, in a scene), kept with the pictures
+  async keepSaved(i, name) {
+    const text = await this.js(`new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(window.saved[${i}].b); })`);
+    fs.writeFileSync(path.join(OUT, `${name}.${(await this.js(`window.saved[${i}].name`)).split(".").pop()}`), Buffer.from(text, "base64"));
+  }
   async close() {
     await this.b.send("Target.disposeBrowserContext", { browserContextId: this.ctx }).catch(() => {});
   }
@@ -218,7 +223,7 @@ async function play(s) {
     await p.go(app.url);
     await p.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the charts loading");
     await wait(1800);
-    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, shot: (n = s.name) => p.picture(n) });
+    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, shot: (n = s.name) => p.picture(n), keep: (i) => p.keepSaved(i, s.name) });
     if (p.errors.length) throw new Error(`The page reported: ${[...new Set(p.errors)].join(" | ").slice(0, 900)}`);
     console.log(`ok   ${s.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);
   } catch (e) {

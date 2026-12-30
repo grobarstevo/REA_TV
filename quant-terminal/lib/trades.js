@@ -5,11 +5,15 @@
 // - When a trade ends, the candles around it are kept: finely, from the lead-up (30 minutes before
 //   the entry) until a little after the exit (5 minutes), and the day before it in 1-minute candles
 //   for your indicators. That's its replay.
+// - A trade you remove (an experiment, one that wasn't copied) leaves the list, the charts and the
+//   day's total, and can be put back until the day ends. NinjaTrader never hears of it, and reading
+//   the same fills again doesn't bring it back.
 // - All of it is erased at the end of the day: midnight on this PC, or when the futures day ends.
 //
 // Fills, account names and replays stay in this computer's data folder (trades.json, trade-clips/).
 // They aren't part of the workspace, so they never go to the cloud copy or your sync folder, and
 // server.js only gives them to you, on your private links.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as store from "./store.js";
@@ -41,19 +45,36 @@ export const stepFor = (spanMs) => [5, 10, 15, 30, 60].find((s) => spanMs / 1000
 const clipName = (id) => (/^[A-Z0-9]{1,4}-\d{10,14}-(long|short)$/.test(id) ? id : null);
 const pack = (b) => [b.time, b.open, b.high, b.low, b.close, b.volume || 0];
 
-// fills(since) → { fills: [...] }, or throws ({ status: 404 } from an add-on that's too old)
+// Trades you removed are remembered by a code of the first account's trade in them, so no account name
+// is kept for it: code -> { at, on }, on: false once it was put back. PC and laptop tell each other
+// theirs along with the fills (server.js), the newest word on a trade counting.
+const MOST_MARKS = 300;
+const markOf = (t) => crypto.createHash("sha256").update(`${t.account}|${t.instrument}|${t.entryTime}|${t.dir}`).digest("hex").slice(0, 16);
+export const marksText = (marks) => Object.entries(marks).map(([k, m]) => `${k}.${m.at}.${m.on ? 1 : 0}`).join(",");
+export function marksFrom(text) {
+  const out = {};
+  for (const x of String(text || "").split(",").slice(0, MOST_MARKS)) {
+    const m = /^([0-9a-f]{16})\.(\d{12,14})\.([01])$/.exec(x);
+    if (m) out[m[1]] = { at: Number(m[2]), on: m[3] === "1" };
+  }
+  return out;
+}
+
+// fills(since, marks) → { fills: [...], removed: marks of your other computer }, or throws ({ status: 404 } from an add-on that's too old)
 // candles(symbol, tf, limit) → [{ time, open, ... }]; front(root) → NinjaTrader's front contract
 export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () => null, onChange = () => {} }) {
   let cfg = settings();
   const disk = store.read(FILE, {}) || {};
   let fills = Array.isArray(disk.fills) ? disk.fills : [];
   let clips = disk.clips && typeof disk.clips === "object" ? disk.clips : {}; // id -> { until, tries, ok }
+  let marks = marksFrom(disk.removed);
   let status = "waiting"; // "ok", "off", "oldAddon", "closed", "waiting"
   let groups = [];
   let day = 0;
   let askAt = 0;
 
-  const save = () => store.write(FILE, { fills, clips });
+  const save = () => store.write(FILE, { fills, clips, removed: marksText(marks) });
+  const isRemoved = (g) => g.trips.some((t) => marks[markOf(t)]?.on);
   const drop = (id) => {
     delete clips[id];
     if (clipName(id)) fs.rmSync(path.join(CLIPS, `${id}.json`), { force: true });
@@ -70,9 +91,21 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
     let gone = before !== fills.length;
     const ids = new Set(groups.map((g) => g.id));
     for (const id of Object.keys(clips)) if (!ids.has(id)) (drop(id), (gone = true));
+    // a removed trade is forgotten with its day (one held overnight stays removed until it ends)
+    const here = new Set(today.map(markOf));
+    for (const [k, m] of Object.entries(marks)) if (m.at < start && !here.has(k)) (delete marks[k], (gone = true));
     if (day && start !== day) gone = true;
     day = start;
     return gone;
+  }
+  // The other computer's removed trades with these; whether that changed any.
+  function merge(theirs) {
+    const news = Object.entries(theirs).filter(([k, m]) => !marks[k] || m.at > marks[k].at);
+    if (!news.length) return false;
+    const was = marksText(marks);
+    for (const [k, m] of news) marks[k] = m;
+    rebuild();
+    return marksText(marks) !== was;
   }
   // anything in the clips folder nobody knows about (the app was off when the day ended)
   function sweep() {
@@ -140,7 +173,8 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
     if (now() >= askAt) {
       try {
         // a day back from today's start, so a trade held overnight has its entry
-        const j = await ask(dayStart(now(), cfg.erase) - DAY);
+        const j = await ask(dayStart(now(), cfg.erase) - DAY, marksText(marks));
+        for (const m of j?.removed || []) if (merge(marksFrom(m))) changed = true;
         const known = new Set(fills.map((f) => `${f.account}|${f.id}`));
         const start = dayStart(now(), cfg.erase);
         const got = (Array.isArray(j?.fills) ? j.fills : [])
@@ -174,16 +208,37 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
 
   return {
     tick,
-    // For the page: the trades on the account picked, newest last, and what can be picked.
+    // For the page: the trades on the account picked, newest last, the ones you removed, and what can
+    // be picked.
     list() {
-      const trades = groups
+      const show = (which) => which
         .map((g) => {
           const t = tradeFor(g, cfg.account);
           return t && { ...t, symbol: chartSymbol(t.instrument, front(rootOf(t.instrument))), replay: clips[g.id]?.until ? (clips[g.id].done ? "ready" : "partial") : (clips[g.id]?.failed || 0) >= 5 ? "none" : "waiting" };
         })
         .filter(Boolean);
       const names = [...new Set(fills.map((f) => f.account))].sort();
-      return { status, settings: cfg, choices: CHOICES, accounts: names, trades, erasesAt: nextErase(now(), cfg.erase) };
+      return { status, settings: cfg, choices: CHOICES, accounts: names, trades: show(groups.filter((g) => !isRemoved(g))), removed: show(groups.filter(isRemoved)), erasesAt: nextErase(now(), cfg.erase) };
+    },
+    // Take a trade out of the day, or put it back: on every account it was on. Only what's shown here.
+    remove(id, on = true) {
+      const g = groups.find((x) => x.id === id);
+      if (!g) return null;
+      if (on !== isRemoved(g)) {
+        const at = (k) => Math.max(now(), (marks[k]?.at || 0) + 1);
+        const keys = g.trips.map(markOf);
+        for (const k of on ? keys.slice(0, 1) : keys.filter((x) => marks[x]?.on)) marks[k] = { at: at(k), on };
+        save();
+        onChange();
+      }
+      return this.list();
+    },
+    // What your other computer asks and tells along with the fills (/api/peer/nt/fills)
+    marks: () => marksText(marks),
+    takeMarks(text) {
+      if (!merge(marksFrom(text))) return;
+      save();
+      onChange();
     },
     replay(id) {
       const name = clipName(String(id || ""));
@@ -205,7 +260,7 @@ export function tradeKeeper({ now = Date.now, fills: ask, candles, front = () =>
       askAt = 0;
       return this.list();
     },
-    // Everything kept so far, gone (the add-on still has today's fills, so trades come back while it's on)
+    // Everything kept so far, gone (the add-on still has today's fills, so trades come back while it's on; the ones you removed today stay removed)
     erase() {
       for (const id of Object.keys(clips)) drop(id);
       fills = [];
