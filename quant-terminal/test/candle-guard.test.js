@@ -361,8 +361,9 @@ test("a real spike and a quiet market stay as they are, and are looked into once
     assert.deepEqual(r.guard, { ok: true });
     assert.deepEqual(r.bars, m.rows("minute", 5, 300, now() / 1000));
     now.add(30);
+    // the second candles, once more in case their hole was a fault, and the finer ones: all at the first look
+    assert.equal(nt.asked().length, 3);
   }
-  assert.equal(nt.asked().length, 1);
 });
 
 test("a junk wick, candles missing in the middle, a chart that stopped, a newest price far off", async () => {
@@ -442,6 +443,149 @@ test("the note to the phone: once, after two minutes, from the PC and not the la
   w.role = "primary";
   await run(2);
   assert.equal(w.sent.length, 3);
+});
+
+// ---------- the add-on's own copies ----------
+// The add-on loads each feed (a market at a size) once and keeps it going. fault(feed, rows): what's
+// wrong with it, as long as it wasn't loaded again (`feed.loads`). `version`: 1.3.1 loads again when more
+// candles are asked for than ever before, 1.3.2 when it's told to (fresh=1).
+function addon(m, now, fault, { version = "1.3.2" } = {}) {
+  const feeds = new Map();
+  const ask = async (path, q) => {
+    if (path === "/quote") {
+      const t = Math.floor(now() / 1000 / 10) * 10;
+      return m.trades(t) ? { last: m.price(t), time: t } : { last: null, time: null };
+    }
+    const key = `${q.root} ${q.type} ${q.value}`;
+    let f = feeds.get(key);
+    if (!f) feeds.set(key, (f = { key, type: q.type, size: Number(q.value) * (q.type === "minute" ? 60 : 1), loads: 1, count: Number(q.count), at: now() }));
+    else if (Number(q.count) > f.count || (q.fresh === "1" && version === "1.3.2" && now() - f.at >= 20000)) Object.assign(f, { loads: f.loads + 1, count: Math.max(f.count, Number(q.count)), at: now() });
+    const rows = fault(f, m.rows(q.type, Number(q.value), Number(q.count) + 400, Math.floor(now() / 1000)));
+    return { instrument: `${q.root} 03-27`, ...(version === "1.3.2" ? { loaded: Math.floor(f.at / 1000) } : {}), bars: rows.slice(-q.count) };
+  };
+  const look = async (guard, root, type, value, count) => {
+    const p = { root, type, value: String(value), count: String(count), merge: "plain" };
+    return guard.check(await ask("/bars", p), p, ask);
+  };
+  return { look, loads: (key) => feeds.get(key)?.loads || 0 };
+}
+const cut = (rows, from, to) => rows.filter((r) => r[0] < from || r[0] >= to);
+const quietly = (rows) => rows.map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
+const everyLook = [["1.3.1"], ["1.3.2"]];
+
+test("a feed with a hole, that then stands still, is loaded again: as on NQ's minute seconds on 31 December", async () => {
+  for (const [version] of everyLook) {
+    const now = at("2026-12-31T12:07");
+    const m = market();
+    const [hole, back, stop] = [ny("2026-12-31T10:50"), ny("2026-12-31T12:04"), ny("2026-12-31T12:06")];
+    // the minute candles wrong whatever is done, the minute seconds until they're loaded again
+    const nt = addon(m, now, (f, rows) => (f.type === "minute" ? newYearsEve()("minute", f.size / 60, rows) : f.key.endsWith("second 60") && f.loads === 1 ? cut(cut(rows, hole, back), stop, Infinity) : rows), { version });
+    const guard = candleGuard({ now, settle: null, ...mem() });
+    for (let k = 0; k < 12; k++) {
+      for (const size of [1, 2, 3, 4]) {
+        const r = await nt.look(guard, "NQ", "minute", size, 300);
+        const want = plain(m.rows("minute", size, 300, now() / 1000), size * 60).filter((b) => b.time > STOP);
+        assert.deepEqual(quietly(plain(r.bars, size * 60)).slice(-want.length), quietly(want), `${version}, ${size}m, look ${k + 1}`);
+        assert.ok(r.guard.fixed && !r.guard.bad, JSON.stringify(r.guard));
+      }
+      now.add(20);
+    }
+    assert.ok(nt.loads("NQ second 60") <= 4, `${version}: loaded ${nt.loads("NQ second 60")} times`);
+  }
+});
+
+test("wrong minute candles are loaded again too, and not over and over when that doesn't help", async () => {
+  for (const [version] of everyLook) {
+    const now = at("2026-12-31T12:07");
+    const m = market();
+    const heal = { NQ: 2, GC: Infinity };
+    const nt = addon(m, now, (f, rows) => (f.type === "minute" && f.loads < heal[f.key.split(" ")[0]] ? newYearsEve()("minute", f.size / 60, rows) : rows), { version });
+    const guard = candleGuard({ now, settle: null, ...mem() });
+    let nq, gc;
+    for (let k = 0; k < 60; k++) {
+      nq = await nt.look(guard, "NQ", "minute", 5, 300);
+      gc = await nt.look(guard, "GC", "minute", 5, 300);
+      for (const r of [nq, gc]) assert.deepEqual(plain(r.bars, 300).slice(-200).map((b) => [b.time, b.high, b.low]), plain(m.rows("minute", 5, 300, now() / 1000), 300).slice(-200).map((b) => [b.time, b.high, b.low]));
+      now.add(30);
+    }
+    assert.equal(nt.loads("NQ minute 5"), 2, version);
+    assert.ok(!nq.guard.fixed, JSON.stringify(nq.guard));
+    assert.ok(gc.guard.fixed);
+    assert.ok(nt.loads("GC minute 5") >= 3 && nt.loads("GC minute 5") <= 6, `${version}: ${nt.loads("GC minute 5")} times in half an hour`);
+  }
+});
+
+test("a chart of second candles with a hole, or standing still, is loaded again; alerts wait when that doesn't help", async () => {
+  for (const [version] of everyLook)
+    for (const heals of [true, false]) {
+      const now = at("2026-12-31T12:07");
+      const m = market();
+      const nt = addon(m, now, (f, rows) => (heals && f.loads > 1 ? rows : cut(cut(rows, ny("2026-12-31T10:50"), ny("2026-12-31T11:30")), ny("2026-12-31T12:03"), Infinity)), { version });
+      const guard = candleGuard({ now, settle: null, ...mem() });
+      const first = await nt.look(guard, "ES", "second", 30, 500);
+      assert.equal(first.guard.ok, true);
+      let r;
+      for (let k = 0; k < 4; k++) {
+        await new Promise((done) => setTimeout(done, 5));
+        now.add(20);
+        r = await nt.look(guard, "ES", "second", 30, 500);
+      }
+      if (heals) assert.deepEqual([r.guard, r.bars], [{ ok: true }, m.rows("second", 30, 500, now() / 1000)]);
+      else assert.deepEqual([r.guard.bad, r.guard.why], [true, "stopped"]);
+    }
+});
+
+test("rebuilt from second candles that stand still too: alerts wait", async () => {
+  const now = at("2026-12-31T12:07");
+  const m = market();
+  const nt = addon(m, now, (f, rows) => (f.type === "minute" ? newYearsEve()("minute", f.size / 60, rows) : cut(rows, ny("2026-12-31T11:40"), Infinity)));
+  const r = await nt.look(candleGuard({ now, settle: null, ...mem() }), "NQ", "minute", 5, 300);
+  assert.ok(r.guard.bad && r.guard.why === "stopped", JSON.stringify(r.guard));
+});
+
+test("second candles that lack trades don't make a fuller candle worse, also inside a stretch that's put right", async () => {
+  // as on MNQ on 30 December: five minutes of seconds with a sixth of the trades, a little off; and an
+  // evening before, NinjaTrader's own spike
+  const [spike, thin] = [ny("2026-12-29T18:55"), [ny("2026-12-30T11:00"), ny("2026-12-30T11:05"), ny("2026-12-30T11:10"), ny("2026-12-30T11:55")]];
+  for (const root of ["MNQ", "NQ", "ES", "GC", "MGC"]) {
+    const now = at("2026-12-31T12:07");
+    const m = market();
+    const isThin = (t) => thin.some((x) => t >= x && t < x + 300);
+    const nt = addon(m, now, (f, rows) =>
+      f.type === "second"
+        ? rows.map((r) => (isThin(r[0]) ? [r[0], r[1], r[2] - (r[2] - Math.max(r[1], r[4])) / 2, r[3], r[4], Math.max(1, Math.round(r[5] / 6))] : r))
+        : // the spike, and a wrong stretch around the thin ones
+          rows.map((r) => (r[0] <= spike && r[0] + f.size > spike ? [r[0], r[1], r[2] + 110, r[3], r[4], r[5]] : r[0] >= ny("2026-12-30T10:30") && r[0] + f.size <= ny("2026-12-30T10:40") ? [r[0], r[1], r[2] + 60, r[3], r[4], r[5]] : r)),
+    );
+    const kept = mem();
+    const guard = candleGuard({ now, settle: 1, ...kept });
+    await nt.look(guard, root, "minute", 5, 700);
+    await guard.settled();
+    assert.equal(kept.repairs()[`${root}|plain`].length, 2);
+    for (const size of [1, 5, 15]) {
+      const r = await nt.look(guard, root, "minute", size, 700);
+      const want = plain(m.rows("minute", size, 700, now() / 1000), size * 60);
+      const from = ny("2026-12-28T19:00");
+      assert.deepEqual(quietly(plain(r.bars, size * 60)).filter((b) => b[0] >= from), quietly(want).filter((b) => b[0] >= from), `${root} ${size}m`);
+      assert.ok(!r.guard.bad);
+    }
+  }
+});
+
+test("a few minutes missing among the second candles come from finer ones, and a minute nobody traded in stays empty", async () => {
+  const now = at("2026-12-31T12:07");
+  const quiet = ny("2026-12-31T05:12");
+  const m = market({ quiet: (t) => t >= quiet && t < quiet + 60 });
+  const gone = ["2026-12-30T21:14", "2026-12-31T02:03", "2026-12-31T02:04", "2026-12-31T08:31", "2026-12-31T09:30", "2026-12-31T10:47", "2026-12-31T11:58"].map(ny);
+  const nt = addon(m, now, (f, rows) => (f.type === "minute" ? newYearsEve()("minute", f.size / 60, rows) : f.key.endsWith("second 60") ? rows.filter((r) => !gone.includes(r[0])) : rows));
+  const guard = candleGuard({ now, settle: null, ...mem() });
+  for (let k = 0; k < 4; k++) {
+    const r = await nt.look(guard, "GC", "minute", 1, 1000);
+    const want = plain(m.rows("minute", 1, 1000, now() / 1000), 60);
+    assert.deepEqual(plain(r.bars, 60).map((b) => [b.time, b.high, b.low]), want.map((b) => [b.time, b.high, b.low]), `look ${k + 1}`);
+    now.add(25);
+  }
+  assert.ok(nt.loads("GC second 60") <= 3);
 });
 
 // ---------- with the server's own code: the demo bridge showing the fault ----------

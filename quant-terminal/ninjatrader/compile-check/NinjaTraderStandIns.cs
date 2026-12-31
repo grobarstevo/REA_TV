@@ -22,7 +22,12 @@ namespace NinjaTrader.Cbi
 	public enum Operation { Add, Remove, Update }
 	public class CustomOrder { }
 
-	public class Connection { public ConnectionStatus Status { get { return ConnectionStatus.Disconnected; } } }
+	public class ConnectionStatusEventArgs : EventArgs { public Connection Connection { get { return null; } } public ConnectionStatus Status { get { return ConnectionStatus.Disconnected; } } }
+	public class Connection
+	{
+		public ConnectionStatus Status { get { return ConnectionStatus.Disconnected; } }
+		public static event EventHandler<ConnectionStatusEventArgs> ConnectionStatusUpdate { add { } remove { } }
+	}
 
 	public class MasterInstrument
 	{
