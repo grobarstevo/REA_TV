@@ -14,6 +14,11 @@
 //   they agree               a real spike or a quiet market: the candles stay as they are
 //   they can't be had        what no market can do is left out, the chart says so, and alerts on this
 //                            market wait ("bad")
+//   they don't go back far   what they have is used, the chart says some are missing ("short"), and
+//                            alerts wait until enough right candles follow the gap
+//
+// Once a wrong stretch is over, its sessions are kept as minute candles (data/candle-repairs.json),
+// so that day stays right for good, without asking again.
 //
 // It runs on the computer whose NinjaTrader is asked (lib/feeds.js), so the cloud copy and the
 // laptop get the repaired candles too, and no more of them than before.
@@ -26,6 +31,7 @@ const DAY = 86400;
 const SLACK = 90; // seconds a clock may be off before a candle counts as in the future
 const REACH = 3 * DAY; // how far back something odd is looked into: second history is slow to load
 const KNOWN_REACH = 14 * DAY; // ...and for a stretch already found wrong once
+const ENOUGH = 100; // right candles after a gap before alerts count on them
 const COUNTS = [10, 20, 40, 60, 120, 300]; // second candles asked for at a time, then by the thousand
 
 // NinjaTrader's rows ([time, open, high, low, close, volume]) as candles on the chart's grid. A
@@ -144,9 +150,10 @@ export function build(seconds, step, from) {
 
 // Where NinjaTrader's candles say something else than the ones built from seconds: { from, to }, the
 // times of the first and the last of them, or null when they agree.
-function differ(theirs, made, { step, now, usual }) {
+// `strict`: for a market caught with wrong candles, where a few ticks are all that may differ.
+function differ(theirs, made, { step, now, usual, strict = false }) {
   const at = new Map(theirs.map((b) => [b.time, b]));
-  const by = step ? usual.far * 0.4 : usual.price * 0.0005;
+  const by = step ? (strict ? Math.min(usual.far * 0.4, usual.price * 0.0003) : usual.far * 0.4) : usual.price * 0.0005;
   const newest = theirs.at(-1)?.time ?? -Infinity;
   const isWrong = (m) => {
     if (!traded(m)) return false;
@@ -171,8 +178,10 @@ function differ(theirs, made, { step, now, usual }) {
 //   { ok: true }               nothing wrong
 //   { fixed: n, from, why }    n candles from `from` on rebuilt
 //   { bad: true, from, why }   wrong, and they couldn't be rebuilt: impossible ones left out
+// `short: true` on a fixed or bad one: candles are missing, further back than the seconds go.
 const FILE = "candle-faults";
-export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUARD_WAIT_MS) || 10000, load = () => store.read(FILE, {}), save = (x) => store.write(FILE, x) } = {}) {
+const KEPT = "candle-repairs";
+export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUARD_WAIT_MS) || 10000, load = () => store.read(FILE, {}), save = (x) => store.write(FILE, x), loadKept = () => store.read(KEPT, {}), saveKept = (x) => store.write(KEPT, x) } = {}) {
   const fine = new Map(); // what the second candles agreed with -> until when it isn't asked again
   const trades = new Map(); // market -> its last trade, kept for a second
   const state = new Map(); // market -> what's wrong with it now, for the status and the notes
@@ -206,6 +215,84 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
     } catch {
       /* kept in memory */
     }
+  }
+
+  // ---------- stretches repaired for good ----------
+  // "NQ|plain" -> [{ from, to (the wrong stretch), rows: its sessions' minute candles }]
+  let repairs = null;
+  const kept = new Map(); // the same, built at a chart's size
+  const triedAt = new Map(); // when keeping one was last tried
+  const repairsOf = (id) => {
+    if (!repairs) {
+      try {
+        repairs = loadKept() || {};
+      } catch {
+        repairs = {};
+      }
+    }
+    return Array.isArray(repairs[id]) ? repairs[id] : [];
+  };
+  function builtAt(id, r, step) {
+    const k = `${id}|${r.from}|${r.to}|${step}`;
+    if (!kept.has(k)) {
+      if (kept.size > 200) kept.clear();
+      const rows = r.rows.map(([time, open, high, low, close, volume]) => ({ time, open, high, low, close, volume }));
+      kept.set(k, build(rows, step, step ? bucketStart(r.from, `${step}s`, CME) : tradingDate(r.from)).filter((b) => (step ? b.time : sessionOfDate(b.time)) < r.to));
+    }
+    return kept.get(k);
+  }
+  // The candles with the kept stretches put in, or null when none of them is on this chart.
+  function withKept(bars, id, step, usual) {
+    let out = null;
+    for (const r of repairsOf(id)) {
+      const made = builtAt(id, r, step);
+      if (!made.length) continue;
+      const [a, z] = [made[0].time, step ? r.to : made.at(-1).time + 1];
+      const list = out || bars;
+      // only a day's candle that's off is put right: its close can be the settlement price
+      if (!step) {
+        const at = new Map(made.map((m) => [m.time, m]));
+        const wrong = list.filter((b) => at.has(b.time) && differ([b], [at.get(b.time)], { step, now: Infinity, usual }));
+        if (wrong.length) out = list.map((b) => (wrong.includes(b) ? at.get(b.time) : b));
+        continue;
+      }
+      if (list.at(-1).time < a || list[0].time >= z) continue;
+      const first = list[0].time;
+      out = [...list.filter((b) => b.time < a), ...made.filter((m) => m.time >= first), ...list.filter((b) => b.time >= z)];
+    }
+    return out;
+  }
+  // Once the session a wrong stretch ended in has closed: its sessions, from the second candles, for
+  // good (not sooner: a 4-hour candle would be kept half made). The days before it too, when the
+  // second candles have them: a market caught once has had other wrong ones just before.
+  function keep(id, key, target, merge, ask, t, f) {
+    const mark = `${id}|${f[0]}`;
+    if (t < sessionStart(f[1], CME) + 23 * 3600 + 300 || t - (triedAt.get(mark) || 0) < 600) return;
+    triedAt.set(mark, t);
+    const since = sessionStart(Math.min(f[0], f[1] - REACH), CME);
+    secondsFrom(key, target, 60, since, t, merge, ask)
+      .then((seconds) => {
+        const until = sessionStart(f[1], CME) + DAY;
+        // nothing is kept that has a hole in it, or that ends before the stretch does
+        const all = seconds && covers(seconds, since, f[1], id);
+        if (!all && !(seconds && covers(seconds, f[0], f[1], id))) return;
+        const from = all ? since : f[0];
+        const rows = seconds.filter((b) => b.time >= since && b.time < until && b.time + 60 <= t).map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
+        repairs[id] = [...repairsOf(id).filter((r) => r.to < from || r.from > f[1]), { from, to: f[1], rows }].slice(-10);
+        saveKept(repairs);
+      })
+      .catch(() => {});
+  }
+  // Do these candles run through a stretch, with no hole in it while the market was open?
+  function covers(list, from, to, id) {
+    const symbol = `CME:${id.split("|")[0].split(" ")[0]}1!`;
+    if (!list.length) return false;
+    let end = from;
+    for (const b of [...list.filter((x) => x.time + 60 > from && x.time < to), { time: to }]) {
+      if (b.time - end >= 900 && openSeconds(symbol, end, b.time, 900) >= 900) return false;
+      end = Math.max(end, b.time + 60);
+    }
+    return true;
   }
 
   async function lastTrade(key, target, ask) {
@@ -259,9 +346,19 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
     const size = `${type}${step}`;
     const symbol = `CME:${root}1!`;
     const t = Math.floor(now() / 1000);
-    const bars = candlesOf(answer.bars, step);
+    let bars = candlesOf(answer.bars, step);
     if (!bars.length) return answer;
-    const known = faultsOf(key).filter((f) => t - f[1] < KNOWN_REACH);
+    const id = `${key}|${params.merge || ""}`;
+    const isKept = (f) => repairsOf(id).some((r) => r.from <= f[0] && r.to >= f[1]);
+    const known = faultsOf(key).filter((f) => t - f[1] < KNOWN_REACH && !isKept(f));
+    if (type !== "second") {
+      const right = withKept(bars, id, step, usualOf(bars, step));
+      if (right) {
+        bars = right.slice(-(Number(params.count) || 500));
+        answer = { ...answer, bars: bars.map((b) => rowOf(b, step)) };
+      }
+      for (const f of known) keep(id, key, target, params.merge, ask, t, f);
+    }
     const last = step && quote ? await lastTrade(key, target, ask) : null;
     const reach = (time) => (known.some((f) => time >= f[0] - DAY && time <= f[1] + DAY) ? t - KNOWN_REACH : t - REACH);
     const memo = (s) => `${key}|${size}|${s.why}|${s.from}`;
@@ -291,6 +388,11 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
     // empty candles right before it belong to it
     let from = list[0].from;
     for (let i = bars.findIndex((b) => b.time >= from) - 1; i >= 0 && !traded(bars[i]); i--) from = bars[i].time;
+    // A market caught with wrong candles can't be taken at its word: all of its last days on this
+    // chart are held against the second candles, not only what looks odd. (On 31 December 2026 NQ also
+    // had a spike of 110 points from two evenings before, and ES a few candles missing here and there.)
+    const caught = type === "minute" && list.some((s) => s.sure);
+    if (caught) from = Math.min(from, Math.max(bars[0].time, bucketStart(t - REACH, `${step}s`, CME)));
     const asked = Number(params.count) || 500;
     // where the stretch starts on the clock: with nothing right before it, as far back as was asked
     const back = bucketStart(t - asked * step, `${step}s`, CME);
@@ -299,7 +401,7 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
     const seconds = type === "second" ? null : await secondsFrom(key, target, base, since, t, params.merge, ask, (asked + 1) * (step / base));
     const made = seconds ? build(seconds, step, bucketStart(since, `${step}s`, CME)) : [];
     if (made.length) {
-      const wrong = differ(bars.filter((b) => b.time >= made[0].time), made, { step, now: t, usual });
+      const wrong = differ(bars.filter((b) => b.time >= made[0].time), made, { step, now: t, usual, strict: caught });
       if (wrong == null) {
         // a real move, or a quiet market. Candles long closed aren't looked into again today.
         if (fine.size > 1000) fine.clear();
@@ -309,9 +411,23 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
       // before the first wrong one, NinjaTrader's own; from it on, the rebuilt ones, and its own
       // only where the seconds have nothing and it isn't in a wrong stretch or later than now
       const mine = new Set(made.map((b) => b.time));
-      const out = [...bars.filter((b) => b.time < wrong.from || (!mine.has(b.time) && b.time <= t && possible(b) && ![...known, [wrong.from, wrong.to]].some((f) => b.time >= f[0] && b.time <= f[1]))), ...made.filter((b) => b.time >= wrong.from)].sort((x, y) => x.time - y.time);
-      remember(key, wrong.from, wrong.to + step);
-      return trouble({ fixed: out.filter((b) => !b.row).length, from: wrong.from, why: list[0].why }, out.slice(-asked));
+      const start = made[0].time;
+      const within = (b, list) => list.some((f) => b.time >= f[0] && b.time <= f[1]);
+      const out = [
+        // (further back than the seconds go, what looked off can't be put right: it's left out)
+        ...bars.filter((b) => (b.time < start ? b.time < from || (possible(b) && !within(b, known) && !list.some((s) => s.from === b.time)) : b.time < wrong.from)),
+        ...bars.filter((b) => b.time >= start && b.time >= wrong.from && !mine.has(b.time) && b.time <= t && possible(b) && !within(b, [...known, [wrong.from, wrong.to]])),
+        ...made.filter((b) => b.time >= wrong.from),
+      ]
+        .sort((x, y) => x.time - y.time)
+        .slice(-asked);
+      // a hole right before the first second candle, while the market was open
+      const i = out.findIndex((b) => b.time >= start) - 1;
+      const hole = i >= 0 ? out[i].time + step : null;
+      const short = hole != null && start - hole >= Math.max(3 * step, 900) && openSeconds(symbol, hole, start, 900) >= 900;
+      remember(key, short ? hole : wrong.from, wrong.to + step);
+      const enough = out.length - 1 - i >= ENOUGH;
+      return trouble({ fixed: out.filter((b) => !b.row).length, from: short ? hole : wrong.from, why: list[0].why, ...(short ? { short: true, ...(enough ? {} : { bad: true }) } : {}) }, out);
     }
     const sure = list.find((s) => s.sure);
     // odd, but a market can do that, and nothing says it didn't
@@ -329,9 +445,9 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
       if (ahead) odd.add(today);
       const dates = [...odd].filter((d) => d > t - KNOWN_REACH && d <= today).sort((x, y) => x - y);
       if (!dates.length && !ahead) return ok();
-      const id = (d) => `${key}|${d}`;
+      const on = (d) => `${key}|${d}`;
       const at = new Map(bars.map((b) => [b.time, b]));
-      const open = dates.filter((d) => !(checked.get(id(d))?.until > now()));
+      const open = dates.filter((d) => !(checked.get(on(d))?.until > now()));
       if (open.length) {
         if (checked.size > 500) checked.clear();
         const seconds = await secondsFrom(key, target, 300, sessionOfDate(open[0]), t, params.merge, ask);
@@ -339,13 +455,13 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
           if (!open.includes(m.time)) continue;
           const b = at.get(m.time);
           // one that agrees keeps its own numbers (its close can be the settlement price)
-          checked.set(id(m.time), { bar: b && differ([b], [m], { step, now: t, usual }) == null ? null : m, until: now() + (m.time < today ? 12 * 3600e3 : 0) });
+          checked.set(on(m.time), { bar: b && differ([b], [m], { step, now: t, usual }) == null ? null : m, until: now() + (m.time < today ? 12 * 3600e3 : 0) });
         }
       }
       const out = bars.filter((b) => b.time <= newest);
       let fixed = 0;
       for (const d of dates) {
-        const m = checked.get(id(d))?.bar;
+        const m = checked.get(on(d))?.bar;
         if (!m) continue;
         const i = out.findIndex((b) => b.time >= d);
         if (i < 0) out.push(m);
@@ -353,7 +469,7 @@ export function candleGuard({ now = Date.now, waitMs = Number(process.env.QT_GUA
         else out.splice(i, 0, m);
         fixed++;
       }
-      const sure = list.find((s) => s.sure && s.why !== "future" && !checked.get(id(s.from))?.bar);
+      const sure = list.find((s) => s.sure && s.why !== "future" && !checked.get(on(s.from))?.bar);
       if (sure) return trouble({ bad: true, from: sessionOfDate(sure.from), why: sure.why }, out.filter(possible));
       return fixed || ahead ? trouble({ fixed: fixed || 1, from: sessionOfDate(dates[0] ?? today), why: list[0]?.why || "day" }, out) : ok();
     }

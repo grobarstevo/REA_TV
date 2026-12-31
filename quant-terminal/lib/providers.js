@@ -26,6 +26,7 @@ import {
   MAX_BARS,
 } from "../public/lib/series.js";
 import * as feeds from "./feeds.js";
+import { saw } from "./markethours.js";
 import { BAR_ANCHORS, SESSIONS, offsetIn, sessionStart } from "../public/lib/sessions.js";
 import * as imports from "./imports.js";
 import { parseContract } from "../public/lib/contracts.js";
@@ -1210,6 +1211,7 @@ function fixture(name) {
 
 // What a chart says when the candles NinjaTrader sent were wrong.
 const GUARD_FIXED = "Some of the candles that came through the NinjaTrader bridge were wrong, so this chart rebuilt them from NinjaTrader's second-by-second prices. Your alerts use the rebuilt ones too.";
+const GUARD_SHORT = "Some of the candles that came through the NinjaTrader bridge were wrong. The newest ones are rebuilt from NinjaTrader's second-by-second prices, but those don't go back far enough for all of them, so this chart has a gap.";
 const GUARD_BAD = "Some of the candles that came through the NinjaTrader bridge are wrong and can't be rebuilt right now. The impossible ones are left out, and your alerts on this market wait until they're right. It keeps trying by itself.";
 
 async function tryChain(chain) {
@@ -1441,10 +1443,13 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
           : `Live from your NinjaTrader connection${c ? `, contract ${c.name}` : ""}. For your own screen only.`,
       );
     }
+    // that this market is looked at, and when it last traded (lib/markethours.js)
+    saw(sym.id, isIntraday(tf) ? res.candles.at(-1)?.time : 0);
     // the candle guard's word on them (lib/candleguard.js)
     const guard = res.candles.guard || null;
-    if (guard?.fixed) notes.unshift(GUARD_FIXED);
-    if (guard?.bad) notes.unshift(GUARD_BAD);
+    if (guard?.short) notes.unshift(`${GUARD_SHORT}${guard.bad ? " Your alerts on it wait until enough right candles follow the gap." : ""}`);
+    else if (guard?.bad) notes.unshift(GUARD_BAD);
+    else if (guard?.fixed) notes.unshift(GUARD_FIXED);
     if (sym.exchange === "CME" && res.provider.startsWith("Polygon "))
       notes.push(
         `Front contract ${res.provider.slice(8)} from your Polygon key, not joined to older contracts. Whether it's live depends on your Polygon futures plan.`,

@@ -113,6 +113,7 @@ export const BAR_ANCHORS = {
 };
 
 // The anchor for a chart symbol ("CME:NQ1!", "FX:EURUSD", "US:TSLA"), or null for midnight UTC.
+// (Which holidays end its last candle early: hoursOf, and barEnd's `market`.)
 export function anchorOf(symbol) {
   const s = String(symbol || "");
   if (sessionOf(s) === "cme") return BAR_ANCHORS.cme;
@@ -157,93 +158,151 @@ export function sessionStart(t, anchor) {
 
 // When a bar that opened at `time` closes: `seconds` later, or at the session's close if that comes
 // first (CME's 2pm New York 4-hour candle closes at 5pm). Bars of a day or more aren't cut.
-export function barEnd(time, seconds, anchor) {
+// `market` (hoursOf a symbol): that market's holidays count too, so the last candle of an early
+// close ends when trading does (1pm New York on Martin Luther King Day for NQ).
+export function barEnd(time, seconds, anchor, market = null) {
   const end = time + seconds;
   if (!anchor || anchor.close == null || seconds >= 86400) return end;
   const s = sessionStart(time, anchor);
-  const close = s + ((((anchor.close - anchor.start) % 86400) + 86400) % 86400 || 86400);
+  let close = s + ((((anchor.close - anchor.start) % 86400) + 86400) % 86400 || 86400);
+  const early = market && close > time ? earlyClose(market, close) : null;
+  if (early != null && early > time) close = early;
   return close > time ? Math.min(end, close) : end;
 }
 
 // ---------- market hours and status ----------
-// CME Group Futures (NQ, ES, YM, RTY, CL, GC, etc.):
-//   Sunday 6:00 PM ET to Friday 5:00 PM ET.
-//   Daily maintenance break: Mon-Thu 5:00 PM to 6:00 PM ET.
-//   Weekend closure: Friday 5:00 PM ET to Sunday 6:00 PM ET.
-// US Equities (Stocks, ETFs):
-//   RTH: Monday - Friday 9:30 AM to 4:00 PM ET.
-//   23/5 Extended Trading (updated Dec 6, 2026 NYSE Arca / Nasdaq overnight session):
-//     Sunday 9:00 PM ET to Friday 8:00 PM ET.
-//     Daily break: Mon-Thu 8:00 PM to 9:00 PM ET.
-//     Weekend closure: Friday 8:00 PM ET to Sunday 9:00 PM ET.
-// Forex & Spot Metals:
-//   Sunday 5:00 PM ET to Friday 5:00 PM ET.
-//   Weekend closure: Friday 5:00 PM ET to Sunday 5:00 PM ET.
-// Crypto:
-//   24/7/365, always open.
+// All New York time. A trading day is named by the date it ends on, and holidays shut whole days:
+//   CME futures: 6pm the evening before to 5pm, Monday to Friday (Sunday evening to Friday
+//     afternoon). Some holidays stop them early, others shut them (cmeClose below).
+//   CME's Bitcoin, Ether and other crypto futures: day and night since 29 May 2026, but for two
+//     minutes at 5pm and from 3 to 5am on Saturday. No holidays.
+//   US stocks: 9:30am to 4pm; with the early, late and overnight sessions, 9pm the evening before to
+//     8pm (NYSE Arca and Nasdaq, since 6 December 2026). NYSE's holidays and 1pm closes (usDay).
+//   Forex: 5pm the evening before to 5pm; shut on Christmas and New Year's Day.
+//   Gold and silver against the dollar: the metals futures' hours.
+//   Crypto: always.
+//
+// Three things can say when a market is open, the later ones over the earlier:
+//   1. the rules here, for any year;
+//   2. NYSE's own published calendar, read once a day (lib/markethours.js);
+//   3. the trades themselves: a market that trades is open whatever a calendar says, and one where
+//      trading stopped is shut, for a day of mourning, an outage or hours CME changed late.
+// 2 and 3 come from the server through setHours().
+const DAY = 86400;
+const MIN5PM = 17 * 60, MIN6PM = 18 * 60;
+let known = { us: null, live: {} };
+const closes = new Map(); // dayClose's answers, each worked out once
+//   us    { years, closed, early }: NYSE's calendar for those years, dates as "2027-11-26"
+//   live  { "cme:index": { open, since, to } }: what the trades there say, from `since` until the
+//         calendar changes next anyway (seconds)
+export function setHours(h) {
+  known = { us: h?.us?.years?.length ? h.us : null, live: h?.live || {} };
+  closes.clear();
+}
 
-export function isMarketOpen(symbol, at = Date.now(), { extended = true } = {}) {
+// Which hours a symbol keeps: "cme:index", "cme:metals", "cme:fx", "cme:rates", "cme:crypto", "us",
+// "fx", or null for a market that never shuts.
+export function hoursOf(symbol) {
   const s = String(symbol || "").toUpperCase();
-  if (/^(BINANCE|COINBASE|KRAKEN|BYBIT|CRYPTO):/.test(s) || /^(BTC|ETH|SOL)/.test(s)) return true;
+  if (sessionOf(symbol) === "cme" || s.includes("CME:")) return `cme:${cmeGroup(symbol)}`;
+  if (/^(BINANCE|COINBASE|KRAKEN|BYBIT|CRYPTO):/.test(s) || /^(BTC|ETH|SOL)/.test(s)) return null;
+  if (/^(FX|OANDA):X(AU|AG|PT|PD)/.test(s)) return "cme:metals";
+  if (/^(FX|OANDA):/.test(s)) return "fx";
+  if (/^US:/.test(s) || (!s.includes(":") && /^[A-Z]{1,5}$/.test(s))) return "us";
+  return null;
+}
 
-  const d = typeof at === "number" ? (at > 1e11 ? new Date(at) : new Date(at * 1000)) : new Date(at);
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York",
-      weekday: "short",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "numeric",
-      minute: "numeric",
-      hourCycle: "h23",
-    }).formatToParts(d).map((p) => [p.type, p.value]),
-  );
-  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
-  const mins = Number(parts.hour) * 60 + Number(parts.minute);
+// A date as days since 1970, and back.
+const dateOf = (day) => {
+  const d = new Date(day * DAY * 1000);
+  return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+};
+const weekdayOf = (day) => (((day + 4) % 7) + 7) % 7; // 1970-01-01 was a Thursday
+const isWeekday = (day) => weekdayOf(day) >= 1 && weekdayOf(day) <= 5;
 
-  // CME Futures
-  if (sessionOf(symbol) === "cme" || s.startsWith("CME:") || s.includes("CME:")) {
-    if (day === 6) return false; // Saturday
-    if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
-    if (day === 0 && mins < 18 * 60) return false; // Sunday before 6:00 PM ET
-    if (day >= 1 && day <= 4 && mins >= 17 * 60 && mins < 18 * 60) return false; // Mon-Thu 5:00-6:00 PM ET break
-    if (isCmeHolidayHalt(Number(parts.year), Number(parts.month), Number(parts.day), mins, cmeGroup(symbol))) return false;
-    return true;
+// Minutes after midnight New York when a market's trading day ends, or null when it's shut all day.
+function dayClose(market, day, extended = true) {
+  const k = `${market}|${day}|${extended ? 1 : 0}`;
+  let mins = closes.get(k);
+  if (mins === undefined) {
+    if (closes.size > 5000) closes.clear();
+    closes.set(k, (mins = workOutClose(market, day, extended)));
   }
-
-  // Forex & Metals
-  if (/^(FX|OANDA):/.test(s)) {
-    if (day === 6) return false; // Saturday
-    if (day === 5 && mins >= 17 * 60) return false; // Friday after 5:00 PM ET
-    if (day === 0 && mins < 17 * 60) return false; // Sunday before 5:00 PM ET
-    return true;
+  return mins;
+}
+function workOutClose(market, day, extended) {
+  if (!isWeekday(day)) return null;
+  const [y, m, d] = dateOf(day);
+  if (market === "us") {
+    const u = usDay(y, m, d);
+    return u.closed ? null : extended ? (u.early ? MIN5PM : 20 * 60) : u.early ? 13 * 60 : 16 * 60;
   }
+  if (market === "fx") return (m === 12 && d === 25) || (m === 1 && d === 1) ? null : MIN5PM;
+  return cmeClose(y, m, d, market.slice(4));
+}
 
-  // US Equities
-  if (/^US:/.test(s) || (!s.includes(":") && /^[A-Z]{1,5}$/.test(s))) {
-    if (extended) {
-      // 23/5 overnight session (effective Dec 6, 2026 NYSE Arca / Nasdaq)
-      if (day === 6) return false; // Saturday
-      if (day === 5 && mins >= 20 * 60) return false; // Friday after 8:00 PM ET
-      if (day === 0 && mins < 21 * 60) return false; // Sunday before 9:00 PM ET
-      if (day >= 1 && day <= 4 && mins >= 20 * 60 && mins < 21 * 60) return false; // Mon-Thu 8:00-9:00 PM ET break
-      return true;
-    } else {
-      if (day === 0 || day === 6) return false;
-      return mins >= 9 * 60 + 30 && mins < 16 * 60;
-    }
+// Open by the calendar at New York day `day` and minute `mins`.
+function openByCalendar(market, day, mins, extended) {
+  if (market === "cme:crypto") {
+    const w = weekdayOf(day);
+    return !(w === 6 && mins >= 180 && mins < 300) && !(w >= 1 && w <= 5 && mins >= MIN5PM && mins < MIN5PM + 2);
   }
+  if (market === "us" && !extended) {
+    const close = dayClose("us", day, false);
+    return close != null && mins >= 9 * 60 + 30 && mins < close;
+  }
+  const from = market === "us" ? 21 * 60 : market === "fx" ? MIN5PM : MIN6PM; // when the next trading day starts
+  if (mins >= from) return dayClose(market, day + 1) != null;
+  const close = dayClose(market, day);
+  return close != null && mins < close;
+}
 
-  return true;
+const secondsOf = (at) => {
+  const t = at instanceof Date ? at.getTime() : typeof at === "string" ? Date.parse(at) : Number(at);
+  return t > 1e11 ? Math.floor(t / 1000) : Math.floor(t);
+};
+// extended: false counts only US stocks' 9:30am to 4pm session. calendar: true leaves out what the
+// trades say right now.
+export function isMarketOpen(symbol, at = Date.now(), { extended = true, calendar = false } = {}) {
+  const market = hoursOf(symbol);
+  if (!market) return true;
+  const t = secondsOf(at);
+  const seen = calendar ? null : known.live[market];
+  if (seen && t >= seen.since && t < seen.to) return seen.open;
+  const ny = t + nyOffsetSeconds(t);
+  const day = Math.floor(ny / DAY);
+  return openByCalendar(market, day, Math.floor((ny - day * DAY) / 60), extended);
+}
+
+// When trading stopped although the calendar has the market open (seconds), or null.
+export function stoppedSince(symbol, at = Date.now()) {
+  const seen = known.live[hoursOf(symbol)];
+  const t = secondsOf(at);
+  return seen && !seen.open && t >= seen.since && t < seen.to ? seen.since : null;
+}
+
+// The early end of the trading day that would normally end at `close`, or null on an ordinary day.
+function earlyClose(market, close) {
+  const ny = close + nyOffsetSeconds(close);
+  const day = Math.floor((ny - 1) / DAY);
+  const mins = dayClose(market, day, false);
+  if (mins == null) return null;
+  const at = day * DAY + mins * 60 - nyOffsetSeconds(close);
+  return at < close ? at : null;
 }
 
 // When a closed market opens again (ms), or null while it's open (or more than 8 days away).
-// Markets open on the quarter hour, so it steps 15 minutes at a time.
+// Markets open on the quarter hour, so it steps 15 minutes at a time. While trading is stopped
+// against the calendar, it's the next time a trading day starts.
 export function nextOpen(symbol, at = Date.now()) {
   if (isMarketOpen(symbol, at)) return null;
   const Q = 15 * 60000;
-  for (let t = Math.ceil((at + 1) / Q) * Q, end = at + 8 * 86400e3; t <= end; t += Q) if (isMarketOpen(symbol, t)) return t;
+  let shut = !isMarketOpen(symbol, at, { calendar: true });
+  for (let t = Math.ceil((at + 1) / Q) * Q, end = at + 8 * 86400e3; t <= end; t += Q) {
+    const open = isMarketOpen(symbol, t, { calendar: true });
+    if (open && shut) return t;
+    shut ||= !open;
+  }
   return null;
 }
 
@@ -254,40 +313,59 @@ export function marketStatus(symbol, at = Date.now()) {
 
 // ---------- CME holidays ----------
 // Which hours a CME market keeps on a holiday: stock indexes stop first, metals and energy later,
-// currencies run on.
+// currencies run on, crypto never stops.
 const METALS_ENERGY = /^(M?GC|SI|SIL|M?HG|PL|PA|QO|QI|M?CL|QM|M?NG|QG|RB|HO|BZ)$/;
 const CURRENCIES = /^(6[A-Z]|M6[A-Z]|E7|J7|MCD|MJY|MSF)$/;
 const RATES = /^(Z[BNFTQ]|UB|TN|SR[13]|2YY|5YY|10Y|30Y)$/;
+const CRYPTO = /^(BTC|MBT|BFF|QBTC|ETH|MET|QETH|SOL|MSL|XRP|MXP)$/;
 export function cmeGroup(symbol) {
   const t = String(symbol || "").toUpperCase().split(":").pop();
   const root = /^([A-Z0-9]+?)(?:[12]!|[FGHJKMNQUVXZ]20\d{2})$/.exec(t)?.[1] || t;
-  return METALS_ENERGY.test(root) ? "metals" : CURRENCIES.test(root) ? "fx" : RATES.test(root) ? "rates" : "index";
+  return METALS_ENERGY.test(root) ? "metals" : CURRENCIES.test(root) ? "fx" : RATES.test(root) ? "rates" : CRYPTO.test(root) ? "crypto" : "index";
 }
 
-// Whether CME is shut for a holiday at a New York date and time (minutes after midnight).
+// When a CME trading day ends (minutes after midnight New York), or null when it's shut all day,
+// from 5 PM the evening before.
 //
 // Read on CME's own calendar (cmegroup.com/trading-hours) on 23 Dec 2026: Christmas 2026, New
 // Year's 2027 (nothing on the evening of 31 December), Martin Luther King Day 2027 with its later stop
 // for metals and energy, Good Friday 2027 shut from Thursday 5 PM, Christmas 2027 kept on Friday the
 // 24th, and 31 December 2027 open. The other days follow a published copy of CME's 2027 calendar
-// that agrees with CME on all of those. CME settles each holiday's hours about two weeks before it.
-export function isCmeHolidayHalt(year, month, date, mins, group = "index") {
+// that agrees with CME on all of those (looked at again on 31 Dec 2026, with two more). CME settles
+// each holiday's hours about two weeks before it; when they differ from these, the trades show it.
+export function cmeClose(year, month, date, group = "index") {
+  if (group === "crypto") return MIN5PM;
   const day = new Date(Date.UTC(year, month - 1, date));
-  const next = new Date(day.getTime() + 86400e3);
-  const SIX = 18 * 60;
-  // Shut for the whole trading day, which starts at 6 PM the evening before.
-  if (cmeClosedDay(day) && mins < SIX) return true;
-  if (cmeClosedDay(next) && mins >= 17 * 60) return true;
-  if (mins >= SIX) return false; // the evening belongs to the next trading day
+  if (cmeClosedDay(day)) return null;
   const weekday = day.getUTCDay();
-  const at = (index, metals, fx = metals, rates = index) => mins >= { index, metals, fx, rates }[group];
+  const at = (index, metals, fx = metals, rates = index) => ({ index, metals, fx, rates })[group];
   // Days that stop early and open again at 6 PM
-  if (cmeEarlyStop(day)) return weekday === 5 ? mins >= 13 * 60 : at(13 * 60, 14 * 60 + 30, 17 * 60);
+  if (cmeEarlyStop(day)) return weekday === 5 ? 13 * 60 : at(13 * 60, 14 * 60 + 30, MIN5PM);
   // The days beside a holiday that end early
   if (month === 12 && date === 24 && weekday >= 1 && weekday <= 4) return at(13 * 60 + 15, 13 * 60 + 45);
   if (month === 11 && isNthWeekday(year, 11, 4, 4, date - 1)) return at(13 * 60 + 15, 14 * 60 + 45); // (metals: some say 1:45; the later one keeps alerts going)
-  if (month === 7 && date === 3 && weekday >= 1 && weekday <= 4) return at(13 * 60 + 15, 17 * 60);
-  return false;
+  if (month === 7 && date === 3 && weekday >= 1 && weekday <= 4) return at(13 * 60 + 15, MIN5PM);
+  return MIN5PM;
+}
+
+// ---------- US stock holidays ----------
+// NYSE's and Nasdaq's days, checked against NYSE's own calendar for 2027, 2028 and 2029 on 31 Dec
+// 2026: { closed: true }, { early: true } (the 1pm closes, when the late session ends at 5pm), or
+// {}. NYSE's calendar as last read takes over for the years it covers, with any day added since.
+export function usDay(y, m, d) {
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (known.us?.years.includes(y)) {
+    const iso = day.toISOString().slice(0, 10);
+    return known.us.closed.includes(iso) ? { closed: true } : known.us.early.includes(iso) ? { early: true } : {};
+  }
+  return usDayByRule(y, m, d);
+}
+export function usDayByRule(y, m, d) {
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (cmeClosedDay(day) || cmeEarlyStop(day)) return { closed: true };
+  const w = day.getUTCDay();
+  const early = (m === 7 && d === 3 && w >= 1 && w <= 4) || (m === 12 && d === 24 && w >= 1 && w <= 4) || (m === 11 && isNthWeekday(y, 11, 4, 4, d - 1));
+  return early ? { early: true } : {};
 }
 // The day a holiday on this date is kept: Saturday's on the Friday before, Sunday's on the Monday after.
 const keptOn = (day, month, date) => {

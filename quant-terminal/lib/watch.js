@@ -13,7 +13,7 @@
 // PC says in its ping whether prices are live and whether it has told you, and before the PC tells
 // you it asks the cloud copy whether it already did (lib/peer.js). The laptop never sends any.
 import * as store from "./store.js";
-import { isMarketOpen } from "../public/lib/sessions.js";
+import { isMarketOpen, stoppedSince } from "../public/lib/sessions.js";
 import { keyEvents, newsSettings, dueWarning } from "../public/lib/news.js";
 import { nyTime } from "./autoupdate.js";
 
@@ -58,7 +58,7 @@ const mins = (ms) => {
 };
 const STOPPED = {
   closed: "NinjaTrader isn't answering on your PC. Open it and log in to your data.",
-  noPrices: "NinjaTrader is open, but no new NQ price is coming in. Check its data connection.",
+  noPrices: "NinjaTrader is open, but no new NQ price is coming in. Check its data connection. If the market itself has stopped, you get a message here about 40 minutes after.",
   pcOff: "Your PC isn't answering (off, asleep or offline). Alerts carry on from the cloud copy.",
 };
 
@@ -67,7 +67,7 @@ const STOPPED = {
 //   feed()        feedNow() on this copy
 //   pc()          on the cloud copy: { up, feed: { live, told } | null } from the PC's ping
 //   other()       on the PC: the cloud copy's own { told } (null when it doesn't answer)
-export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!", now()), hours = () => alarmHours(alarmSetting(), now()), role = () => null, feed, pc = async () => ({ up: false, feed: null }), other = async () => null, tell = async () => {} }) {
+export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!", now()), stopped = () => stoppedSince("CME:NQ1!", now()), hours = () => alarmHours(alarmSetting(), now()), role = () => null, feed, pc = async () => ({ up: false, feed: null }), other = async () => null, tell = async () => {} }) {
   const load = () => ({ lastLive: 0, downSince: 0, told: null, ...(store.read(FILE, {}) || {}) });
   let st = load();
   let written = JSON.stringify(st);
@@ -102,8 +102,17 @@ export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!"
     }
     if (!open()) {
       st.downSince = 0; // prices stand still while futures are closed
+      // It was the market, not your connection (lib/markethours.js)
+      const since = stopped();
+      let said = null;
+      if (since && st.told?.by === "me") {
+        const { mins: m } = nyTime(new Date(since * 1000));
+        said = `NQ has had no trades anywhere since ${((Math.floor(m / 60) + 11) % 12) + 1}:${String(m % 60).padStart(2, "0")} ${m < 720 ? "AM" : "PM"} New York time, so the market itself has stopped, not your connection. Alerts on it wait until it trades again.`;
+        st.told = null;
+        await tell(said, "stopped market").catch(() => {});
+      }
       save();
-      return null;
+      return said;
     }
     if (live === null) return null;
     let said = null;

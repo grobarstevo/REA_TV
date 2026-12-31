@@ -31,6 +31,7 @@ import * as tailscale from "./lib/tailscale.js";
 import * as crash from "./lib/crash.js";
 import * as ntaddon from "./lib/ntaddon.js";
 import * as watch from "./lib/watch.js";
+import * as markethours from "./lib/markethours.js";
 import { tradeKeeper } from "./lib/trades.js";
 import * as orders from "./lib/orders.js";
 import { registerIndicator, INDICATORS, BY_ID, withSession } from "./public/lib/indicators.js";
@@ -648,6 +649,9 @@ async function route(req, res, url, p, q, user) {
     if (p === "/api/depth") return send(res, 200, await data.getDepth(q.symbol, q.levels));
     // a guest's futures are always the delayed ones: the state of your bridge isn't theirs to see
     // build: the version running, so open pages reload themselves after an update (no Ctrl+F5)
+    // holidays, early closes and closures (lib/markethours.js); asked for when the stamp in
+    // /api/bridge changes
+    if (p === "/api/hours") return send(res, 200, markethours.hoursNow());
     if (p === "/api/bridge") {
       const build = (await commitNow())?.short || null;
       // saver: the cloud copy is near Google's free data allowance this month (lib/datameter.js), so
@@ -655,10 +659,10 @@ async function route(req, res, url, p, q, user) {
       const saver = peer.isStandby() ? datameter.status().saver : 0;
       // copy: which Quant Terminal answers, shown as PRI or PUB on the button (lib/peer.js copyName)
       const copy = peer.copyName();
-      if (user?.guest) return send(res, 200, { guest: true, build, copy, ...(saver ? { saver } : {}) });
+      if (user?.guest) return send(res, 200, { guest: true, build, copy, hours: markethours.hoursStamp(), ...(saver ? { saver } : {}) });
       // whether your other computers' NinjaTrader can be asked (checked once a minute)
       const partner = (await peer.peerNinjaTradersChecked(), peer.partnerName());
-      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, number: (await commitNow())?.number || null, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
+      return send(res, 200, { ...(await feeds.ninjaTraderStatus()), standby: peer.isStandby(), build, hours: markethours.hoursStamp(), number: (await commitNow())?.number || null, copy, ...(partner ? { partner } : {}), ...(saver ? { saver } : {}) });
     }
     // ---------- your trades of the day and their replays (lib/trades.js) ----------
     if (p === "/api/trades" || p === "/api/trades/replay" || p === "/api/trades/removed") {
@@ -1499,6 +1503,7 @@ if (isMain) {
   // live data stopping while futures are open, and big news coming up (lib/watch.js)
   let lastNotice = "";
   const notice = (text) => broadcast("notice", { text }, "owner");
+  markethours.startHours({ slow: peer.isStandby });
   feedWatcher = watch.feedWatch({
     role: peer.role,
     feed: () => watch.feedNow({ status: feeds.ninjaTraderStatus, quote: feeds.ninjaTraderQuote }),

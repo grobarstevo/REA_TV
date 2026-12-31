@@ -148,9 +148,10 @@ test("a guest can't reach your files, keys, sync folder, people list, or the cod
   assert.equal((await get("/api/custom", "sam")).status, 200, "they can use your indicators");
   assert.equal((await get("/custom/not-there.js", "sam")).status, 404, "and load their code (this one isn't there)");
   // they don't see your bridge: only that they're a guest, the version running (to reload after
-  // updates), and which copy this is (PRI or PUB on the bridge button)
+  // updates), which copy this is (PRI or PUB on the bridge button), and a stamp for the market hours
   const theirs = await (await get("/api/bridge", "sam")).json();
-  assert.deepEqual(Object.keys(theirs).sort(), ["build", "copy", "guest"], "they don't see your bridge");
+  assert.deepEqual(Object.keys(theirs).sort(), ["build", "copy", "guest", "hours"], "they don't see your bridge");
+  assert.deepEqual(Object.keys(await (await get("/api/hours", "sam")).json()).sort(), ["live", "us"], "when markets are open is for everyone");
   assert.equal(theirs.copy, "pc");
   assert.deepEqual(await (await get("/api/peer/public", "sam")).json(), {}, "nor where your cloud copy is");
   assert.equal((await (await get("/api/health", "sam")).json()).providers, undefined);

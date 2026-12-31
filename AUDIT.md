@@ -38,13 +38,22 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Market hours that follow the real markets, 31 Dec 2026
+
+Version 129 (`lib/markethours.js`, `public/lib/sessions.js`). Holidays and early closes for CME's stock index, metals, currency, rate and crypto futures, US stocks and forex come from rules that work for any year; NYSE's own calendar is read once a day; and the trades overrule both.
+
+- **Checked:** the US stock days against NYSE's own calendar for 2027, 2028 and 2029 (all the same); every quarter hour of 2026 to 2032 for five CME markets against the rules before (no differences, over 1.2 million); the main 2027 CME early stops against three published copies of CME's calendar.
+- **Tested on a made-up clock:** a closure nobody planned, a data connection that drops (not taken for a closed market), a market that trades while its calendar has it shut, a Sunday that doesn't open, NYSE adding a day, NYSE's page changing or not answering.
+- **Limits:** CME's website doesn't let programs read it, so its days come from the rules (one source has the rate futures stopping at 1:30 PM Chicago on 5 July 2027, not noon). A closure nobody planned is noticed about 40 minutes after trading stops, because Yahoo's futures prices run up to 20 minutes late and both sources have to stand still. A market that trades unexpectedly is noticed within a few minutes, with NinjaTrader on. None of it has met a real unplanned closure yet.
+
 ## Wrong candles through the NinjaTrader bridge, 31 Dec 2026
 
 That morning every minute chart was off (NQ, ES and GC, all sizes): the candles stopped at 5:55 PM Chicago the evening before, then one stamped hours ahead held every trade since, and 21 alerts went out on it. NinjaTrader's own charts were right, and so were the second candles through the same bridge. **Why NinjaTrader gave the add-on wrong minute candles isn't known** (Reload All Historical Data and a restart didn't clear it, and the good candles end at midnight UTC, so one stored day looks bad); the add-on wasn't changed.
 
 - `lib/candleguard.js` looks at each answer and rebuilds a wrong stretch from second candles, for charts, alerts and the other copies (on the computer that reads the NinjaTrader). Alerts wait when it can't be rebuilt, and none goes out on a candle from the future, whatever the source.
-- **Tested** on made-up prices with that morning's fault, and with the very candle read from the PC: 1 to 240 minute and daily charts, open charts putting themselves right, PC and phone, and a real spike, a quiet market and a holiday's early stop left alone. Not tested on the real NinjaTrader.
-- **It can't help when** the second candles are wrong too, or reach back less far than the fault does (then it says so, and alerts wait).
+- **Tested** on made-up prices with that morning's fault, and with the very candle read from the PC: 1 to 240 minute and daily charts, open charts putting themselves right, PC and phone, and a real spike, a quiet market and a holiday's early stop left alone.- **It can't help when** the second candles are wrong too. When they reach back less far than the fault does, the chart has a gap and says **candles missing**, and alerts wait until 100 right candles follow it (from version 129; 128 said "candles rebuilt" then too).
+- **On the real NinjaTrader, 31 Dec 2026, version 128:** NQ and gold 5-minute candles since the last evening's open matched NinjaTrader's second-by-second prices, with no gaps. Older ones were still off: an NQ spike of about 110 points at 5:55 PM Chicago on 29 December, and a few ES candles missing or wrong on the morning of the 30th. From 129 a market caught with wrong candles has its last three days compared, not only what looks odd (tested on made-up prices with those same faults).
+- From version 129 repaired days are kept (`data/candle-repairs.json`), so they stay right for good; 128 looked back 14 days.
 
 ## Indicators shared with a friend, 30 Dec 2026
 

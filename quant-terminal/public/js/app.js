@@ -16,7 +16,7 @@ import { openTradeReplay } from "./replay.js";
 import { initPhone, onPhone } from "./phone.js";
 import { deletedBox } from "./deleted.js";
 import { newsSettings } from "../lib/news.js";
-import { CHART_ZONES, anchorOf, barEnd } from "../lib/sessions.js";
+import { CHART_ZONES, anchorOf, barEnd, hoursOf, setHours } from "../lib/sessions.js";
 import { privateUrl, answers, candidates, elsewhere, lanPermission, whyPublic } from "./links.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
@@ -443,6 +443,22 @@ class App {
     }
   }
 
+  // Market hours changed (lib/markethours.js): a holiday NYSE added, or a market that trades, or
+  // stopped, against its calendar.
+  async takeHours(stamp) {
+    this.hoursStamp = stamp;
+    try {
+      setHours(await api.get("/api/hours"));
+    } catch {
+      this.hoursStamp = null; // asked for again at the next check
+      return;
+    }
+    for (const p of this.panes) {
+      p.closedMemo = null;
+      if (p.bars?.length) p.updateLegend();
+    }
+  }
+
   async checkBridge() {
     let s;
     try {
@@ -459,6 +475,7 @@ class App {
       // nothing came back, or Tailscale answering for it (502): not an error of its own
       if (this.copy && this.copy !== "cloud" && (!e.status || (e.status >= 502 && e.status <= 504))) this.leaveGone().catch(() => {});
     }
+    if (s.hours && s.hours !== this.hoursStamp) this.takeHours(s.hours);
     // Quant Terminal was updated (it restarted on a new version): reload, so this page runs it too.
     // Not while a change made here is waiting to be saved; the next check tries again.
     if (s.build) {
@@ -2567,7 +2584,7 @@ class App {
   }
   syncReplayFrom(pane, bar) {
     if (!bar) return;
-    const end = barEnd(bar.time, parseTf(pane.cfg.tf).seconds, anchorOf(pane.cfg.symbol));
+    const end = barEnd(bar.time, parseTf(pane.cfg.tf).seconds, anchorOf(pane.cfg.symbol), hoursOf(pane.cfg.symbol));
     for (const p of this.panes) if (p !== pane && p.bars.length && !(p.replay && !p.replay.follower)) p.replayTo(end);
   }
   onReplayStart(pane) {

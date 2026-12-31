@@ -29,6 +29,7 @@ import { withSession, BY_ID } from "../public/lib/indicators.js";
 import { sessionOf, isMarketOpen } from "../public/lib/sessions.js";
 import { isIntraday } from "../public/lib/series.js";
 import { hasNinjaTrader } from "./feeds.js";
+import { saw } from "./markethours.js";
 import * as store from "./store.js";
 import * as people from "./people.js";
 import { withLatestRuns } from "./alert-merge.js";
@@ -507,6 +508,7 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
     const [scope, symbol, tf] = k.split("|");
     const pub = scope === "public";
     if (only && (pub || !(await only(symbol)))) continue; // the quick checks are for your live feed
+    saw(symbol); // a market somebody has an alert on: whether it trades is kept track of
     if (!isMarketOpen(symbol)) continue; // No alerts when market hours are closed
     let bars, id, source, guard;
     try {

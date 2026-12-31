@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf, wallTime, anchorOf, barEnd, isMarketOpen, nextOpen } from "../lib/sessions.js";
+import { sessionOf, wallTime, anchorOf, barEnd, hoursOf, isMarketOpen, nextOpen, stoppedSince } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -126,18 +126,18 @@ function histData(vals, colors, timeAt, n) {
 // TradingView does in real time).
 // When higher-timeframe bar j closes: when the next one opens, or sooner if the session closes
 // first (CME's 2pm New York 4-hour bar closes at 5pm).
-function htfEnd(hb, j, hSec, anchor) {
+function htfEnd(hb, j, hSec, anchor, market) {
   const next = j + 1 < hb.length ? hb[j + 1].time : Infinity;
-  return Math.min(next, barEnd(hb[j].time, hSec, anchor));
+  return Math.min(next, barEnd(hb[j].time, hSec, anchor, market));
 }
 
-function mapToChart(res, hb, htf, cb, ctf, anchor = null) {
+function mapToChart(res, hb, htf, cb, ctf, anchor = null, market = null) {
   const hSec = parseTf(htf).seconds, cSec = parseTf(ctf).seconds;
-  const end = (j) => htfEnd(hb, j, hSec, anchor);
+  const end = (j) => htfEnd(hb, j, hSec, anchor, market);
   const idx = new Array(cb.length).fill(-1);
   let j = -1;
   for (let i = 0; i < cb.length; i++) {
-    const cEnd = barEnd(cb[i].time, cSec, anchor);
+    const cEnd = barEnd(cb[i].time, cSec, anchor, market);
     while (j + 1 < hb.length && end(j + 1) <= cEnd) j++;
     idx[i] = j + 1 === hb.length - 1 && cb[i].time >= hb[hb.length - 1].time ? hb.length - 1 : j;
   }
@@ -524,7 +524,7 @@ export class ChartPane {
 
   // When the bar that opened at `t` ends (UTC seconds).
   barEndOf(t) {
-    return barEnd(t, parseTf(this.cfg.tf).seconds, anchorOf(this.cfg.symbol));
+    return barEnd(t, parseTf(this.cfg.tf).seconds, anchorOf(this.cfg.symbol), hoursOf(this.cfg.symbol));
   }
 
   timeToX(utc) {
@@ -1002,13 +1002,13 @@ export class ChartPane {
       let hb = h.bars;
       if (this.replay && bars.length) {
         // replay: only higher-timeframe bars that had finished by the replayed bar
-        const anchor = anchorOf(this.cfg.symbol);
-        const cEnd = barEnd(bars.at(-1).time, parseTf(this.cfg.tf).seconds, anchor), hs = parseTf(ind.tf).seconds;
-        hb = hb.filter((x, j) => htfEnd(hb, j, hs, anchor) <= cEnd);
+        const anchor = anchorOf(this.cfg.symbol), market = hoursOf(this.cfg.symbol);
+        const cEnd = barEnd(bars.at(-1).time, parseTf(this.cfg.tf).seconds, anchor, market), hs = parseTf(ind.tf).seconds;
+        hb = hb.filter((x, j) => htfEnd(hb, j, hs, anchor, market) <= cEnd);
       }
       if (!hb.length) return {};
       const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, anchorOf(this.cfg.symbol));
+      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf, anchorOf(this.cfg.symbol), hoursOf(this.cfg.symbol));
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
@@ -1359,14 +1359,20 @@ export class ChartPane {
   }
 
   // "Market closed · opens Sun 6:00 PM" while this chart's market is shut, or "" while it trades.
-  // Worked out once a minute (and again when the symbol changes).
+  // Stopped against the calendar (a halt, a closure nobody planned): "No trades since 12:00 PM".
+  // Worked out once a minute (and again when the symbol or the market hours change).
   closedNote(now = Date.now()) {
     const minute = Math.floor(now / 60000);
     const m = this.closedMemo;
     if (m && m.minute === minute && m.symbol === this.cfg.symbol) return m.text;
     let text = "";
     try {
-      if (!isMarketOpen(this.cfg.symbol, now)) {
+      const stopped = stoppedSince(this.cfg.symbol, now);
+      if (stopped) {
+        const at = new Date(stopped * 1000);
+        const today = at.toDateString() === new Date(now).toDateString();
+        text = `No trades since ${new Intl.DateTimeFormat(undefined, { ...(today ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }).format(at)}`;
+      } else if (!isMarketOpen(this.cfg.symbol, now)) {
         const at = nextOpen(this.cfg.symbol, now);
         const sameDay = at && new Date(at).toDateString() === new Date(now).toDateString();
         const when = at ? new Intl.DateTimeFormat(undefined, { ...(sameDay ? {} : { weekday: "short" }), hour: "numeric", minute: "2-digit" }).format(at) : "";
@@ -1396,7 +1402,7 @@ export class ChartPane {
     // Wrong candles from NinjaTrader: rebuilt, or left out for now. The words are in the tip, and
     // on a phone (or with a click) in a note.
     if (this.guard?.fixed || this.guard?.bad)
-      html += `<button class="guard-tag${this.guard.bad ? " bad" : ""}" data-act="guard" title="${esc(this.notes?.[0] || "")}">${this.guard.bad ? "candles wrong · alerts wait" : "candles rebuilt"}</button>`;
+      html += `<button class="guard-tag${this.guard.bad || this.guard.short ? " bad" : ""}" data-act="guard" title="${esc(this.notes?.[0] || "")}">${this.guard.short ? "candles missing" : this.guard.bad ? "candles wrong" : "candles rebuilt"}${this.guard.bad ? " · alerts wait" : ""}</button>`;
     html += "</div>";
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.
@@ -2067,9 +2073,9 @@ export class ChartPane {
 
   // Follow another chart's replay: show only the bars that had finished by `endTime`.
   replayTo(endTime) {
-    const sec = parseTf(this.cfg.tf).seconds, anchor = anchorOf(this.cfg.symbol);
+    const sec = parseTf(this.cfg.tf).seconds, anchor = anchorOf(this.cfg.symbol), market = hoursOf(this.cfg.symbol);
     let i = this.bars.length - 1;
-    while (i > 0 && barEnd(this.bars[i].time, sec, anchor) > endTime) i--;
+    while (i > 0 && barEnd(this.bars[i].time, sec, anchor, market) > endTime) i--;
     if (!this.replay) {
       this.stopLive();
       this.replay = { index: i, playing: false, speed: 2, follower: true };
@@ -2174,7 +2180,7 @@ export class ChartPane {
     let left = "";
     try {
       const step = parseTf(this.cfg.tf).seconds;
-      const s = Math.ceil(barEnd(this.bars.at(-1).time, step, anchorOf(this.cfg.symbol)) - Date.now() / 1000);
+      const s = Math.ceil(barEnd(this.bars.at(-1).time, step, anchorOf(this.cfg.symbol), hoursOf(this.cfg.symbol)) - Date.now() / 1000);
       if (step < 86400 && s > 0 && s <= step && !this.replay) {
         const two = (n) => String(n).padStart(2, "0");
         left = s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
@@ -2224,7 +2230,7 @@ export class ChartPane {
     if (step >= 86400) return hide();
     const last = this.bars.at(-1);
     // to the bar's close: the session's close when that's sooner (the 2pm 4-hour bar on CME ends at 5pm)
-    const left = Math.ceil(barEnd(last.time, step, anchorOf(this.cfg.symbol)) - Date.now() / 1000);
+    const left = Math.ceil(barEnd(last.time, step, anchorOf(this.cfg.symbol), hoursOf(this.cfg.symbol)) - Date.now() / 1000);
     if (!(left > 0 && left <= step)) return hide();
     const shownLast = this.shown.at(-1);
     const price = shownLast.close ?? shownLast.value;

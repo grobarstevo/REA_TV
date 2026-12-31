@@ -19,12 +19,22 @@ const ny = (s) => {
   const t = Date.parse(`${s.length > 16 ? s : `${s}:00`}Z`) / 1000;
   return t - nyOffsetSeconds(t);
 };
+const halves = new Map();
 // A made-up market: a price for every ten seconds, and NinjaTrader's candles made from it. The add-on
 // sends a candle's close less its size; CME's hours, with no candle where nothing traded.
 function market({ price = (t) => 27700 + 40 * Math.sin(t / 5000) + 6 * Math.sin(t / 190) + ((t / 10) % 7), quiet = () => false, open = () => true } = {}) {
+  // (sessions start on the half hour or hour, so each half hour is worked out once)
+  const day = (t) => {
+    const k = Math.floor(t / 1800);
+    if (!halves.has(k)) {
+      const s = sessionStart(t, BAR_ANCHORS.cme);
+      halves.set(k, { s, date: tradingDate(t), week: new Date((s + nyOffsetSeconds(s)) * 1000).getUTCDay() <= 4 });
+    }
+    return halves.get(k);
+  };
   const trades = (t) => {
-    const s = sessionStart(t, BAR_ANCHORS.cme);
-    return t < s + 23 * 3600 && new Date((s + nyOffsetSeconds(s)) * 1000).getUTCDay() <= 4 && open(t) && !quiet(t);
+    const { s, week } = day(t);
+    return t < s + 23 * 3600 && week && open(t) && !quiet(t);
   };
   const rows = (type, value, count, now) => {
     const step = type === "day" ? 0 : value * (type === "minute" ? 60 : 1);
@@ -32,8 +42,8 @@ function market({ price = (t) => 27700 + 40 * Math.sin(t / 5000) + 6 * Math.sin(
     const span = step ? Math.min(count * step * 1.6 + 4 * 86400, 20 * 86400) : (count + 4) * 1.7 * 86400;
     for (let t = Math.ceil((now - span) / 10) * 10; t <= now; t += 10) {
       if (!trades(t)) continue;
-      const s = sessionStart(t, BAR_ANCHORS.cme);
-      const k = step ? Math.min(s + (Math.floor((t - s) / step) + 1) * step, s + 23 * 3600) - step : tradingDate(t);
+      const { s, date } = day(t);
+      const k = step ? Math.min(s + (Math.floor((t - s) / step) + 1) * step, s + 23 * 3600) - step : date;
       const p = price(t),
         b = out.get(k);
       if (!b) out.set(k, [k, p, p, p, p, 1]);
@@ -66,8 +76,8 @@ function ninja(m, now, spoil = (type, value, rows) => rows, { seconds = true, la
   return { ask, bars, asked: () => asked.filter(([p, q]) => p === "/bars" && q.type === "second") };
 }
 const mem = () => {
-  let kept = {};
-  return { load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept };
+  let [kept, repairs] = [{}, {}];
+  return { load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept, loadKept: () => structuredClone(repairs), saveKept: (x) => (repairs = structuredClone(x)), repairs: () => repairs };
 };
 // The fault as it was: candles stop at 5:55 PM Chicago, an empty one, then one hours ahead takes it all.
 const STOP = ny("2026-12-30T19:00");
@@ -183,6 +193,82 @@ test("the days after, with the wrong candles now history, the stretch stays righ
   assert.deepEqual(plain(r.bars, 300).map((b) => [b.time, b.high]), want.map((b) => [b.time, b.high]));
 });
 
+test("second candles that don't go back far enough: the newest are right, and it says some are missing", async () => {
+  const now = at("2026-12-31T09:37:08");
+  const m = market();
+  const from = ny("2026-12-31T06:20");
+  const spoil = (type, value, rows) => (type === "second" ? rows.filter((r) => r[0] >= from) : newYearsEve()(type, value, rows));
+  const five = await ninja(m, now, spoil).bars(candleGuard({ now, ...mem() }), "minute", 5, 300);
+  assert.equal(five.guard.short, true);
+  assert.equal(five.guard.bad, true, "40 candles after the gap: alerts wait");
+  assert.equal(five.guard.from, STOP);
+  const want = plain(m.rows("minute", 5, 600, now() / 1000), 300).filter((b) => b.time < STOP || b.time >= from).slice(-300);
+  assert.deepEqual(plain(five.bars, 300).map((b) => [b.time, b.high, b.low]), want.map((b) => [b.time, b.high, b.low]));
+  const one = await ninja(m, now, spoil).bars(candleGuard({ now, ...mem() }), "minute", 1, 1500);
+  assert.deepEqual([one.guard.short, one.guard.bad], [true, undefined], "198 candles after it: alerts carry on");
+});
+
+test("a market caught with wrong candles has its last three days looked at, also where nothing looks odd", async () => {
+  // as found on 31 December: a spike of 110 points two evenings before, a slightly wrong candle, and
+  // eight missing with a few wrong ones around them
+  const [spike, slight, gone] = [ny("2026-12-29T18:55"), ny("2026-12-30T05:30"), ny("2026-12-30T05:35")];
+  const spoil = (type, value, rows) => {
+    if (type !== "minute") return rows;
+    const old = rows
+      .filter((r) => !(r[0] >= gone && r[0] < gone + 2400))
+      .map((r) => (r[0] <= spike && r[0] + value * 60 > spike ? [r[0], r[1], r[2] + 110, r[3], r[4], r[5]] : (r[0] <= slight && r[0] + value * 60 > slight) || r[0] === gone + 2400 ? [r[0], r[1], r[2], r[3] - 25, r[4], r[5]] : r));
+    return newYearsEve()(type, value, old);
+  };
+  const now = at("2026-12-31T10:20");
+  const m = market();
+  for (const [value, count] of [[5, 1500], [5, 700], [1, 5000], [15, 500], [60, 300]]) {
+    const r = await ninja(m, now, spoil).bars(candleGuard({ now, ...mem() }), "minute", value, count);
+    assert.ok(r.guard.fixed && !r.guard.short, `${value}m x${count}: ${JSON.stringify(r.guard)}`);
+    const pick = (l) => plain(l, value * 60).filter((b) => b.time >= ny("2026-12-29T12:00")).map((b) => [b.time, b.high, b.low]);
+    assert.deepEqual(pick(r.bars), pick(m.rows("minute", value, count, now() / 1000)), `${value}m x${count}`);
+  }
+});
+
+test("a wrong stretch that's over is kept, and stays right for good, also after a restart", async () => {
+  const now = at("2026-12-31T15:52");
+  const m = market();
+  const kept = mem();
+  const real = (type, value, rows) => {
+    if (type === "second") return rows;
+    const lastP = rows.at(-1)[4];
+    if (type === "day") return rows.map((r) => (r[0] === ny("2026-12-30T19:00") ? [r[0], r[1], 28031, r[3], lastP, r[5]] : r));
+    const step = value * 60,
+      s = sessionStart(STOP, BAR_ANCHORS.cme),
+      t = s + Math.floor((ny("2026-12-31T15:50") - s) / step) * step;
+    // (and a spike two evenings before)
+    const spike = ny("2026-12-29T18:55");
+    return [...rows.filter((r) => r[0] + step <= STOP).map((r) => (r[0] <= spike && r[0] + step > spike ? [r[0], r[1], r[2] + 60, ...r.slice(3)] : r)), [t, 27976.25, 28031, 27558, 27613.25, 41552], ...rows.filter((r) => r[0] > t && r[0] >= STOP)];
+  };
+  const guard = candleGuard({ now, ...kept });
+  await ninja(m, now, real).bars(guard, "minute", 5, 20);
+  assert.deepEqual(kept.repairs(), {}, "not while it goes on");
+  now.set("2026-12-31T16:40");
+  await ninja(m, now, real).bars(guard, "minute", 5, 300);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(kept.repairs(), {}, "nor before the session has closed");
+  now.set("2026-12-31T17:20");
+  await ninja(m, now, real).bars(guard, "minute", 5, 20);
+  await new Promise((r) => setTimeout(r, 20));
+  const [one] = kept.repairs()["NQ|plain"];
+  assert.ok(one.from <= STOP && one.to >= ny("2026-12-31T15:55"));
+  assert.ok(one.from <= ny("2026-12-29T18:00") && one.rows.length > 4100 && one.rows.length < 5600, `${one.rows.length} minute candles`);
+  // two weeks and more on, another start, and no second candles from NinjaTrader at all
+  now.set("2027-01-15T11:00");
+  for (const [type, value, count] of [["minute", 60, 500], ["minute", 240, 120], ["minute", 15, 1500], ["day", 1, 20]]) {
+    const r = await ninja(m, now, real, { seconds: false }).bars(candleGuard({ now, ...kept }), type, value, count);
+    assert.deepEqual(r.guard, { ok: true }, `${type} ${value}`);
+    const step = type === "day" ? 0 : value * 60;
+    assert.ok(r.bars[0][0] < STOP, `${type} ${value}: goes back past it`);
+    const pick = (l) => l.filter((b) => b.time > ny("2026-12-29T00:00") && b.time < ny("2027-01-06T00:00")).map((b) => [b.time, Math.round(b.high * 4), Math.round(b.low * 4)]);
+    assert.deepEqual(pick(plain(r.bars, step)), pick(plain(m.rows(type, value, count, now() / 1000), step)), `${type} ${value}`);
+  }
+});
+
 test("no second candles to be had: what can't be is left out, and it says so", async () => {
   const now = at("2026-12-31T09:33");
   const m = market();
@@ -205,11 +291,12 @@ test("no second candles to be had: what can't be is left out, and it says so", a
   assert.equal(nt.asked().length, 1, "the same second candles aren't asked for twice over");
 });
 
+const SHUT = ["2026-12-24T13:15", "2026-12-27T18:00", "2026-12-31T17:00", "2027-01-03T18:00"].map(ny);
 test("good candles are left exactly as they came, and no second candles are asked for", async () => {
   for (const when of ["2026-12-31T09:33", "2026-12-30T18:01", "2026-12-28T04:07", "2026-12-24T11:00", "2027-01-04T10:31", "2026-12-26T12:00", "2026-12-30T17:20"]) {
     const now = at(when);
     for (const [type, value] of [["minute", 1], ["minute", 5], ["minute", 60], ["minute", 240], ["day", 1], ["second", 30]]) {
-      const open = (t) => !(t >= ny("2026-12-24T13:15") && t < ny("2026-12-27T18:00")) && !(t >= ny("2026-12-31T17:00") && t < ny("2027-01-03T18:00"));
+      const open = (t) => !(t >= SHUT[0] && t < SHUT[1]) && !(t >= SHUT[2] && t < SHUT[3]);
       const nt = ninja(market({ open }), now);
       const guard = candleGuard({ now, ...mem() });
       for (const count of [5, 600]) {

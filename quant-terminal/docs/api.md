@@ -35,6 +35,7 @@ Five wrong tries from one address lock that name there for 15 minutes; 25 from t
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
+| `GET /api/hours` | `{ us: { years, closed, early }, live }`: NYSE's calendar as last read, and markets whose trades say something else than their calendar, `{ "cme:index": { open, since, to } }`. `hours` in `/api/bridge` changes when it does |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
 | `GET /api/calendar` | This week's economic events |
 | `GET /api/earnings?days=5`, `GET /api/dividends?days=5` | US earnings and dividends for the next trading days |

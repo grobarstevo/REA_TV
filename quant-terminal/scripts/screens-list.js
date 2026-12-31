@@ -76,6 +76,8 @@ async function wrongCandles({ page, wait, shot, bridge }, name) {
   await page.js(`window.app.active.guardAt = 0`);
   await page.until(`${tag} === "candles wrong · alerts wait"`, 15000, "the label saying alerts wait");
   ok(await page.js(`window.app.active.bars.at(-1).time <= Date.now() / 1000 && Math.min(...window.app.active.bars.slice(-300).map((x) => x.low)) > 1000`), "an impossible candle on the chart");
+  await wait(3500); // through the next look at the prices
+  ok((await page.js(tag)) === "candles wrong · alerts wait", "the label didn't stay");
   await shot(`${name}-candles-wrong`);
   await bridge.fault({ kind: "off" });
   await page.js(`window.app.active.guardAt = 0`);
@@ -493,6 +495,23 @@ export const SCENES = [
     name: "pc-wrong-candles",
     size: PC,
     run: async (t) => wrongCandles(t, "pc"),
+  },
+  {
+    // the server says NQ stopped trading (lib/markethours.js), then that it trades again
+    name: "pc-market-stopped",
+    size: PC,
+    run: async ({ page, wait, shot }) => {
+      const tag = `window.app.panes[0].el.querySelector(".closed-tag")?.textContent || ""`;
+      const now = Math.floor(Date.now() / 1000);
+      const say = (live) => page.js(`(async () => { window.realFetch ||= window.fetch; window.fetch = (u, o) => (String(u).includes("/api/hours") ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify({ us: null, live }))}, { headers: { "Content-Type": "application/json" } })) : window.realFetch(u, o)); await window.app.takeHours("test" + Math.random()); })()`);
+      const before = await page.js(tag);
+      await say({ "cme:index": { open: false, since: now - 3600, to: now + 3600 } });
+      await page.until(`/^No trades since /.test(${tag})`, 5000, "the label saying since when nothing traded");
+      await wait(300);
+      await shot();
+      await say({});
+      await page.until(`(${tag}) === ${JSON.stringify(before)}`, 5000, "the label gone once it trades again");
+    },
   },
   {
     name: "phone-wrong-candles",
