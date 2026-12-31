@@ -414,6 +414,13 @@ export function futuresChain(root, tf, limit, { polygon = true, instrument = nul
 // The add-on (ninjatrader/QuantTerminalBridge.cs) answers on this computer only. A first chart can
 // take a while: NinjaTrader may download its history first.
 const NT_BARS_TIMEOUT_MS = Number(process.env.QT_NT_TIMEOUT_MS) || 35000;
+const ntSilent = new Map(); // the same -> { at: when it was looked at, since: its last price's time when it has none any more, else 0 }
+// Since when NinjaTrader is open but without prices (seconds), when that goes for every market looked
+// at in the past minute; 0 otherwise.
+function silentSince() {
+  const seen = [...ntSilent.values()].filter((s) => Date.now() - s.at < 60000);
+  return seen.length && seen.every((s) => s.since) ? Math.max(...seen.map((s) => s.since)) : 0;
+}
 const NT_LAST = new Map(); // root or named contract -> { name, demo } of the contract NinjaTrader charted last
 
 // Where NinjaTrader can be asked: this computer's first, then your other copies' (the PC first).
@@ -537,6 +544,7 @@ let outside = null;
 export const setOutside = (fn) => (outside = fn);
 const guard = candleGuard({ outside: (name) => outside?.(name) ?? null });
 export const candleState = () => guard.status();
+export const candleChecks = () => guard.checks();
 async function askBars(src, pathname, params, timeoutMs) {
   const j = await ntAsk(src, pathname, params, timeoutMs);
   if (j.guard) return j;
@@ -598,7 +606,15 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
   // intraday: by the close, onto the session grid ("x" makes finish() always place them)
   const candles = step ? finish(out, "x", tf, limit, BAR_ANCHORS.cme) : finish(out, native ? tf : "1D", tf, limit);
   // what the guard found goes with them, out of sight of anything that reads them as a list
-  return Object.defineProperties(candles, { guard: { value: j.guard && !j.guard.ok ? j.guard : null }, rev: { value: j.guard?.rev || null } });
+  const { since = 0, late = 0 } = j.guard || {};
+  ntSilent.set(instrument || root, { at: Date.now(), since });
+  return Object.defineProperties(candles, {
+    guard: { value: j.guard && !j.guard.ok ? j.guard : null },
+    rev: { value: j.guard?.rev || null },
+    // NinjaTrader is open but has no prices: Yahoo's carry the chart on, the newest from `late`
+    late: { value: late > 0 },
+    last: { value: late || since || undefined },
+  });
 }
 
 // Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked
@@ -621,7 +637,8 @@ export async function ninjaTraderStatus() {
     try {
       const h = await ntAsk(src, "/health", {}, NT_HEALTH_MS);
       ntDemo.set(src.url, Boolean(h.demo));
-      value = { setUp: true, connected: true, demo: Boolean(h.demo), via };
+      const silent = h.demo ? 0 : silentSince();
+      value = { setUp: true, connected: true, demo: Boolean(h.demo), via, ...(silent ? { pricesSince: silent } : {}) };
     } catch (e) {
       if (e.busy && heardRecently(src)) value = { setUp: true, connected: true, busy: true, demo: ntDemo.get(src.url) || false, via };
       else {

@@ -71,7 +71,9 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 const P = await import("../lib/providers.js");
 const F = await import("../lib/feeds.js");
-const ntCalls = () => calls.filter((c) => c.host === NT && c.path !== "/quote"); // (the last price is asked for beside each chart)
+// (the last price is asked for beside each chart. The one here is newer than the candles, so the seconds
+// are asked for too, and minutes: how far Yahoo can carry on)
+const ntCalls = () => calls.filter((c) => c.host === NT && c.path !== "/quote" && !(c.q.value === "1" && c.q.count === "1500") && !(c.q.type === "second" && c.q.count !== "30"));
 
 test("CME symbols beyond the index futures resolve, with TradingView's exchange names", async () => {
   for (const [typed, id] of [
@@ -106,7 +108,8 @@ test("with NinjaTrader on, CME charts come from it at the chart's own bar size",
   const d = await P.getCandles("ES1!", "1D", 20);
   assert.deepEqual(ntCalls()[4].q, { root: "ES", type: "day", value: "1", count: "20", merge: "plain" });
   assert.equal(d.candles.at(-1).time % 86400, 0, "daily bars sit on UTC midnight");
-  assert.ok(!calls.some((c) => c.host === "query1.finance.yahoo.com"), "Yahoo isn't asked when NinjaTrader answers");
+  // (its last price here is months old, so Yahoo is asked whether the contract has newer ones)
+  assert.ok(!calls.some((c) => c.host === "query1.finance.yahoo.com" && /=F$/.test(decodeURIComponent(c.path))), "Yahoo isn't asked for the chart when NinjaTrader answers");
 });
 
 test("weekly charts are built from NinjaTrader's daily bars, Monday to Monday", async () => {

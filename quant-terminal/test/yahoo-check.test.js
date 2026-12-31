@@ -114,6 +114,8 @@ test("the candle guard gets the minutes of the contract NinjaTrader is on", asyn
   assert.equal(got.last, end + 60);
   const n = asked.length;
   await outsideMinutes("NQ 03-27");
+  // NinjaTrader 8.1 writes the month's name, and every month is known by it
+  assert.deepEqual(await outsideMinutes("NQ MAR27"), got);
   assert.equal(asked.length, n, "kept for a few minutes");
-  for (const name of ["", null, "NQ", "NQ 13-27", "XX 03-27", "NQ1!"]) assert.equal(outsideMinutes(name), null);
+  for (const name of ["", null, "NQ", "NQ 13-27", "XX 03-27", "NQ1!", "NQ ABC27", "NQ ARA27"]) assert.equal(outsideMinutes(name), null);
 });

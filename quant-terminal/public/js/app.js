@@ -488,7 +488,7 @@ class App {
       this.number = s.number || null; // the version's plain number (Settings, the phone's menu)
     }
     // the cloud copy has no NinjaTrader of its own: with none of yours answering, it's just "off"
-    const state = s.guest ? "guest" : !s.setUp && !s.standby ? "off" : !s.connected ? "down" : s.demo ? "demo" : "live";
+    const state = s.guest ? "guest" : !s.setUp && !s.standby ? "off" : !s.connected ? "down" : s.demo ? "demo" : s.pricesSince ? "silent" : "live";
     const isOn = (x) => x === "live" || x === "demo";
     if (isOn(this.bridgeState) && !isOn(state) && !this.bridgeDoubt) {
       this.bridgeDoubt = true; // ask again next time before believing it
@@ -512,6 +512,8 @@ class App {
       live: ["on", "BRIDGE ON", (s.busy ? `Live data · NinjaTrader${via} is busy loading charts, so live prices may pause for a few seconds. No need to do anything.` : `Live data · Bridge connected. Futures are live from NinjaTrader${via}.`) + saving],
       demo: ["demo", "PRACTICE", "Practice data · Demo bridge. Futures show made-up prices, not real ones."],
       down: ["off", "BRIDGE OFF", s.silent ? `${{ pc: "Your PC", laptop: "Your laptop" }[s.copy] || "Quant Terminal"} isn't answering, so the charts have stopped. ${s.copy === "cloud" || !this.elsewhere ? "They carry on by themselves when it's back." : "If it stays off, this page opens your other link by itself."}` : s.standby || s.partner ? `10-minute delay · Bridge disconnected. NinjaTrader isn't logged in on your PC or your laptop (or ${s.standby ? "they're off" : `your ${s.partner} is off`}), so futures charts are 10 minutes or more behind, and say how much. Live data comes back by itself as soon as one is.` + saving : "10-minute delay · Bridge disconnected. NinjaTrader isn't answering, so futures charts are 10 minutes or more behind, and say how much. Open NinjaTrader and log in to your data; it reconnects by itself."],
+      // open, but without prices since then: Yahoo's carry its charts on
+      silent: ["off", "BRIDGE OFF", `Delayed · NinjaTrader${via} is open, but hasn't had a price since ${new Date((s.pricesSince || 0) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Your charts carry on with prices 10 minutes or more behind. Check its data connection (the Control Center's bottom left corner); live comes back by itself.`],
       off: ["off", "BRIDGE OFF", "10-minute delay · Bridge not set up. Futures charts are 10 minutes or more behind, and say how much. Run: node scripts/ninjatrader.js setup"],
       guest: ["guest", "DELAYED", "10-minute delay · Live futures data is licensed to the person who runs this Quant Terminal, so your futures charts are 10 minutes or more behind, and say how much. Crypto and the rest are as usual." + saving],
     }[state];

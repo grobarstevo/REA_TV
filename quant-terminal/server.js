@@ -631,6 +631,8 @@ async function route(req, res, url, p, q, user) {
         version: VERSION,
         commit: (await commitNow())?.short || null,
         number: (await commitNow())?.number || null,
+        // the markets whose candles were checked in the background, when, and whether against Yahoo's too
+        candles: feeds.candleChecks(),
         started: STARTED,
         node: process.version,
         platform: process.platform,

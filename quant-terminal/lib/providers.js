@@ -835,10 +835,16 @@ function namedCandles(symbol, base) {
 }
 // The last week's minute candles of a contract as NinjaTrader names it ("NQ 03-27"), for the candle
 // guard, or null when Yahoo doesn't have it.
+const unread = new Set();
 export function outsideMinutes(name) {
-  const m = /^([A-Z0-9]{1,6}) (\d\d)-(\d\d)$/.exec(String(name || "").trim().toUpperCase());
-  const code = m && "FGHJKMNQUVXZ"[Number(m[2]) - 1];
-  return code && FUTURES[m[1]] ? namedCandles(yahooContract({ root: m[1], code, yy: m[3] }), "1m") : null;
+  // NinjaTrader writes "NQ 03-27", and from some 8.1 version on "NQ MAR27"
+  const m = /^([A-Z0-9]{1,6}) (?:(\d\d)-|([A-Z]{3}))(\d\d)$/.exec(String(name || "").trim().toUpperCase());
+  const code = m && "FGHJKMNQUVXZ"[m[2] ? Number(m[2]) - 1 : "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC".indexOf(m[3]) / 3];
+  if (!code && name && !unread.has(name)) {
+    unread.add(name);
+    console.error(`Yahoo's candles can't be compared: the contract name "${name}" isn't one I know.`);
+  }
+  return code && FUTURES[m[1]] ? namedCandles(yahooContract({ root: m[1], code, yy: m[4] }), "1m") : null;
 }
 feeds.setOutside(outsideMinutes);
 
@@ -1314,6 +1320,7 @@ function fixture(name) {
 
 // What a chart says when the candles NinjaTrader sent were wrong.
 const GUARD_SHORT = "Some of the candles that came through the NinjaTrader bridge were wrong. The newest ones are rebuilt from NinjaTrader's second-by-second prices, but those don't go back far enough for all of them, so this chart has a gap.";
+const GUARD_GAP = "NinjaTrader is missing some candles, and the delayed prices don't reach that far yet. They're filled in as soon as either has them, usually within the hour. Your alerts on this market wait until then.";
 const GUARD_BAD = "Some of the candles that came through the NinjaTrader bridge are wrong and can't be rebuilt right now. The impossible ones are left out, and your alerts on this market wait until they're right. It keeps trying by itself.";
 
 async function tryChain(chain) {
@@ -1528,7 +1535,12 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
         `${busy} isn't answering right now, so this chart uses ${res.provider}.`,
       );
     }
-    if (res.provider === "Yahoo (delayed)")
+    // NinjaTrader is open but its data connection is down: Yahoo's candles carry the chart on
+    const carried = res.provider === "NinjaTrader" && res.candles.late;
+    if (carried) {
+      res.provider = "Yahoo (delayed)";
+      notes.push("NinjaTrader is open but isn't getting prices, so the candles since then are the delayed ones, 10 minutes or more behind. The chart goes back to live by itself when NinjaTrader's data connection is back.");
+    } else if (res.provider === "Yahoo (delayed)")
       notes.push(
         "Delayed 10 minutes or more, because CME charges for live futures data. Your own NinjaTrader (ninjatrader/README.md) or Polygon futures key in data/feeds.json makes it live.",
       );
@@ -1549,7 +1561,8 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
     saw(sym.id, isIntraday(tf) ? res.candles.at(-1)?.time : 0);
     // the candle guard's word on them (lib/candleguard.js). Ones it put right need no word: they're right.
     const guard = res.candles.guard || null;
-    if (guard?.short) notes.unshift(`${GUARD_SHORT}${guard.bad ? " Your alerts on it wait until enough right candles follow the gap." : ""}`);
+    if (guard?.short && guard.why === "missing" && guard.to) notes.unshift(GUARD_GAP);
+    else if (guard?.short) notes.unshift(`${GUARD_SHORT}${guard.bad ? " Your alerts on it wait until enough right candles follow the gap." : ""}`);
     else if (guard?.bad) notes.unshift(GUARD_BAD);
     if (sym.exchange === "CME" && res.provider.startsWith("Polygon "))
       notes.push(

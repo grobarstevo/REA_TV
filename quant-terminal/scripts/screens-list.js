@@ -107,6 +107,25 @@ async function oldPrices({ page, wait, shot }, name) {
   await shot(`${name}-delayed`);
 }
 
+// NinjaTrader is open but its data connection is down: the bridge button says so and since when, the
+// charts carry on delayed, and it's live again by itself.
+async function noPrices({ page, wait, shot }, name) {
+  const btn = `document.querySelector("#bridgeBtn b").textContent`;
+  const since = Math.floor(Date.now() / 1000) - 40 * 60;
+  const say = (on) => page.js(`(() => { window.realFetch ||= window.fetch; const say = { us: null, live: { "cme:index": { open: true, since: ${Math.floor(Date.now() / 1000)} - 86400, to: ${Math.floor(Date.now() / 1000)} + 86400 } } };
+    window.fetch = ${on ? `async (u, o) => { if (String(u).includes("/api/hours")) return new Response(JSON.stringify(say), { headers: { "Content-Type": "application/json" } }); const r = await window.realFetch(u, o); const c = String(u).includes("/api/candles"); if (!r.ok || (!c && !String(u).includes("/api/bridge"))) return r;
+      const j = await r.json(), last = Math.floor(Date.now() / 1000) - 12 * 60; return new Response(JSON.stringify(c ? { ...j, provider: "Yahoo (delayed)", last, candles: j.candles.filter((b) => b.time <= last), notes: ["NinjaTrader is open but isn't getting prices."] } : { ...j, setUp: true, connected: true, demo: false, pricesSince: ${since} }), { headers: { "Content-Type": "application/json" } }); }` : "window.realFetch"};
+    return window.app.takeHours("test" + Math.random()); })()`);
+  await page.js(`(() => { window.app.setSymbol("CME:NQ1!"); window.app.setTf("5m"); })()`);
+  await say(true);
+  await page.until(`(${btn}) === "BRIDGE OFF" && /delayed 12 min/.test(window.app.active.el.querySelector(".delayed-tag")?.textContent || "")`, 30000, "the button off and the chart delayed");
+  ok(/is open, but hasn't had a price since \d+:\d\d/.test(await page.js(`document.querySelector("#bridgeBtn").title`)), "the button doesn't say since when");
+  await wait(500);
+  await shot(`${name}-no-prices`);
+  await say(false);
+  await page.until(`(${btn}) !== "BRIDGE OFF" && !window.app.active.el.querySelector(".delayed-tag")`, 30000, "live again by itself");
+}
+
 // Delete a view and two drawings, then get both back from the list that `open` opens
 async function getBack(page, wait, open, look) {
   await page.js(`(async () => { const a = window.app; const sym = a.active.cfg.symbol; const b = a.active.shown; const t = (k) => ({ time: b[b.length - k].time, price: b[b.length - k].close });
@@ -536,6 +555,8 @@ export const SCENES = [
     },
   },
   { name: "pc-old-prices", size: PC, run: (t) => oldPrices(t, "pc") },
+  { name: "pc-no-prices", size: PC, run: (t) => noPrices(t, "pc") },
+  { name: "phone-no-prices", size: PHONE, run: (t) => noPrices(t, "phone") },
   {
     name: "phone-old-prices",
     size: PHONE,

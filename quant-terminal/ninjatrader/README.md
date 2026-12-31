@@ -36,6 +36,8 @@ If step 2 shows red errors, copy them and send them to Claude. This add-on was w
 
 Open NinjaTrader and log in to your data connection first, then start Quant Terminal. The button at the top right says **BRIDGE ON** (green) or **BRIDGE OFF** (red); hover over it for details. With the bridge off, CME charts fall back to the free data, about 10 minutes delayed; hover over a chart's name to see where its prices come from. When the bridge comes back, they switch back to live by themselves.
 
+If NinjaTrader is open but loses its data connection, the button turns to **BRIDGE OFF** after about 10 minutes without a price and says since when. The charts from 1 minute up carry on with the free prices, 10 minutes or more behind, and are live again by themselves once the connection is back. Charts in seconds, ticks and ranges stand still until then.
+
 While NinjaTrader loads a long history (the first chart of the day, or right after it starts) it can answer slowly for a few seconds. The button stays **BRIDGE ON** through that, and live charts keep their live prices and just wait for the next update; they don't drop to the delayed data and back. The button only turns **BRIDGE OFF** when NinjaTrader or the add-on is closed, or hasn't answered for half a minute.
 
 ## Updating the add-on
