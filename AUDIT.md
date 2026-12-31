@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Wrong candles through the NinjaTrader bridge, 31 Dec 2026
+
+That morning every minute chart was off (NQ, ES and GC, all sizes): the candles stopped at 5:55 PM Chicago the evening before, then one stamped hours ahead held every trade since, and 21 alerts went out on it. NinjaTrader's own charts were right, and so were the second candles through the same bridge. **Why NinjaTrader gave the add-on wrong minute candles isn't known** (Reload All Historical Data and a restart didn't clear it, and the good candles end at midnight UTC, so one stored day looks bad); the add-on wasn't changed.
+
+- `lib/candleguard.js` looks at each answer and rebuilds a wrong stretch from second candles, for charts, alerts and the other copies (on the computer that reads the NinjaTrader). Alerts wait when it can't be rebuilt, and none goes out on a candle from the future, whatever the source.
+- **Tested** on made-up prices with that morning's fault, and with the very candle read from the PC: 1 to 240 minute and daily charts, open charts putting themselves right, PC and phone, and a real spike, a quiet market and a holiday's early stop left alone. Not tested on the real NinjaTrader.
+- **It can't help when** the second candles are wrong too, or reach back less far than the fault does (then it says so, and alerts wait).
+
 ## Indicators shared with a friend, 30 Dec 2026
 
 Two people, each with their own Quant Terminal, share indicators and nothing else (`lib/shared.js`; how to use it: quant-terminal/docs/custom-indicators.md).

@@ -1,10 +1,13 @@
-// Two notes to your phone (Settings > Alerts to my phone), looked at every 20 seconds:
+// Three notes to your phone (Settings > Alerts to my phone), looked at every 20 seconds:
 //
 // 1. Live data stopped while futures are open: NinjaTrader closed, its data connection dropped (the
 //    add-on answers but no new NQ price has come for 2.5 minutes), or the PC is off or asleep. One
 //    message for each time it stops, and one when it's back. Only when it had been live in the past
 //    few hours, so a Sunday evening with NinjaTrader never opened says nothing.
 // 2. Big news coming up, if you turn that on (Settings > News on the charts).
+// 3. Wrong candles coming through the NinjaTrader bridge (lib/candleguard.js): rebuilt, or alerts
+//    waiting. From the copy that reads that NinjaTrader; not the laptop, and not the cloud copy while
+//    the PC is up.
 //
 // The PC sends them. The cloud copy only does while the PC doesn't answer, so each comes once: the
 // PC says in its ping whether prices are live and whether it has told you, and before the PC tells
@@ -150,6 +153,33 @@ export function newsWatch({ now = Date.now, calendar, settings = () => store.rea
       told.add(e.time);
       store.write("news-told", [...told].slice(-50));
       const text = `News in ${s.warn} minutes: ${e.titles.join(", ")}.`;
+      await tell(text).catch(() => {});
+      return text;
+    },
+  };
+}
+
+// Wrong candles through the bridge: said once when it goes on for two minutes, and again only if
+// it turns from rebuilt to not rebuilt, or comes back after a day without. `state()`: the guard's
+// markets, [{ market, bad, since }].
+export function candleWatch({ now = Date.now, state, role = () => null, mayTell = async () => true, tell = async () => {} }) {
+  const FILE = "candle-watch";
+  let st = { at: 0, bad: false, ...(store.read(FILE, {}) || {}) };
+  return {
+    async tick() {
+      const list = state().filter((s) => now() - s.since >= GRACE_MS);
+      if (!list.length || role() === "laptop") return null;
+      const bad = list.some((s) => s.bad);
+      const same = st.at && now() - st.at < 24 * 3600000 && (st.bad || !bad);
+      if (same) {
+        // still going on: a day without it starts from its end
+        if (now() - st.at > 3600000) store.write(FILE, (st = { ...st, at: now() }));
+        return null;
+      }
+      if (!(await mayTell())) return null;
+      const markets = list.map((s) => s.market).sort().join(", ");
+      const text = `Wrong candles are coming through the NinjaTrader bridge (${markets}). ${bad ? "They can't be rebuilt right now, so alerts on them wait." : "Quant Terminal rebuilds them from second-by-second prices, so its charts and alerts are right."}`;
+      store.write(FILE, (st = { at: now(), bad }));
       await tell(text).catch(() => {});
       return text;
     },

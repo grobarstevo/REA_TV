@@ -195,7 +195,8 @@ async function startApp(tmp, name, { friend = false } = {}) {
   let nt = openBridge();
   const srv = spawn(process.execPath, [path.join(root, "server.js")], { env, stdio: ["ignore", log, log] });
   // NinjaTrader closed and opened again, for a scene
-  const bridge = { close: () => nt.kill(), open: () => (nt = openBridge()) };
+  // (and its made-up fault: wrong minute candles)
+  const bridge = { close: () => nt.kill(), open: () => (nt = openBridge()), fault: (q) => fetch(`http://127.0.0.1:${bridgePort}/demo-fault?${new URLSearchParams(q)}`) };
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
     if (await fetch(`${url}/api/health`).then((r) => r.ok, () => false)) break;

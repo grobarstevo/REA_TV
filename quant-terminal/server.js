@@ -1513,6 +1513,7 @@ if (isMain) {
   });
   watch.startWatches([
     feedWatcher,
+    watch.candleWatch({ state: feeds.candleState, role: peer.role, mayTell: peer.alertsShouldRun, tell: (text) => (notice(text), tellSoon(text)) }),
     watch.newsWatch({ calendar: data.economicCalendar, mayTell: peer.alertsShouldRun, tell: (text) => tellSoon(text, { within: 90000 }) }),
   ]);
   // your trades of the day and their replays; not on the cloud copy

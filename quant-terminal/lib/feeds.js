@@ -41,6 +41,7 @@ import {
 } from "../public/lib/series.js";
 import { BAR_ANCHORS } from "../public/lib/sessions.js";
 import { publicOnly } from "./people.js";
+import { candleGuard } from "./candleguard.js";
 
 export const FEEDS_FILE = path.join(DATA_DIR, "feeds.json");
 const TIMEOUT_MS = Number(process.env.QT_TIMEOUT_MS) || 10000;
@@ -514,18 +515,29 @@ async function ntSource(again = false) {
   return picking;
 }
 
-async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS) {
+async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS, asks = ntAsk) {
   if (!ntCfg()) throw feedError("NinjaTrader isn't set up in data/feeds.json");
   const src = await ntSource();
   try {
-    return await ntAsk(src, pathname, params, timeoutMs);
+    return await asks(src, pathname, params, timeoutMs);
   } catch (e) {
     // the computer in use stopped answering: another may have taken over
     if (!e.unreachable || ntSources().length < 2) throw e;
     const next = await ntSource(true);
     if (next.url === src.url) throw e;
-    return ntAsk(next, pathname, params, timeoutMs);
+    return asks(next, pathname, params, timeoutMs);
   }
+}
+
+// Wrong candles are caught and rebuilt from NinjaTrader's second candles (lib/candleguard.js) on the
+// computer they come from. Another copy's answer says it was looked at there (`guard`); one from an
+// older version there is looked at here.
+const guard = candleGuard();
+export const candleState = () => guard.status();
+async function askBars(src, pathname, params, timeoutMs) {
+  const j = await ntAsk(src, pathname, params, timeoutMs);
+  if (j.guard) return j;
+  return guard.check(j, params, (p, q) => ntAsk(src, p, q, p === "/bars" ? NT_BARS_TIMEOUT_MS : 3000), { quote: src.local });
 }
 
 // A chart's bars. While prices come in on one computer, that one is asked and no other: another's
@@ -535,14 +547,14 @@ async function ntBars(params) {
   let bars = null;
   let failed = null;
   try {
-    bars = await ntGet("/bars", params, NT_BARS_TIMEOUT_MS);
+    bars = await ntGet("/bars", params, NT_BARS_TIMEOUT_MS, askBars);
     if (bars.bars?.length) return bars;
   } catch (e) {
     failed = e;
   }
   const others = ntSources().length > 1 && !picked.live ? picked.others : [];
   for (const src of others) {
-    const got = await ntAsk(src, "/bars", params, NT_BARS_TIMEOUT_MS).catch(() => null);
+    const got = await askBars(src, "/bars", params, NT_BARS_TIMEOUT_MS).catch(() => null);
     if (got?.bars?.length) return got;
   }
   if (failed) throw failed;
@@ -581,7 +593,9 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
     out.push({ time: step ? t + step - 1 : t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) ? v : 0 });
   }
   // intraday: by the close, onto the session grid ("x" makes finish() always place them)
-  return step ? finish(out, "x", tf, limit, BAR_ANCHORS.cme) : finish(out, native ? tf : "1D", tf, limit);
+  const candles = step ? finish(out, "x", tf, limit, BAR_ANCHORS.cme) : finish(out, native ? tf : "1D", tf, limit);
+  // what the guard found goes with them, out of sight of anything that reads them as a list
+  return Object.defineProperty(candles, "guard", { value: j.guard && !j.guard.ok ? j.guard : null });
 }
 
 // Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked
@@ -763,5 +777,6 @@ export async function passToLocalNinjaTrader(pathname, params) {
   } catch {
     body = { error: `NinjaTrader's add-on answered ${res.status}` };
   }
+  if (pathname === "/bars" && res.status === 200) body = await guard.check(body, p, (path, q) => ntAsk(src, path, q, path === "/bars" ? NT_BARS_TIMEOUT_MS : 3000));
   return { status: res.status, body };
 }

@@ -56,6 +56,33 @@ async function withOrders({ url, page, wait }) {
   ok(status === 200, `turning orders on for the made-up account answered ${status}`);
 }
 
+// The candles go wrong, as on 31 December 2026: each chart puts itself right and says so; without
+// second candles it says alerts wait; and with NinjaTrader right again the label goes.
+async function wrongCandles({ page, wait, shot, bridge }, name) {
+  await page.js(`(() => { window.app.setSymbol("CME:GC1!"); window.app.setTf("5m"); })()`);
+  await page.until(`window.app.active.cfg.symbol === "CME:GC1!" && window.app.active.bars.length > 500 && !document.querySelector(".pane-msg:not(.hidden)")`, 15000, "gold on 5 minutes");
+  const right = `(() => { const b = window.app.active.bars; return b.at(-1).time <= Date.now() / 1000 && Math.min(...b.slice(-300).map((x) => x.low)) > 1000 && !b.slice(-60).some((x, i, l) => i && x.time - l[i - 1].time > 300 && x.time - l[i - 1].time < 3000); })()`;
+  const tag = `window.app.active.el.querySelector(".guard-tag")?.textContent || ""`;
+  const since = Math.floor(Date.now() / 1000) - 3 * 3600;
+  await bridge.fault({ kind: "minutes", since });
+  await page.until(`${tag} === "candles rebuilt"`, 15000, "the label saying the candles were rebuilt");
+  await wait(1500);
+  ok(await page.js(right), "a wrong or missing candle on the chart");
+  await shot(`${name}-candles-rebuilt`);
+  await page.press(".pane.active .guard-tag, .guard-tag");
+  await wait(300);
+  ok(/rebuilt them from NinjaTrader's second-by-second prices/.test(await page.js(`document.body.innerText`)), "pressing the label doesn't say what it means");
+  await bridge.fault({ kind: "minutes", since, seconds: "off" });
+  await page.js(`window.app.active.guardAt = 0`);
+  await page.until(`${tag} === "candles wrong · alerts wait"`, 15000, "the label saying alerts wait");
+  ok(await page.js(`window.app.active.bars.at(-1).time <= Date.now() / 1000 && Math.min(...window.app.active.bars.slice(-300).map((x) => x.low)) > 1000`), "an impossible candle on the chart");
+  await shot(`${name}-candles-wrong`);
+  await bridge.fault({ kind: "off" });
+  await page.js(`window.app.active.guardAt = 0`);
+  await page.until(`${tag} === ""`, 15000, "the label gone once the candles are right");
+  ok(await page.js(right), "a candle missing after it");
+}
+
 // Delete a view and two drawings, then get both back from the list that `open` opens
 async function getBack(page, wait, open, look) {
   await page.js(`(async () => { const a = window.app; const sym = a.active.cfg.symbol; const b = a.active.shown; const t = (k) => ({ time: b[b.length - k].time, price: b[b.length - k].close });
@@ -459,6 +486,20 @@ export const SCENES = [
     run: async ({ page, wait, shot }) => {
       await page.press('#rightbar [data-side="trades"]');
       await trimReplay(page, wait, (n) => shot(`pc-replay-${n}`));
+    },
+  },
+  {
+    // NinjaTrader's minute candles go wrong while the charts are open (lib/candleguard.js)
+    name: "pc-wrong-candles",
+    size: PC,
+    run: async (t) => wrongCandles(t, "pc"),
+  },
+  {
+    name: "phone-wrong-candles",
+    size: PHONE,
+    run: async (t) => {
+      await wrongCandles(t, "phone");
+      await fits(t.page);
     },
   },
   {

@@ -354,6 +354,21 @@ body.pane-dragging, body.pane-dragging .pane-grip { cursor: grabbing; }
   pointer-events: auto;
   cursor: help;
 }
+.legend .guard-tag {
+  font: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted, #8a8f98);
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-left: 6px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.legend .guard-tag.bad { color: var(--gold, #f7a600); }
 /* while Replay or a drawing tool waits for a click on the chart, nothing over the candles takes it */
 body.picking .legend * {
   pointer-events: none !important;
@@ -1759,7 +1774,8 @@ button.al-row:active { background: var(--hover); }
 /* on the chart */
 body.phone .legend { left: 8px; top: 8px; max-width: calc(100% - 84px); }
 body.phone .legend .title, body.phone .legend .legend-reload { display: none; }
-body.phone .legend .closed-tag { margin-left: 0; }
+body.phone .legend .closed-tag, body.phone .legend .guard-tag { margin-left: 0; }
+body.phone .legend .guard-tag { padding: 3px 7px; }
 body.phone .legend .legend-toggle { height: 34px; padding: 0 11px 0 7px; margin: 2px 0; border-color: var(--border); background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--text); font-size: 15px; }
 body.phone .legend .legend-toggle i { display: none; }
 body.phone .grid .pane .pane-grip { display: none; }

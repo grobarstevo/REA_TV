@@ -90,6 +90,31 @@ function bars(root, type, value, count) {
   return out.reverse();
 }
 
+// The wrong minute candles of 31 December 2026, for testing the candle guard (lib/candleguard.js):
+//   GET /demo-fault?kind=minutes&since=<seconds>&ahead=<seconds>[&seconds=off]
+// Minute candles stop at `since`, an empty one and then a single one follow, stamped `ahead` seconds
+// in the future, with junk prices, and every new trade goes into it. Second candles stay right
+// (seconds=off: they can't be had). kind=off ends it.
+let fault = null;
+const answered = (root, type, value, count) => {
+  if (!fault || type === "second") return bars(root, type, value, count);
+  // the last ones of the wrong series: so further back than with right ones
+  const more = type === "minute" ? Math.ceil(Math.max(0, Date.now() / 1000 - fault.since) / (value * 60)) : 0;
+  return faulty(root, type, value, bars(root, type, value, count + more)).slice(-count);
+};
+function faulty(root, type, value, rows) {
+  const now = Math.floor(Date.now() / 1000);
+  const junk = price(root, now) * (root === "GC" ? -0.16 : 1.011);
+  const spoil = (b) => [b[0], b[1], Math.max(b[2], junk), Math.min(b[3], junk), b[4], b[5]];
+  if (type === "day") return [...rows.slice(0, -1), spoil(rows.at(-1))].map((b) => b.map(clean));
+  const step = value * 60;
+  const good = rows.filter((b) => b[0] + step <= fault.since);
+  const t = sessionStart(now, CME) + Math.floor((now + fault.ahead - sessionStart(now, CME)) / step) * step;
+  const last = roundTo(price(root, now), MARKETS[root][1]);
+  const flat = good.at(-1)?.[4] ?? last;
+  return [...good, [t - step, flat, flat, flat, flat, 0], spoil([t, last, last, last, last, 98765])].map((b) => b.map(clean));
+}
+
 function quote(root) {
   const tick = MARKETS[root][1];
   const now = Date.now() / 1000;
@@ -283,8 +308,13 @@ const server = http.createServer((req, res) => {
       const root = rootOf(q);
       const type = (q.get("type") || "minute").toLowerCase();
       if (!["second", "minute", "day"].includes(type)) return send(400, { error: "type must be second, minute or day" });
+      if (type === "second" && fault?.seconds === "off") return send(502, { error: "The demo fault: no second candles" });
       const value = type === "day" ? 1 : int(q.get("value"), 1, 1, 10080);
-      return send(200, { instrument: nameOf(q, root), type, value, demo: true, bars: bars(root, type, value, int(q.get("count"), 500, 1, 50000)) });
+      return send(200, { instrument: nameOf(q, root), type, value, demo: true, bars: answered(root, type, value, int(q.get("count"), 500, 1, 50000)) });
+    }
+    if (u.pathname === "/demo-fault") {
+      fault = q.get("kind") === "minutes" ? { since: Number(q.get("since")), ahead: Number(q.get("ahead")) || 22500, seconds: q.get("seconds") } : null;
+      return send(200, { demo: true, fault });
     }
     if (u.pathname === "/quote") {
       const root = rootOf(q);

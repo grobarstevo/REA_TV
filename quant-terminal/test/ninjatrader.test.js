@@ -71,7 +71,7 @@ globalThis.fetch = async (url, opts = {}) => {
 };
 const P = await import("../lib/providers.js");
 const F = await import("../lib/feeds.js");
-const ntCalls = () => calls.filter((c) => c.host === NT);
+const ntCalls = () => calls.filter((c) => c.host === NT && c.path !== "/quote"); // (the last price is asked for beside each chart)
 
 test("CME symbols beyond the index futures resolve, with TradingView's exchange names", async () => {
   for (const [typed, id] of [

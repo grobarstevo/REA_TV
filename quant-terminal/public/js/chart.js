@@ -613,6 +613,7 @@ export class ChartPane {
     this.provider = r.provider;
     this.contract = r.contract || null;
     this.notes = r.notes || [];
+    this.guard = r.guard || null;
     this.bars = tail.length ? r.candles.filter((b) => b.time < tail[0].time).concat(tail) : r.candles;
     this.mtf = Object.fromEntries(extra);
     clearInterval(this.replayTimer);
@@ -1392,6 +1393,10 @@ export class ChartPane {
     // says so and when it opens again (this device's time), so a still chart doesn't look broken.
     const closed = (this.closedShown = this.closedNote());
     if (closed) html += `<span class="closed-tag" title="No trading right now, so the chart stays still until then">${esc(closed)}</span>`;
+    // Wrong candles from NinjaTrader: rebuilt, or left out for now. The words are in the tip, and
+    // on a phone (or with a click) in a note.
+    if (this.guard?.fixed || this.guard?.bad)
+      html += `<button class="guard-tag${this.guard.bad ? " bad" : ""}" data-act="guard" title="${esc(this.notes?.[0] || "")}">${this.guard.bad ? "candles wrong · alerts wait" : "candles rebuilt"}</button>`;
     html += "</div>";
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.
@@ -1442,6 +1447,7 @@ export class ChartPane {
       const act = btn.dataset.act;
       if (act === "symbol") return this.app.openSymbolSearch();
       if (act === "reload") return this.reload();
+      if (act === "guard") return this.app.toast(this.notes?.[0] || "");
       if (act === "fold") {
         this.cfg.legendCollapsed = !folded;
         this.app.persist();
@@ -1797,6 +1803,7 @@ export class ChartPane {
         // The source changed (the bridge came on after this chart loaded from Yahoo, or went off):
         // reload all of it, so the history and the label come from one place.
         if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return void this.load({ keepView: true });
+        if (this.guardChanged(r)) return void this.load({ keepView: true });
         this.merge(r.candles);
       } catch {
         /* keep trying */
@@ -1812,6 +1819,20 @@ export class ChartPane {
       tick();
     };
     this.liveTimer = setTimeout(tick, kind());
+  }
+
+  // NinjaTrader's candles went wrong while this chart was open, or can be rebuilt by now
+  // (lib/candleguard.js): the whole chart is fetched again, at most twice a minute, so no wrong
+  // candle stays on it. So is one with a candle on it from later than now.
+  guardChanged(r) {
+    const now = Date.now();
+    const ahead = isIntraday(this.cfg.tf) && r.candles?.length && this.bars.at(-1)?.time > Math.max(r.candles.at(-1).time, now / 1000 + 120);
+    const news = r.guard && (!this.guard || Boolean(this.guard.bad) !== Boolean(r.guard.bad));
+    // (these few newest candles can be right again while older ones on the chart are still left out)
+    const over = this.guard?.bad && !r.guard;
+    if (!(ahead || news || over) || now - (this.guardAt || 0) < 30000) return false;
+    this.guardAt = now;
+    return true;
   }
 
   // The chart is in view again (the tab, the phone screen, the laptop lid): catch up now.
