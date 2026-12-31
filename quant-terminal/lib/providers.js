@@ -783,7 +783,8 @@ export const yahooAvailable = () => Date.now() > yahooDownUntil;
 
 // anchor: where bars smaller than a day start (BAR_ANCHORS in public/lib/sessions.js). Left out, it's
 // the exchange's own session open from Yahoo, like 8am London for the FTSE 100.
-async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
+// `front`: a CME root whose continuous chart this is (NQ for NQ=F): it's checked against its contract's own.
+async function yahooCandles(symbol, tf, limit, { fresh = false, anchor, front } = {}) {
   if (!yahooAvailable())
     throw new Error(
       "Yahoo is rate limiting this connection (retrying in a few minutes)",
@@ -806,6 +807,7 @@ async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
   let out = parseYahoo(j, base, { cme });
   mark("yahoo", true);
   if (cme && base === "1D") out = await cmeLastSession(symbol, out);
+  if (front && isIntraday(base)) out = await withNamed(out, base, front, j.chart.result[0].meta?.shortName);
   // On US Thanksgiving 2026 Yahoo's GC=F bars stopped at 04:58 UTC while its last trade kept
   // moving, so gold sat 9 hours behind. A closed market has its last trade inside its last bar.
   const traded = j.chart.result[0].meta?.regularMarketTime;
@@ -815,6 +817,94 @@ async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
   out = (base === tf ? out : resample(out, tf, anchor !== undefined ? anchor : yahooAnchor(j.chart.result[0].meta))).slice(-limit);
   out.last = yahooLast(j, base);
   return out;
+}
+
+// ---------- Yahoo's futures, checked ----------
+// The candles of one contract (NQH27.CME) at a size Yahoo has, kept for some minutes.
+const namedKept = new Map(); // "NQH27.CME 5m" -> { at, job }
+function namedCandles(symbol, base) {
+  if (OFFLINE || !yahooAvailable()) return null;
+  const id = `${symbol} ${base}`;
+  const hit = namedKept.get(id);
+  if (hit && Date.now() - hit.at < (base === "1m" ? 240000 : 600000)) return hit.job;
+  if (namedKept.size > 100) namedKept.delete(namedKept.keys().next().value);
+  const job = yahooCandles(symbol, base, 20000, { anchor: BAR_ANCHORS.cme });
+  namedKept.set(id, { at: Date.now(), job });
+  job.catch(() => null);
+  return job;
+}
+// The last week's minute candles of a contract as NinjaTrader names it ("NQ 03-27"), for the candle
+// guard, or null when Yahoo doesn't have it.
+export function outsideMinutes(name) {
+  const m = /^([A-Z0-9]{1,6}) (\d\d)-(\d\d)$/.exec(String(name || "").trim().toUpperCase());
+  const code = m && "FGHJKMNQUVXZ"[Number(m[2]) - 1];
+  return code && FUTURES[m[1]] ? namedCandles(yahooContract({ root: m[1], code, yy: m[3] }), "1m") : null;
+}
+feeds.setOutside(outsideMinutes);
+
+// The contract a continuous chart is on now, by Yahoo's name for it: "Nasdaq 100 Mar 27", "Micro Gold
+// Futures,Feb-2027". A long name is cut off before the month: then CME's roll date says.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export function yahooFront(root, name, now = Date.now()) {
+  const m = /[ ,](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ -](?:20)?(\d\d)$/.exec(String(name || "").trim());
+  if (m) return yahooContract({ root, code: "FGHJKMNQUVXZ"[MONTHS.indexOf(m[1])], yy: m[2] });
+  const c = FUTURES[root]?.index ? feeds.frontContract(root, now) : null; // NQH7
+  if (!c) return null;
+  const year = new Date(now).getUTCFullYear();
+  return yahooContract({ root, code: c.at(-2), yy: String(year + ((Number(c.at(-1)) - (year % 10) + 10) % 10)).slice(2) });
+}
+async function withNamed(bars, base, root, name) {
+  const symbol = yahooFront(root, name);
+  const job = symbol && namedCandles(symbol, base);
+  if (!job) return bars;
+  let timer;
+  const named = await Promise.race([job.catch(() => null), new Promise((r) => (timer = setTimeout(r, 4000, null)))]);
+  clearTimeout(timer);
+  return named?.length ? joinNamed(bars, named) : bars;
+}
+// A continuous chart held against the candles of the contract it's on now. Two faults of Yahoo's go:
+//   - it changes to the next contract in the middle of a session (ES on 14 December 2026 at 4:30 AM
+//     Chicago: a candle of 72 points that never was), so that whole session comes from the new one;
+//   - now and then a candle lacks some of its trades (NQ on 15 December at 7:30 AM: a high 35 points
+//     short), and the other one has them: a candle that lacks trades is never the taller one.
+// Sessions on an earlier contract stay as they are, and all of it when the names don't fit.
+export function joinNamed(bars, named) {
+  const [newest, last] = [bars.at(-1)?.time, named.at(-1)?.time];
+  const at = new Map(named.map((b) => [b.time, b]));
+  const sessions = new Map();
+  for (const b of bars) {
+    const k = sessionStart(b.time, BAR_ANCHORS.cme);
+    if (!sessions.has(k)) sessions.set(k, []);
+    sessions.get(k).push(b);
+  }
+  const close = (a, b) => Math.abs(a.close - b.close) <= Math.abs(a.close) * 0.0003;
+  const out = [];
+  let on = true;
+  for (const [start, list] of [...sessions].reverse()) {
+    // the newest candle still moves
+    const pairs = list.filter((b) => b.time < newest && b.time < last && at.has(b.time));
+    const end = pairs.slice(-3);
+    // (a session just begun has nothing to go by yet; the one before it does)
+    if (end.length) on &&= end.filter((b) => close(b, at.get(b.time))).length * 2 > end.length;
+    if (!on || !end.length) {
+      out.push(...list);
+      continue;
+    }
+    // three in a row that are elsewhere: up to there, and the candle that jumps, it was the old contract
+    let from = -Infinity;
+    for (let i = 2, n = pairs.length; i < n; i++) if ([0, 1, 2].every((k) => !close(pairs[i - k], at.get(pairs[i - k].time)))) from = pairs[i + 1]?.time ?? pairs[i].time;
+    const tick = Math.abs(end[0].close) * 0.00001;
+    // (far taller than the session's candles are isn't a few missing trades: that would be a spike)
+    const most = 5 * list.map((b) => b.high - b.low).sort((a, b) => a - b)[list.length >> 1] + tick;
+    for (const b of list) {
+      const c = at.get(b.time);
+      const wider = c && b.time < newest && b.time < last && c.high >= b.high - tick && c.low <= b.low + tick && c.high - c.low > b.high - b.low + tick && c.high - c.low - (b.high - b.low) <= most;
+      out.push(c && (b.time <= from || wider) ? { ...c, volume: c.volume || (b.time <= from ? 0 : b.volume) } : b);
+    }
+    const have = new Set(list.map((b) => b.time));
+    out.push(...named.filter((c) => !have.has(c.time) && c.time < Math.min(newest, last) && c.time > bars[0].time && sessionStart(c.time, BAR_ANCHORS.cme) === start));
+  }
+  return out.sort((a, b) => a.time - b.time);
 }
 
 // When the newest price in Yahoo's candles is from. The candle still being made carries the time of
@@ -1390,7 +1480,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
             ["Yahoo (delayed)", () => yahooCandles(yahooContract(contract), tf, limit, { anchor: BAR_ANCHORS.cme })],
           ])
         : feeds.futuresChain(root, tf, limit, { polygon: Boolean(FUTURES[root].index) }).concat([
-            ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit, { anchor: BAR_ANCHORS.cme })],
+            ["Yahoo (delayed)", () => yahooCandles(FUTURES[root].yahoo, tf, limit, { anchor: BAR_ANCHORS.cme, front: root })],
           ]);
       // A live refresh while NinjaTrader is on asks NinjaTrader only. When it's slow for a moment
       // (loading a long history), the refresh fails and the chart just tries again; falling back

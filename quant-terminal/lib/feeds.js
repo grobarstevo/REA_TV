@@ -532,7 +532,10 @@ async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS, asks = ntAsk) {
 // Wrong candles are caught and rebuilt from NinjaTrader's second candles (lib/candleguard.js) on the
 // computer they come from. Another copy's answer says it was looked at there (`guard`); one from an
 // older version there is looked at here.
-const guard = candleGuard();
+// (`outside`: Yahoo's minute candles of the same contract, from lib/providers.js, which uses this file)
+let outside = null;
+export const setOutside = (fn) => (outside = fn);
+const guard = candleGuard({ outside: (name) => outside?.(name) ?? null });
 export const candleState = () => guard.status();
 async function askBars(src, pathname, params, timeoutMs) {
   const j = await ntAsk(src, pathname, params, timeoutMs);
