@@ -100,6 +100,15 @@ export function suspects(bars, { step, now, symbol, last = null, reach = () => n
   const { price, far } = usualOf(bars, step);
   const newest = newestAt(now, step);
   let run = 0; // candles in a row nobody traded in
+  // In a market with a candle each minute, a single missing one is odd too: in the last two hours, where
+  // looking into it is quick. (Older ones are for the background check.)
+  let busy = null;
+  const isBusy = () => {
+    if (busy != null) return busy;
+    let holes = 0;
+    for (let k = Math.max(1, bars.length - 300); k < bars.length && holes < 4; k++) if (bars[k].time > bars[k - 1].time + step && openSeconds(symbol, bars[k - 1].time + step, bars[k].time, step) >= step) holes++;
+    return (busy = holes < 4);
+  };
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i],
       prev = bars[i - 1],
@@ -117,7 +126,8 @@ export function suspects(bars, { step, now, symbol, last = null, reach = () => n
         // quiet markets do skip a few candles: it takes three of them, and a quarter of an hour
         const gap = b.time - (prev.time + step),
           need = Math.max(2 * step, 900);
-        if (gap >= Math.max(3 * step, 900) && openSeconds(symbol, prev.time + step, b.time, need) >= need) found.push({ from: prev.time + step, why: "missing", sure: false });
+        const small = step >= 60 && gap >= step && b.time > now - 7200 && isBusy();
+        if (small ? openSeconds(symbol, prev.time + step, b.time, step) >= step : gap >= Math.max(3 * step, 900) && openSeconds(symbol, prev.time + step, b.time, need) >= need) found.push({ from: prev.time + step, why: "missing", sure: false });
       }
     }
     // a wick (or a whole candle) far from the candles on both sides of it
@@ -442,7 +452,10 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     const got = await Promise.race([Promise.resolve().then(() => outside(name)).catch(() => null), new Promise((r) => (timer = setTimeout(r, patience, null)))]);
     clearTimeout(timer);
     if (!got?.length) return [];
-    const end = (got.last || got.at(-1).time) - 120;
+    // (its last two minutes may still change, but not once the session is over)
+    const last = got.last || got.at(-1).time;
+    const close = closes(last - 1);
+    const end = last >= close - 120 && now() / 1000 > close + 900 ? close : last - 120;
     return sameContract(ours, got.filter((b) => b.time + 60 <= end), usual);
   }
 
@@ -509,7 +522,7 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
         const old = list.filter((r) => r.to > f[0] && r.from < f[1]);
         // one kept for good, and wrong only in NinjaTrader's own: nothing new
         if (old.some((r) => isFinal(r) && r.from <= f[0] && r.to >= f[1])) continue;
-        const rec = { from: Math.min(f[0], ...old.map((r) => r.from)), to: Math.max(f[1], ...old.map((r) => r.to)), upto: Math.min(upto, end) };
+        const rec = { from: Math.min(f[0], ...old.map((r) => r.from)), to: Math.max(f[1], ...old.map((r) => r.to)), upto: Math.min(runsTo(best, f[0], upto, id), end) };
         const have = best.filter((b) => b.time >= Math.min(open, sessionStart(rec.from, CME)) && b.time < rec.upto).map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
         // what an earlier one had from before these second candles
         rec.rows = [...old.flatMap((r) => r.rows).filter((r, i, all) => r[0] < have[0][0] && all.findIndex((x) => x[0] === r[0]) === i).sort((x, y) => x[0] - y[0]), ...have];
@@ -560,6 +573,19 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
       if (sides.length && sides.every((x) => b.high - Math.max(x.open, x.close) <= near && Math.min(x.open, x.close) - b.low <= near)) out.set(b.time, b);
     }
     return [...out.values()].sort((x, y) => x.time - y.time);
+  }
+  // How far minute candles go on from a time without a hole, `upto` at most: a source can end an hour
+  // ago. A session's last minutes can go by without a trade: an hour after its close that's sure.
+  function runsTo(list, from, upto, id) {
+    const symbol = `CME:${id.split("|")[0].split(" ")[0]}1!`;
+    let end = from;
+    for (const b of list) {
+      if (b.time + 60 <= end) continue;
+      if (b.time - end >= 900 && openSeconds(symbol, end, b.time, 900) >= 900) return end;
+      end = b.time + 60;
+    }
+    const close = closes(end - 1);
+    return end < close && upto >= close + 3600 && close - end <= 300 ? close : Math.min(end, upto);
   }
   // Do these candles run through a stretch, with no hole in it while the market was open?
   function covers(list, from, to, id) {

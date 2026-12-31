@@ -832,3 +832,73 @@ test("a larger candle isn't judged by minutes that aren't all there", async () =
   await guard.settled();
   for (const [value, count] of SIZES.slice(1)) right(await nt.bars(guard, "minute", value, count), m, now, value, count, `${value}m of the hour`);
 });
+
+test("the hour a stamp from the future comes true: no candle goes missing right before it", async () => {
+  // gold on 31 December: everything since 6 PM in a candle stamped 2:45 PM Chicago, checked in the
+  // background shortly before; then the clock gets there, and right candles follow
+  const m = market();
+  const kept = mem();
+  const now = at("2026-12-31T15:40");
+  const stamp = ny("2026-12-31T15:45");
+  const spoil = (type, value, rows) => {
+    if (type !== "minute") return rows;
+    const step = value * 60;
+    const s = sessionStart(stamp, BAR_ANCHORS.cme);
+    const t = s + Math.floor((stamp - s) / step) * step;
+    const inIt = rows.filter((r) => r[0] >= STOP && r[0] <= t);
+    return [...rows.filter((r) => r[0] + step <= STOP), [t, 27300, Math.max(...inIt.map((r) => r[2])), 24000, inIt.at(-1)[4], 944], ...rows.filter((r) => r[0] > t)];
+  };
+  const guard = candleGuard({ now, settle: 1, waitMs: 300, outside: elsewhere(m, now), ...kept });
+  const nt = ninja(m, now, spoil);
+  for (let k = 0; k < 26; k++) {
+    for (const [value, count] of [[1, 900], [3, 400], [5, 300], [5, 5], [15, 100], [60, 40]]) {
+      const r = await nt.bars(guard, "minute", value, count);
+      right(r, m, now, value, count, `${value}m x${count}, ${k} minutes after 3:40`);
+      assert.ok(!r.guard.bad, JSON.stringify(r.guard));
+    }
+    await guard.settled();
+    now.add(70);
+  }
+});
+
+test("a small hole in the last two hours is looked into where a candle comes every minute, and left alone in a quiet market", async () => {
+  const now = at("2027-02-10T14:00");
+  const gap = [ny("2027-02-10T13:20"), ny("2027-02-10T13:22")];
+  const lack = (type, value, rows) => (type === "minute" ? rows.filter((r) => !(r[0] >= gap[0] && r[0] + value * 60 <= gap[1])) : rows);
+  const m = market();
+  const busy = ninja(m, now, lack);
+  right(await busy.bars(candleGuard({ now, settle: null, ...mem() }), "minute", 1, 300), m, now, 1, 300, "put in");
+  // nobody trades in every fourth minute there
+  const calm = market({ quiet: (t) => Math.floor(t / 60) % 4 === 0 });
+  const nt = ninja(calm, now);
+  assert.deepEqual((await nt.bars(candleGuard({ now, settle: null, ...mem() }), "minute", 1, 300)).guard, { ok: true });
+  assert.equal(nt.asked().length, 0, "and asks for nothing");
+});
+
+test("without second candles a repaired stretch goes no further than Yahoo's candles do", async () => {
+  // Yahoo an hour behind and NinjaTrader's minutes wrong since the evening: no candle made of half its
+  // minutes, not while the session goes on, nor for good once it's over
+  const m = market();
+  const kept = mem();
+  const now = at("2026-12-31T15:31");
+  const nt = ninja(m, now, newYearsEve(), { seconds: false });
+  const guard = candleGuard({ now, settle: 1, waitMs: 300, outside: elsewhere(m, now, { late: 3600 }), ...kept });
+  const whole = async (what) => {
+    for (const [value, count] of [[1, 900], [5, 300], [15, 100], [60, 40], [240, 12]]) {
+      const r = await nt.bars(guard, "minute", value, count);
+      const want = new Map(plain(m.rows("minute", value, count + 300, now() / 1000), value * 60).map((b) => [b.time, b]));
+      const upto = now() / 1000 - 3600 - 180;
+      for (const b of plain(r.bars, value * 60)) if (b.time >= STOP && b.time + value * 60 <= upto) assert.deepEqual([b.high, b.low, b.close], [want.get(b.time)?.high, want.get(b.time)?.low, want.get(b.time)?.close], `${what}: ${value}m at ${new Date(b.time * 1000).toISOString()}`);
+    }
+    await guard.settled();
+  };
+  for (let k = 0; k < 24; k++) {
+    await whole(`${k * 7} minutes after 3:31`);
+    now.add(420);
+  }
+  for (const r of Object.values(kept.repairs()).flat()) {
+    const rows = r.rows.filter((x) => x[0] >= STOP);
+    assert.equal(rows.at(-1)[0] + 60, r.upto, "noted as far as its minutes go");
+    assert.equal(rows.length, (r.upto - STOP) / 60, "every minute since the evening");
+  }
+});
