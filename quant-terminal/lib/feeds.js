@@ -595,7 +595,7 @@ export async function ninjaTraderCandles(root, tf, limit, instrument = null) {
   // intraday: by the close, onto the session grid ("x" makes finish() always place them)
   const candles = step ? finish(out, "x", tf, limit, BAR_ANCHORS.cme) : finish(out, native ? tf : "1D", tf, limit);
   // what the guard found goes with them, out of sight of anything that reads them as a list
-  return Object.defineProperty(candles, "guard", { value: j.guard && !j.guard.ok ? j.guard : null });
+  return Object.defineProperties(candles, { guard: { value: j.guard && !j.guard.ok ? j.guard : null }, rev: { value: j.guard?.rev || null } });
 }
 
 // Whether NinjaTrader's add-on is set up and answering right now, for the status button. Asked

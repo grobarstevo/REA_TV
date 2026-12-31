@@ -11,12 +11,12 @@ import { freePort, tidy } from "./helpers.js";
 
 const DATA = (process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-hours-")));
 process.env.QT_OFFLINE = "1";
-const { barEnd, anchorOf, hoursOf, isMarketOpen, nextOpen, nyOffsetSeconds, setHours, stoppedSince } = await import("../public/lib/sessions.js");
+const { barEnd, anchorOf, hoursOf, isMarketOpen, nextOpen, nyOffsetSeconds, oldBy, setHours, stoppedSince } = await import("../public/lib/sessions.js");
 const { parseNyse, hoursKeeper } = await import("../lib/markethours.js");
 const { feedWatch } = await import("../lib/watch.js");
 test.after(() => tidy(DATA));
 beforeEach(() => setHours(null));
-const LATE = 1035000; // Yahoo's futures prices, as measured
+const LATE = 600000; // Yahoo's futures prices
 
 const ny = (s) => {
   const t = Date.parse(`${s.length > 16 ? s : `${s}:00`}Z`) / 1000;
@@ -89,13 +89,14 @@ test("NYSE's own calendar: read, checked, and a day it adds counts", () => {
 
 // A keeper on a clock of its own. nt and yahoo: when each last saw a trade (ms), or null.
 function rig(from, { symbol = "CME:NQ1!", ...over } = {}) {
-  const w = { t: ny(from), nt: () => w.t - 2000, yahoo: () => w.t - LATE, asked: { nt: 0, yahoo: 0, nyse: 0 }, page: null, changes: [], kept: {} };
+  const w = { t: ny(from), nt: () => w.t - 2000, yahoo: () => w.t - LATE, others: () => w.t - LATE, asked: { nt: 0, yahoo: 0, nyse: 0 }, page: null, changes: [], kept: {} };
+  const mine = { "CME:NQ1!": "NQ=F", "US:SPY": "SPY" }[symbol];
   const sec = (ms) => (ms == null ? null : Math.floor(ms / 1000));
   w.keeper = hoursKeeper({
     now: () => w.t,
     nyse: async () => (w.asked.nyse++, w.page || Promise.reject(new Error("no answer"))),
     nt: async () => (w.asked.nt++, sec(w.nt())),
-    yahoo: async () => (w.asked.yahoo++, sec(w.yahoo())),
+    yahoo: async (s) => (w.asked.yahoo++, sec(s === mine ? w.yahoo() : w.others())),
     load: () => w.kept,
     save: (x) => (w.kept = x),
     ...over,
@@ -140,9 +141,9 @@ test("a closure nobody planned: the chart says no trades since then, alerts stop
     const stop = ny("2027-02-10T12:00"), again = ny("2027-02-10T14:10");
     w.nt = () => (w.t < stop || w.t >= again ? w.t - 1000 : stop - 1000);
     w.yahoo = () => (w.t - LATE < stop || w.t - LATE >= again ? w.t - LATE : stop - 3000);
-    await w.run("2027-02-10T12:34");
-    assert.ok(isMarketOpen("CME:NQ1!", w.t), "not before both have stood still long enough");
-    await w.run("2027-02-10T12:42");
+    await w.run("2027-02-10T12:19");
+    assert.ok(isMarketOpen("CME:NQ1!", w.t), "not before other markets traded on without it");
+    await w.run("2027-02-10T12:28");
     assert.ok(!isMarketOpen("CME:NQ1!", w.t));
     assert.equal(said(stoppedSince("CME:NQ1!", w.t) * 1000), "Wed, Feb 10, 12:00 PM");
     assert.ok(isMarketOpen("CME:NQ1!", ny("2027-02-10T11:30")), "earlier that day it was open");
@@ -151,7 +152,69 @@ test("a closure nobody planned: the chart says no trades since then, alerts stop
     await w.run("2027-02-10T14:13");
     assert.ok(isMarketOpen("CME:NQ1!", w.t), "trading again, so it's open");
     assert.equal(w.changes.length, 2);
+    // once it's said, closing NinjaTrader doesn't take it back; a new trade on Yahoo does
+    const b = rig("2027-02-10T11:00");
+    b.nt = () => (b.t > ny("2027-02-10T13:00") ? null : Math.min(b.t - 1000, stop - 1000));
+    b.yahoo = () => (b.t - LATE < stop || b.t - LATE >= again ? b.t - LATE : stop - 3000);
+    await b.run("2027-02-10T14:10");
+    assert.ok(!isMarketOpen("CME:NQ1!", b.t));
+    await b.run("2027-02-10T14:30");
+    assert.ok(isMarketOpen("CME:NQ1!", b.t));
   }));
+
+test("all of CME standing still: said after a long time, and not when it hasn't traded since it opened", () =>
+  quietErrors(async () => {
+    const w = rig("2027-02-10T11:00");
+    const stop = ny("2027-02-10T12:00");
+    w.nt = () => Math.min(w.t - 1000, stop - 1000);
+    w.yahoo = w.others = () => Math.min(w.t - LATE, stop - 2000);
+    await w.run("2027-02-10T13:10");
+    assert.deepEqual(w.changes, []);
+    await w.run("2027-02-10T13:25");
+    assert.ok(!isMarketOpen("CME:NQ1!", w.t));
+    // NinjaTrader and Yahoo both dead since before the weekend: both had Friday's last trade anyway
+    const b = rig("2027-01-08T16:30");
+    const shut = ny("2027-01-08T17:00") - 1000;
+    b.nt = () => Math.min(b.t - 1000, shut);
+    b.yahoo = b.others = () => Math.min(b.t - LATE, shut);
+    await b.run("2027-01-11T02:00");
+    assert.deepEqual(b.changes, []);
+  }));
+
+test("Yahoo's futures standing still, as on 31 December 2026, isn't a closed market", () =>
+  quietErrors(async () => {
+    const froze = ny("2027-02-10T10:05") - 1000;
+    for (const [what, nt] of [
+      ["NinjaTrader off", () => null],
+      ["NinjaTrader on", (w) => w.t - 1000],
+      ["NinjaTrader's connection dropping while Yahoo stands still", (w) => Math.min(w.t - 1000, ny("2027-02-10T10:40"))],
+    ]) {
+      const w = rig("2027-02-10T09:30");
+      w.nt = () => nt(w);
+      w.yahoo = w.others = () => Math.min(w.t - LATE, froze);
+      await w.run("2027-02-10T16:00");
+      assert.deepEqual(w.changes, [], what);
+      assert.ok(isMarketOpen("CME:NQ1!", w.t), what);
+      if (what === "NinjaTrader off") assert.equal(w.asked.yahoo, 0, "Yahoo alone can't say it, so it isn't asked");
+    }
+  }));
+
+test("how old a price is: only while the market has been open long enough for a newer one", () => {
+  const old = (s, last, at) => Math.round(oldBy(s, ny(last) / 1000, ny(at)) / 60);
+  assert.equal(old("CME:NQ1!", "2027-02-10T10:05", "2027-02-10T10:43"), 38);
+  assert.equal(old("CME:NQ1!", "2027-02-10T10:05", "2027-02-10T10:20"), 0, "Yahoo's usual delay");
+  assert.equal(old("CME:NQ1!", "2027-02-10T16:59", "2027-02-10T17:30"), 0, "the break");
+  assert.equal(old("CME:NQ1!", "2027-02-10T16:59", "2027-02-10T18:15"), 0, "just opened: nothing newer can be here yet");
+  assert.equal(old("CME:NQ1!", "2027-02-10T16:59", "2027-02-10T18:25"), 86);
+  assert.equal(old("CME:NQ1!", "2027-01-15T16:59", "2027-01-17T12:00"), 0, "the weekend");
+  assert.equal(old("US:SPY", "2027-02-10T16:00", "2027-02-10T18:00"), 0, "free stock prices end at 4 PM");
+  assert.equal(old("US:SPY", "2027-02-10T11:00", "2027-02-10T11:45"), 45);
+  assert.equal(old("FX:EURUSD", "2027-02-10T11:00", "2027-02-10T13:00"), 120);
+  assert.equal(old("BINANCE:BTCUSDT", "2027-02-10T11:00", "2027-02-10T13:00"), 0, "no hours here to go by");
+  assert.equal(oldBy("CME:NQ1!", 0, ny("2027-02-10T13:00")), 0, "not known");
+  setHours({ live: { "cme:index": { open: false, since: ny("2027-02-10T12:00") / 1000, to: ny("2027-02-10T18:00") / 1000 } } });
+  assert.equal(old("CME:NQ1!", "2027-02-10T12:00", "2027-02-10T13:00"), 0, "a stopped market says so itself");
+});
 
 test("your data connection dropping isn't a closed market", () =>
   quietErrors(async () => {
@@ -188,30 +251,22 @@ test("trading while the calendar has it shut: it's open, until the trades end", 
     assert.equal(w.changes.length, 2);
   }));
 
-test("a weekend, an evening it should open and doesn't, and NinjaTrader closed", () =>
+test("a weekend, and an evening it should open and doesn't", () =>
   quietErrors(async () => {
     const w = rig("2027-01-08T16:30");
     const shut = ny("2027-01-08T17:00"), late = ny("2027-01-10T20:00");
     w.nt = () => (w.t < shut || w.t >= late ? w.t - 1000 : shut - 1000);
     w.yahoo = () => (w.t - LATE < shut || w.t - LATE >= late ? w.t - LATE : shut - 1000);
-    await w.run("2027-01-10T18:34");
+    w.others = () => (w.t - LATE < ny("2027-01-10T18:00") ? Math.min(w.t - LATE, shut - 1000) : w.t - LATE);
+    await w.run("2027-01-10T18:19");
     assert.deepEqual(w.changes, [], "a weekend is nothing new");
-    await w.run("2027-01-10T18:42");
+    await w.run("2027-01-10T18:28");
     assert.ok(!isMarketOpen("CME:NQ1!", w.t), "Sunday evening without a trade anywhere");
     await w.run("2027-01-10T20:04");
     assert.ok(isMarketOpen("CME:NQ1!", w.t));
-    // only Yahoo to go by: it takes longer
-    const y = rig("2027-02-10T11:00", { nt: async () => null });
-    const stop = ny("2027-02-10T12:00");
-    y.nt = () => null;
-    y.yahoo = () => Math.min(y.t - LATE, stop);
-    await y.run("2027-02-10T12:58");
-    assert.ok(isMarketOpen("CME:NQ1!", y.t));
-    await y.run("2027-02-10T13:07");
-    assert.ok(!isMarketOpen("CME:NQ1!", y.t));
   }));
 
-test("US stocks: NYSE's page once a day, an unplanned closure from the trades, and the evening left alone", () =>
+test("US stocks: NYSE's page once a day, and a day without trades shows old prices, not a closed market", () =>
   quietErrors(async () => {
     const w = rig("2027-02-11T08:00", { symbol: "US:SPY" });
     w.page = table([2027], Y2027, NOTES);
@@ -222,7 +277,8 @@ test("US stocks: NYSE's page once a day, an unplanned closure from the trades, a
     assert.equal(w.asked.nyse, 1);
     assert.ok(isMarketOpen("US:SPY", w.t));
     await w.run("2027-02-11T10:30");
-    assert.ok(!isMarketOpen("US:SPY", w.t));
+    assert.ok(isMarketOpen("US:SPY", w.t), "Yahoo alone can't say it");
+    assert.ok(oldBy("US:SPY", before / 1000, w.t) > 3600, "its prices are old, so alerts wait");
     await w.run("2027-02-11T17:00");
     assert.ok(w.asked.nyse === 1, "once a day");
     // a restart has the calendar without asking

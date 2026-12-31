@@ -138,7 +138,7 @@ test("NinjaTrader closed: index futures fall back to Polygon, the others to Yaho
   const cl = await P.getCandles("CL1!", "5m", 42);
   assert.equal(cl.provider, "Yahoo (delayed)");
   assert.ok(!calls.some((c) => c.host === "api.massive.com"), "Polygon's contract code is only for the quarterly index futures");
-  assert.ok(cl.notes.some((n) => /^Delayed about 10 minutes/.test(n)), cl.notes.join(" | "));
+  assert.ok(cl.notes.some((n) => /^Delayed 10 minutes or more/.test(n)), cl.notes.join(" | "));
   ntDown = false;
   writeFeeds({ ninjatrader: true });
 });

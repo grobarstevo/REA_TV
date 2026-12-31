@@ -5,7 +5,7 @@
 //    message for each time it stops, and one when it's back. Only when it had been live in the past
 //    few hours, so a Sunday evening with NinjaTrader never opened says nothing.
 // 2. Big news coming up, if you turn that on (Settings > News on the charts).
-// 3. Wrong candles coming through the NinjaTrader bridge (lib/candleguard.js): rebuilt, or alerts
+// 3. Wrong candles coming through the NinjaTrader bridge (lib/candleguard.js): put right, or alerts
 //    waiting. From the copy that reads that NinjaTrader; not the laptop, and not the cloud copy while
 //    the PC is up.
 //
@@ -58,7 +58,7 @@ const mins = (ms) => {
 };
 const STOPPED = {
   closed: "NinjaTrader isn't answering on your PC. Open it and log in to your data.",
-  noPrices: "NinjaTrader is open, but no new NQ price is coming in. Check its data connection. If the market itself has stopped, you get a message here about 40 minutes after.",
+  noPrices: "NinjaTrader is open, but no new NQ price is coming in. Check its data connection. If the market itself has stopped, a message here says so.",
   pcOff: "Your PC isn't answering (off, asleep or offline). Alerts carry on from the cloud copy.",
 };
 
@@ -131,7 +131,7 @@ export function feedWatch({ now = Date.now, open = () => isMarketOpen("CME:NQ1!"
     if (due && !st.told && st.lastLive && st.downSince - st.lastLive <= RECENT_MS && hours() && !(cloud && why !== "pcOff")) {
       if (!cloud && (await other().catch(() => null))?.told) st.told = { by: "cloud", at: now() };
       else {
-        said = `Live data stopped while futures are open. ${STOPPED[why]} Futures charts are about 10 minutes behind until it's back.`;
+        said = `Live data stopped while futures are open. ${STOPPED[why]} Until it's back, futures charts are 10 minutes or more behind and say how old their prices are. Alerts wait while those are over 20 minutes old.`;
         try {
           await tell(said, "stopped");
           st.told = { by: "me", at: now() };

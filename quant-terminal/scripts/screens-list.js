@@ -56,7 +56,7 @@ async function withOrders({ url, page, wait }) {
   ok(status === 200, `turning orders on for the made-up account answered ${status}`);
 }
 
-// The candles go wrong, as on 31 December 2026: each chart puts itself right and says so; without
+// The candles go wrong, as on 31 December 2026: each chart puts itself right without a word; without
 // second candles it says alerts wait; and with NinjaTrader right again the label goes.
 async function wrongCandles({ page, wait, shot, bridge }, name) {
   await page.js(`(() => { window.app.setSymbol("CME:GC1!"); window.app.setTf("5m"); })()`);
@@ -65,13 +65,11 @@ async function wrongCandles({ page, wait, shot, bridge }, name) {
   const tag = `window.app.active.el.querySelector(".guard-tag")?.textContent || ""`;
   const since = Math.floor(Date.now() / 1000) - 3 * 3600;
   await bridge.fault({ kind: "minutes", since });
-  await page.until(`${tag} === "candles rebuilt"`, 15000, "the label saying the candles were rebuilt");
+  await page.until(`window.app.active.guard?.fixed`, 15000, "the candles put right");
   await wait(1500);
   ok(await page.js(right), "a wrong or missing candle on the chart");
-  await shot(`${name}-candles-rebuilt`);
-  await page.press(".pane.active .guard-tag, .guard-tag");
-  await wait(300);
-  ok(/rebuilt them from NinjaTrader's second-by-second prices/.test(await page.js(`document.body.innerText`)), "pressing the label doesn't say what it means");
+  ok((await page.js(tag)) === "" && !/rebuilt/i.test(await page.js(`document.body.innerText + [...document.querySelectorAll(".legend [title]")].map((e) => e.title).join(" ")`)), "a message about it on the chart");
+  await shot(`${name}-candles-put-right`);
   await bridge.fault({ kind: "minutes", since, seconds: "off" });
   await page.js(`window.app.active.guardAt = 0`);
   await page.until(`${tag} === "candles wrong · alerts wait"`, 15000, "the label saying alerts wait");
@@ -79,10 +77,34 @@ async function wrongCandles({ page, wait, shot, bridge }, name) {
   await wait(3500); // through the next look at the prices
   ok((await page.js(tag)) === "candles wrong · alerts wait", "the label didn't stay");
   await shot(`${name}-candles-wrong`);
+  await page.press(".pane.active .guard-tag, .guard-tag");
+  await wait(300);
+  ok(/can't be rebuilt right now/.test(await page.js(`document.body.innerText`)), "pressing the label doesn't say what it means");
   await bridge.fault({ kind: "off" });
   await page.js(`window.app.active.guardAt = 0`);
   await page.until(`${tag} === ""`, 15000, "the label gone once the candles are right");
   ok(await page.js(right), "a candle missing after it");
+}
+
+// The bridge is off and Yahoo's prices stand still while futures trade, as on 31 December 2026: the
+// chart says how old they are; at Yahoo's usual delay, how late.
+async function oldPrices({ page, wait, shot }, name) {
+  const yahoo = (min) => page.js(`(() => { window.realFetch ||= window.fetch; const say = { us: null, live: { "cme:index": { open: true, since: ${Math.floor(Date.now() / 1000)} - 86400, to: ${Math.floor(Date.now() / 1000)} + 86400 } } };
+    window.fetch = async (u, o) => { if (String(u).includes("/api/hours")) return new Response(JSON.stringify(say), { headers: { "Content-Type": "application/json" } }); const r = await window.realFetch(u, o); if (!String(u).includes("/api/candles") || !r.ok) return r;
+      const j = await r.json(), last = Math.floor(Date.now() / 1000) - ${min} * 60 - 5; return new Response(JSON.stringify({ ...j, provider: "Yahoo (delayed)", last, candles: j.candles.filter((b) => b.time <= last), notes: ["Delayed 10 minutes or more, because CME charges for live futures data."] }), { headers: { "Content-Type": "application/json" } }); };
+    window.app.setSymbol("CME:NQ1!"); window.app.setTf("5m"); return window.app.takeHours("test" + Math.random()); })()`);
+  const text = (c) => `window.app.active.el.querySelector(".${c}")?.textContent || ""`;
+  await yahoo(38);
+  await page.until(`(${text("guard-tag")}) === "prices 38 min old · alerts wait"`, 15000, "the label saying how old the prices are");
+  await wait(600);
+  await shot();
+  await page.press(".pane.active .guard-tag, .guard-tag");
+  await wait(300);
+  ok(/newest price on this chart is from .+, 38 min ago, though this market is open/.test(await page.js(`document.body.innerText`)), "pressing the label doesn't say what it means");
+  await yahoo(11);
+  await page.js(`window.app.active.load({ keepView: true })`);
+  await page.until(`(${text("delayed-tag")}) === "delayed 11 min" && (${text("guard-tag")}) === ""`, 15000, "the label saying how late they are");
+  await shot(`${name}-delayed`);
 }
 
 // Delete a view and two drawings, then get both back from the list that `open` opens
@@ -511,6 +533,15 @@ export const SCENES = [
       await shot();
       await say({});
       await page.until(`(${tag}) === ${JSON.stringify(before)}`, 5000, "the label gone once it trades again");
+    },
+  },
+  { name: "pc-old-prices", size: PC, run: (t) => oldPrices(t, "pc") },
+  {
+    name: "phone-old-prices",
+    size: PHONE,
+    run: async (t) => {
+      await oldPrices(t, "phone");
+      await fits(t.page);
     },
   },
   {

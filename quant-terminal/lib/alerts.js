@@ -26,7 +26,7 @@ import crypto from "node:crypto";
 import { getCandles, resolve } from "./providers.js";
 import { conditionFn, resolveSeries } from "../public/lib/backtest.js";
 import { withSession, BY_ID } from "../public/lib/indicators.js";
-import { sessionOf, isMarketOpen } from "../public/lib/sessions.js";
+import { sessionOf, isMarketOpen, oldBy } from "../public/lib/sessions.js";
 import { isIntraday } from "../public/lib/series.js";
 import { hasNinjaTrader } from "./feeds.js";
 import { saw } from "./markethours.js";
@@ -486,6 +486,7 @@ export async function pairOf(a, symbol, load) {
 
 const AHEAD_S = 120;
 const HELD = "the candles coming through the NinjaTrader bridge are wrong right now, so it waits until they're right";
+const OLD = "the newest price it can get is more than 20 minutes old while this market is open, so it waits for a newer one";
 
 async function evaluateOnce(only, who = { owner: true, guests: true }) {
   const active = alerts.filter((a) => a.active && (a.user ? who.guests : who.owner));
@@ -510,12 +511,12 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
     if (only && (pub || !(await only(symbol)))) continue; // the quick checks are for your live feed
     saw(symbol); // a market somebody has an alert on: whether it trades is kept track of
     if (!isMarketOpen(symbol)) continue; // No alerts when market hours are closed
-    let bars, id, source, guard;
+    let bars, id, source, guard, last, rev;
     try {
       // Your own alerts read NinjaTrader only while it's on, as live charts do: a slow moment skips
       // this check rather than judging a crossing on 10-minute-old prices.
       const load = () => getCandles(symbol, tf, ALERT_BARS, { live: !pub });
-      ({ candles: bars, symbol: id, provider: source, guard = null } = await (pub ? people.runAs(GUEST_DATA, load) : load()));
+      ({ candles: bars, symbol: id, provider: source, guard = null, last = 0, rev } = await (pub ? people.runAs(GUEST_DATA, load) : load()));
     } catch {
       continue;
     }
@@ -528,9 +529,14 @@ async function evaluateOnce(only, who = { owner: true, guests: true }) {
       for (const a of group) a.error = HELD;
       continue;
     }
+    // Nor do old prices: Yahoo's futures can stand still for an hour while the market trades on.
+    if (oldBy(id || symbol, last)) {
+      for (const a of group) a.error = OLD;
+      continue;
+    }
     // rebuilt candles beside the wrong ones of a moment ago would look like a crossing: as with a
     // change of source, the first look only takes them in
-    if (guard?.fixed) source = `${source}, rebuilt`;
+    if (guard?.fixed || rev) source = `${source}, put right ${guard?.fixed ? "now" : ""}${rev || ""}`;
     for (const a of group) {
       const key = `${a.id}|${symbol}`;
       const seen = ticks.get(key);

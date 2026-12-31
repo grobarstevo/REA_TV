@@ -291,6 +291,18 @@ function earlyClose(market, close) {
   return at < close ? at : null;
 }
 
+// How old a symbol's newest price is (seconds), when that's more than it should be: the market has
+// been open all that time, and even Yahoo's delayed futures are only about 10 minutes late. 0 otherwise
+// (also for markets without hours here). `last`: the time of that price. US stocks count in the
+// regular session only: the free prices stop at its close.
+export const OLD_PRICE = 1200;
+export function oldBy(symbol, last, at = Date.now()) {
+  const t = secondsOf(at);
+  if (!(last > 0) || t - last < OLD_PRICE || !hoursOf(symbol)) return 0;
+  for (let back = 0; back <= OLD_PRICE; back += 300) if (!isMarketOpen(symbol, (t - back) * 1000, { extended: false })) return 0;
+  return t - last;
+}
+
 // When a closed market opens again (ms), or null while it's open (or more than 8 days away).
 // Markets open on the quarter hour, so it steps 15 minutes at a time. While trading is stopped
 // against the calendar, it's the next time a trading day starts.

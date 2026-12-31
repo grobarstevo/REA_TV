@@ -1,7 +1,7 @@
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, esc, ticker, exchange } from "./api.js";
 import { BY_ID, compute, periodKey, withSession } from "../lib/indicators.js";
-import { sessionOf, wallTime, anchorOf, barEnd, hoursOf, isMarketOpen, nextOpen, stoppedSince } from "../lib/sessions.js";
+import { sessionOf, wallTime, anchorOf, barEnd, hoursOf, isMarketOpen, nextOpen, oldBy, stoppedSince } from "../lib/sessions.js";
 import {
   parseTf,
   isIntraday,
@@ -200,7 +200,7 @@ export class ChartPane {
       this.updateLiveClock();
       // the market closing or opening again changes the legend's "Market closed" note
       const closed = this.closedNote();
-      if (closed !== this.closedShown) this.updateLegend();
+      if (closed !== this.closedShown || this.ageNote().tag !== this.ageShown) this.updateLegend();
     }, 500);
     this.updateLiveClock();
     el.addEventListener("mousedown", () => app.setActive(this), true);
@@ -614,6 +614,8 @@ export class ChartPane {
     this.contract = r.contract || null;
     this.notes = r.notes || [];
     this.guard = r.guard || null;
+    this.rev = r.rev || null;
+    this.last = r.last || 0;
     this.bars = tail.length ? r.candles.filter((b) => b.time < tail[0].time).concat(tail) : r.candles;
     this.mtf = Object.fromEntries(extra);
     clearInterval(this.replayTimer);
@@ -1358,6 +1360,18 @@ export class ChartPane {
       this.app.syncCrosshair(this, p);
   }
 
+  // How old this chart's prices are, on a source that runs late or stands still: "delayed 11 min", or
+  // "prices 38 min old" when the market traded on without them (oldBy in public/lib/sessions.js).
+  ageNote(now = Date.now()) {
+    const delayed = /delayed/i.test(this.provider || "");
+    const min = Math.floor((now / 1000 - this.last) / 60);
+    if (!this.last || this.replay || !isMarketOpen(this.cfg.symbol, now)) return { tag: delayed ? "delayed" : "", old: false };
+    if (!oldBy(this.cfg.symbol, this.last, now)) return { tag: !delayed ? "" : min >= 1 && min < 20 ? `delayed ${min} min` : "delayed", old: false };
+    const age = min < 90 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+    const at = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(this.last * 1000));
+    return { tag: `prices ${age} old`, old: true, said: `The newest price on this chart is from ${at}, ${age} ago, though this market is open. ${(this.provider || "").split(" ")[0]} hasn't sent a newer one yet, so your alerts on it wait until it does.` };
+  }
+
   // "Market closed · opens Sun 6:00 PM" while this chart's market is shut, or "" while it trades.
   // Stopped against the calendar (a halt, a closure nobody planned): "No trades since 12:00 PM".
   // Worked out once a minute (and again when the symbol or the market hours change).
@@ -1391,18 +1405,21 @@ export class ChartPane {
     // Just the symbol and timeframe (no open, high, low, close). Where the data comes from shows
     // only when it's delayed (the bridge is off, or for someone you let in); the notes
     // about it show when you hover the name.
-    const delayed = /delayed/i.test(this.provider || "");
+    const age = this.ageNote();
+    this.ageShown = age.tag;
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf}`;
-    const tip = [...(this.notes || []), "Click to change the symbol"].join("\n");
-    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span><button class="legend-reload" data-act="reload" title="Reload this chart: its candles and indicators, fetched again">${ICON.reload}</button>${delayed ? `<span class="delayed-tag" title="${esc(tip)}">delayed</span>` : ""}`;
+    const tip = [...(age.said ? [age.said] : []), ...(this.notes || []), "Click to change the symbol"].join("\n");
+    let html = `<div class="row"><span class="title" data-act="symbol" title="${esc(tip)}">${esc(name)}</span><button class="legend-reload" data-act="reload" title="Reload this chart: its candles and indicators, fetched again">${ICON.reload}</button>${age.tag && !age.old ? `<span class="delayed-tag" title="${esc(tip)}">${esc(age.tag)}</span>` : ""}`;
+    if (age.old) html += `<button class="guard-tag bad" data-act="age" title="${esc(age.said)}">${esc(age.tag)} · alerts wait</button>`;
     // While the market is shut (CME's 5 to 6pm New York break, the weekend, holidays), the chart
     // says so and when it opens again (this device's time), so a still chart doesn't look broken.
     const closed = (this.closedShown = this.closedNote());
     if (closed) html += `<span class="closed-tag" title="No trading right now, so the chart stays still until then">${esc(closed)}</span>`;
-    // Wrong candles from NinjaTrader: rebuilt, or left out for now. The words are in the tip, and
+    // Wrong candles from NinjaTrader that can't be put right for now (the ones that can need no word).
+    // The words are in the tip, and
     // on a phone (or with a click) in a note.
-    if (this.guard?.fixed || this.guard?.bad)
-      html += `<button class="guard-tag${this.guard.bad || this.guard.short ? " bad" : ""}" data-act="guard" title="${esc(this.notes?.[0] || "")}">${this.guard.short ? "candles missing" : this.guard.bad ? "candles wrong" : "candles rebuilt"}${this.guard.bad ? " · alerts wait" : ""}</button>`;
+    if (this.guard?.short || this.guard?.bad)
+      html += `<button class="guard-tag bad" data-act="guard" title="${esc(this.notes?.[0] || "")}">${this.guard.short ? "candles missing" : "candles wrong"}${this.guard.bad ? " · alerts wait" : ""}</button>`;
     html += "</div>";
     // The arrow under the indicators folds them away (TradingView's legend arrow); each chart
     // remembers it. Notes about where the data comes from stay visible either way.
@@ -1454,6 +1471,7 @@ export class ChartPane {
       if (act === "symbol") return this.app.openSymbolSearch();
       if (act === "reload") return this.reload();
       if (act === "guard") return this.app.toast(this.notes?.[0] || "");
+      if (act === "age") return this.app.toast(this.ageNote().said || "");
       if (act === "fold") {
         this.cfg.legendCollapsed = !folded;
         this.app.persist();
@@ -1809,6 +1827,7 @@ export class ChartPane {
         // The source changed (the bridge came on after this chart loaded from Yahoo, or went off):
         // reload all of it, so the history and the label come from one place.
         if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return void this.load({ keepView: true });
+        this.last = r.last || 0;
         if (this.guardChanged(r)) return void this.load({ keepView: true });
         this.merge(r.candles);
       } catch {
@@ -1836,7 +1855,9 @@ export class ChartPane {
     const news = r.guard && (!this.guard || Boolean(this.guard.bad) !== Boolean(r.guard.bad));
     // (these few newest candles can be right again while older ones on the chart are still left out)
     const over = this.guard?.bad && !r.guard;
-    if (!(ahead || news || over) || now - (this.guardAt || 0) < 30000) return false;
+    // older ones were put right for good meanwhile
+    const mended = (r.rev || null) !== (this.rev || null);
+    if (!(ahead || news || over || mended) || now - (this.guardAt || 0) < 30000) return false;
     this.guardAt = now;
     return true;
   }

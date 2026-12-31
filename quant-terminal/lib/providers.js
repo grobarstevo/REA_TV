@@ -812,8 +812,21 @@ async function yahooCandles(symbol, tf, limit, { fresh = false, anchor } = {}) {
   const lastBar = j.chart.result[0].timestamp?.at(-1);
   if (fresh && isIntraday(tf) && traded && lastBar && traded - lastBar > 3600)
     throw new Error("Yahoo's chart stopped updating while the price kept moving");
-  if (base === tf) return out.slice(-limit);
-  return resample(out, tf, anchor !== undefined ? anchor : yahooAnchor(j.chart.result[0].meta)).slice(-limit);
+  out = (base === tf ? out : resample(out, tf, anchor !== undefined ? anchor : yahooAnchor(j.chart.result[0].meta))).slice(-limit);
+  out.last = yahooLast(j, base);
+  return out;
+}
+
+// When the newest price in Yahoo's candles is from. The candle still being made carries the time of
+// its last trade; for a finished one it's the last trade there was, if that lies inside it.
+export function yahooLast(j, tf) {
+  const r = j.chart.result[0];
+  const close = r.indicators?.quote?.[0]?.close || [];
+  let i = close.length - 1;
+  while (i >= 0 && close[i] == null) i--;
+  const t = r.timestamp?.[i];
+  const traded = r.meta?.regularMarketTime;
+  return !t ? null : traded > t ? Math.min(traded, t + parseTf(tf).seconds) : t;
 }
 
 // An exchange's session open and close from Yahoo's chart details, as a bar anchor.
@@ -1210,7 +1223,6 @@ function fixture(name) {
 }
 
 // What a chart says when the candles NinjaTrader sent were wrong.
-const GUARD_FIXED = "Some of the candles that came through the NinjaTrader bridge were wrong, so this chart rebuilt them from NinjaTrader's second-by-second prices. Your alerts use the rebuilt ones too.";
 const GUARD_SHORT = "Some of the candles that came through the NinjaTrader bridge were wrong. The newest ones are rebuilt from NinjaTrader's second-by-second prices, but those don't go back far enough for all of them, so this chart has a gap.";
 const GUARD_BAD = "Some of the candles that came through the NinjaTrader bridge are wrong and can't be rebuilt right now. The impossible ones are left out, and your alerts on this market wait until they're right. It keeps trying by itself.";
 
@@ -1428,7 +1440,7 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
     }
     if (res.provider === "Yahoo (delayed)")
       notes.push(
-        "Delayed about 10 minutes, because CME charges for live futures data. Your own NinjaTrader (ninjatrader/README.md) or Polygon futures key in data/feeds.json makes it live.",
+        "Delayed 10 minutes or more, because CME charges for live futures data. Your own NinjaTrader (ninjatrader/README.md) or Polygon futures key in data/feeds.json makes it live.",
       );
     const cme = cmeParts(sym);
     let contract = null; // the contract this chart shows, so a chart can tell when NQ1! rolls
@@ -1445,11 +1457,10 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
     }
     // that this market is looked at, and when it last traded (lib/markethours.js)
     saw(sym.id, isIntraday(tf) ? res.candles.at(-1)?.time : 0);
-    // the candle guard's word on them (lib/candleguard.js)
+    // the candle guard's word on them (lib/candleguard.js). Ones it put right need no word: they're right.
     const guard = res.candles.guard || null;
     if (guard?.short) notes.unshift(`${GUARD_SHORT}${guard.bad ? " Your alerts on it wait until enough right candles follow the gap." : ""}`);
     else if (guard?.bad) notes.unshift(GUARD_BAD);
-    else if (guard?.fixed) notes.unshift(GUARD_FIXED);
     if (sym.exchange === "CME" && res.provider.startsWith("Polygon "))
       notes.push(
         `Front contract ${res.provider.slice(8)} from your Polygon key, not joined to older contracts. Whether it's live depends on your Polygon futures plan.`,
@@ -1484,6 +1495,10 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
       notes,
       ...(cme ? { contract } : {}),
       ...(guard ? { guard } : {}),
+      // which wrong ones were put right for good: an open chart loads again when this changes
+      ...(res.candles.rev ? { rev: res.candles.rev } : {}),
+      // when its newest price is from, where the source says: the chart shows how old that is
+      ...(res.candles.last ? { last: res.candles.last } : {}),
     };
   });
 }

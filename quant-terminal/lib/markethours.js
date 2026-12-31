@@ -5,8 +5,9 @@
 //    by the next morning at the latest. (CME's website doesn't let programs read it.)
 // 2. The trades. A market that trades while the calendar has it shut is open, and one where trading
 //    stopped while the calendar has it open is shut: a day of mourning, a halt, an outage, hours CME
-//    changed late. For futures that takes two sources, NinjaTrader and Yahoo, so your own data
-//    connection dropping doesn't read as a closed market.
+//    changed late. For futures that takes two sources that ended at the same moment, NinjaTrader and
+//    Yahoo, so neither your own data connection dropping nor Yahoo's prices standing still reads as a
+//    closed market. (Prices that are only old say so on the chart: oldBy in public/lib/sessions.js.)
 //
 // Only markets somebody looks at (a chart, an alert) are checked, and only when their candles don't
 // already show that they trade as they should.
@@ -18,20 +19,21 @@ const FILE = "hours";
 const NYSE = "https://www.nyse.com/markets/hours-calendars";
 const TICK_MS = Number(process.env.QT_HOURS_MS) || 60000;
 const DAY = 86400;
-// who speaks for each group of markets: NinjaTrader's name, Yahoo's, and how late Yahoo is at most
-// (seconds; its futures were 17 minutes late when measured on 31 Dec 2026)
+// who speaks for each group of markets: NinjaTrader's name and Yahoo's. Yahoo's futures come about 10
+// minutes late, and on 31 December 2026 all of CME's stood still there for up to an hour at a time
+// while they traded on, so Yahoo alone never says that a market stopped.
 export const VOICES = {
-  "cme:index": { symbol: "CME:NQ1!", root: "NQ", yahoo: "NQ=F", late: 1200 },
-  "cme:metals": { symbol: "CME:GC1!", root: "GC", yahoo: "GC=F", late: 1200 },
-  "cme:rates": { symbol: "CME:ZN1!", root: "ZN", yahoo: "ZN=F", late: 1200 },
-  "cme:fx": { symbol: "CME:6E1!", root: "6E", yahoo: "6E=F", late: 1200 },
-  "cme:crypto": { symbol: "CME:BTC1!", root: "BTC", yahoo: "BTC=F", late: 1200 },
-  us: { symbol: "US:SPY", yahoo: "SPY", late: 0 },
-  fx: { symbol: "FX:EURUSD", yahoo: "EURUSD=X", late: 0 },
+  "cme:index": { symbol: "CME:NQ1!", root: "NQ", yahoo: "NQ=F" },
+  "cme:metals": { symbol: "CME:GC1!", root: "GC", yahoo: "GC=F" },
+  "cme:rates": { symbol: "CME:ZN1!", root: "ZN", yahoo: "ZN=F" },
+  "cme:fx": { symbol: "CME:6E1!", root: "6E", yahoo: "6E=F" },
+  "cme:crypto": { symbol: "CME:BTC1!", root: "BTC", yahoo: "BTC=F" },
+  us: { symbol: "US:SPY", yahoo: "SPY", live: true },
+  fx: { symbol: "FX:EURUSD", yahoo: "EURUSD=X", live: true },
 };
 const QUIET = 600; // no trade for this long in these markets isn't a pause
-const SURE = 900; // ...and in the second source, on top of how late it is
-const ALONE = 2400; // ...or with only one source to go by
+const SAME = 120; // two sources that ended this close to each other ended at the same moment
+const LONG = 4500; // how long both must stand still when no other CME market shows that Yahoo's prices move
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -86,9 +88,11 @@ export function parseNyse(html) {
 // What the trades say about a market, against its calendar. Pure, so it can be tested:
 //   calendar(t)  open by the calendar at time t (seconds)
 //   nt, yahoo    the time of the last trade there (seconds), or null when it can't be had
+//   others       Yahoo's last trades of other CME markets, which show whether its prices move at all
+//   live         Yahoo's prices of this market aren't delayed
 //   was          this function's last answer; first: the first trade seen while it should be shut
 // gives { live: { open, since, to } | null, first }. `to`: when the calendar changes next anyway.
-export function judge({ now, calendar, nt = null, yahoo = null, late = 0, was = null, first = null }) {
+export function judge({ now, calendar, nt = null, yahoo = null, others = [], live = false, was = null, first = null }) {
   const Q = 900;
   const change = (dir) => {
     // the calendar's last (or next) change, within 5 days: markets open and shut on the quarter hour
@@ -99,22 +103,27 @@ export function judge({ now, calendar, nt = null, yahoo = null, late = 0, was = 
   const from = change(-1);
   if (!calendar(now)) {
     // Trades well after the close, coming in now, and seen to move on: it's open.
-    const t = nt ?? (late ? null : yahoo);
+    const t = nt ?? (live ? yahoo : null);
     if (t == null || t < from + 600 || t > now + 120) return { live: null, first: null };
     if (was?.open && now - t < 900) return { live: { ...was, to: change(1) }, first };
     if (now - t > 300) return { live: null, first: null };
     if (first && t > first) return { live: { open: true, since: first, to: change(1) }, first };
     return { live: null, first: first ?? t };
   }
-  // Open by the calendar: how long since the last trade, or since it opened?
-  const quiet = (t, extra) => t != null && now - Math.max(t, from) >= extra;
-  const stopped =
-    nt != null && yahoo != null
-      ? // both stand still, and Yahoo hasn't seen later trades than NinjaTrader (then it's the data connection)
-        quiet(nt, QUIET) && quiet(yahoo, late + SURE) && yahoo <= nt + 120
-      : yahoo != null && quiet(yahoo, late + ALONE);
-  if (!stopped) return { live: null, first: null };
-  return { live: { open: false, since: Math.max(nt ?? 0, yahoo) + 1, to: change(1) }, first: null };
+  const none = { live: null, first: null };
+  const shut = was && !was.open ? was : null;
+  // Once stopped, it is until either of them has a new trade (NinjaTrader may be closed by then).
+  if (shut && (nt != null || yahoo != null) && (nt ?? 0) <= shut.since && (yahoo ?? 0) <= shut.since + SAME) return { live: { ...shut, to: change(1) }, first: null };
+  if (nt == null || yahoo == null) return none;
+  // since the last trade, or since it opened
+  const last = Math.max(nt, from);
+  if (now - last < QUIET || Math.abs(yahoo - nt) > SAME) return none;
+  // Yahoo has later trades of another CME market, and none of this one: its prices do move, so this one
+  // stopped. With all of CME standing still there, the same is only said after a long time, and not
+  // about a market that hasn't traded since it opened (both had Friday's last trade anyway).
+  const moves = others.some((t) => t != null && t >= Math.max(yahoo, from) + QUIET);
+  if (!moves && !(nt >= from && now - last >= LONG)) return none;
+  return { live: { open: false, since: Math.max(nt, yahoo) + 1, to: change(1) }, first: null };
 }
 
 // Yahoo's last trade of a symbol (seconds). A small answer, asked for only when something looks off.
@@ -198,9 +207,13 @@ export function hoursKeeper({ now = Date.now, nyse = readNyse, nt = ntTrade, yah
     if (!live[market] && calendar(t) && t - u.trades < QUIET) return null;
     const a = v.root ? await nt(v.root).catch(() => null) : null;
     if (calendar(t) && a != null && t - a < QUIET) return null;
+    const shut = live[market] && !live[market].open;
+    if (calendar(t) && a == null && !shut) return null; // Yahoo alone can't say that it stopped
     // the second source only when the first has gone quiet
-    const b = calendar(t) || !v.late ? await yahooLast(market) : null;
-    const r = judge({ now: t, calendar, nt: a, yahoo: b, late: v.late, was: live[market], first: firsts[market] ?? null });
+    const b = calendar(t) || v.live ? await yahooLast(market) : null;
+    // and other markets there only when both ended at the same moment
+    const others = calendar(t) && !shut && a != null && b != null && Math.abs(a - b) <= SAME ? await Promise.all(Object.keys(VOICES).filter((m) => VOICES[m].root && m !== market).map(yahooLast)) : [];
+    const r = judge({ now: t, calendar, nt: a, yahoo: b, others, live: v.live, was: live[market], first: firsts[market] ?? null });
     firsts[market] = r.first;
     return r.live;
   }

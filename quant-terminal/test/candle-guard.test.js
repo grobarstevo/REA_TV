@@ -208,24 +208,61 @@ test("second candles that don't go back far enough: the newest are right, and it
   assert.deepEqual([one.guard.short, one.guard.bad], [true, undefined], "198 candles after it: alerts carry on");
 });
 
-test("a market caught with wrong candles has its last three days looked at, also where nothing looks odd", async () => {
-  // as found on 31 December: a spike of 110 points two evenings before, a slightly wrong candle, and
-  // eight missing with a few wrong ones around them
+test("in the background: single wrong candles and missing ones are found too, on a market where nothing looks odd", async () => {
+  // as found on ES and NQ on 31 December: a spike two evenings before, a slightly wrong candle, eight
+  // missing and a wrong one after them; and NinjaTrader slow with its second candles
   const [spike, slight, gone] = [ny("2026-12-29T18:55"), ny("2026-12-30T05:30"), ny("2026-12-30T05:35")];
-  const spoil = (type, value, rows) => {
+  const old = (type, value, rows) => {
     if (type !== "minute") return rows;
-    const old = rows
-      .filter((r) => !(r[0] >= gone && r[0] < gone + 2400))
-      .map((r) => (r[0] <= spike && r[0] + value * 60 > spike ? [r[0], r[1], r[2] + 110, r[3], r[4], r[5]] : (r[0] <= slight && r[0] + value * 60 > slight) || r[0] === gone + 2400 ? [r[0], r[1], r[2], r[3] - 25, r[4], r[5]] : r));
-    return newYearsEve()(type, value, old);
+    const has = (r, t) => r[0] <= t && r[0] + value * 60 > t;
+    return rows
+      .filter((r) => !(r[0] >= gone && r[0] + value * 60 <= gone + 2400))
+      .map((r) => (has(r, spike) ? [r[0], r[1], r[2] + 110, r[3], r[4], r[5]] : has(r, slight) || has(r, gone + 2400) ? [r[0], r[1], r[2], r[3] - 25, r[4], r[5]] : r));
   };
-  const now = at("2026-12-31T10:20");
+  for (const [what, spoil] of [["only those", old], ["and that morning's fault", (t, v, rows) => newYearsEve()(t, v, old(t, v, rows))]]) {
+    const now = at("2026-12-31T10:20");
+    const m = market();
+    const kept = mem();
+    const nt = ninja(m, now, spoil);
+    const guard = candleGuard({ now, settle: 1, waitMs: 300, ...kept });
+    let slow = true;
+    const look = async (value, count, g = guard) => {
+      const params = { root: "NQ", type: "minute", value: String(value), count: String(count), merge: "plain" };
+      return g.check(await nt.ask("/bars", params), params, async (p, q) => (slow && q.type === "second" && (await new Promise((r) => setTimeout(r, 400))), nt.ask(p, q)));
+    };
+    const before = await look(5, 700);
+    assert.equal(before.guard.rev, undefined);
+    await guard.settled();
+    slow = false;
+    const pick = (l, step) => plain(l, step).filter((b) => b.time >= ny("2026-12-29T12:00")).map((b) => [b.time, b.high, b.low]);
+    for (const g of [guard, candleGuard({ now, settle: null, ...kept })])
+      for (const [value, count] of [[5, 700], [5, 20], [1, 5000], [15, 500], [60, 300], [240, 60]]) {
+        const r = await look(value, count, g);
+        assert.ok(!r.guard.bad && !r.guard.short && r.guard.rev, `${what}, ${value}m x${count}: ${JSON.stringify(r.guard)}`);
+        assert.deepEqual(pick(r.bars, value * 60), pick(m.rows("minute", value, count, now() / 1000), value * 60), `${what}, ${value}m x${count}`);
+      }
+    if (what === "only those") assert.equal((await look(5, 700)).guard.ok, true, "and nothing is held up by it");
+    // not again for four hours
+    const asked = nt.asked().length;
+    now.add(3600);
+    await look(5, 20);
+    await guard.settled();
+    if (what === "only those") assert.equal(nt.asked().length, asked);
+  }
+});
+
+test("in the background: right candles, and a market NinjaTrader has no second candles for, are left alone", async () => {
+  const now = at("2027-02-10T14:00");
   const m = market();
-  for (const [value, count] of [[5, 1500], [5, 700], [1, 5000], [15, 500], [60, 300]]) {
-    const r = await ninja(m, now, spoil).bars(candleGuard({ now, ...mem() }), "minute", value, count);
-    assert.ok(r.guard.fixed && !r.guard.short, `${value}m x${count}: ${JSON.stringify(r.guard)}`);
-    const pick = (l) => plain(l, value * 60).filter((b) => b.time >= ny("2026-12-29T12:00")).map((b) => [b.time, b.high, b.low]);
-    assert.deepEqual(pick(r.bars), pick(m.rows("minute", value, count, now() / 1000)), `${value}m x${count}`);
+  for (const seconds of [true, false]) {
+    const kept = mem();
+    const nt = ninja(m, now, undefined, { seconds });
+    const guard = candleGuard({ now, settle: 1, waitMs: 300, ...kept });
+    const r = await nt.bars(guard, "minute", 5, 300);
+    await guard.settled();
+    assert.deepEqual(kept.repairs(), {});
+    assert.deepEqual(kept.kept(), {});
+    assert.deepEqual((await nt.bars(guard, "minute", 5, 300)).bars, r.bars);
   }
 });
 
@@ -244,24 +281,24 @@ test("a wrong stretch that's over is kept, and stays right for good, also after 
     const spike = ny("2026-12-29T18:55");
     return [...rows.filter((r) => r[0] + step <= STOP).map((r) => (r[0] <= spike && r[0] + step > spike ? [r[0], r[1], r[2] + 60, ...r.slice(3)] : r)), [t, 27976.25, 28031, 27558, 27613.25, 41552], ...rows.filter((r) => r[0] > t && r[0] >= STOP)];
   };
-  const guard = candleGuard({ now, ...kept });
-  await ninja(m, now, real).bars(guard, "minute", 5, 20);
-  assert.deepEqual(kept.repairs(), {}, "not while it goes on");
-  now.set("2026-12-31T16:40");
-  await ninja(m, now, real).bars(guard, "minute", 5, 300);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(kept.repairs(), {}, "nor before the session has closed");
-  now.set("2026-12-31T17:20");
-  await ninja(m, now, real).bars(guard, "minute", 5, 20);
-  await new Promise((r) => setTimeout(r, 20));
-  const [one] = kept.repairs()["NQ|plain"];
-  assert.ok(one.from <= STOP && one.to >= ny("2026-12-31T15:55"));
-  assert.ok(one.from <= ny("2026-12-29T18:00") && one.rows.length > 4100 && one.rows.length < 5600, `${one.rows.length} minute candles`);
+  const guard = candleGuard({ now, settle: 1, ...kept });
+  // while the session goes on, what's kept of it ends before now, and never holds a half made candle
+  for (const t of ["2026-12-31T15:52", "2026-12-31T16:40", "2026-12-31T17:20"]) {
+    now.set(t);
+    await ninja(m, now, real).bars(guard, "minute", 5, 20);
+    await guard.settled();
+    for (const r of kept.repairs()["NQ|plain"]) assert.ok(r.upto <= now() / 1000 && r.rows.at(-1)[0] < r.upto);
+    const four = await ninja(m, now, real).bars(guard, "minute", 240, 30);
+    assert.deepEqual(plain(four.bars, 14400).slice(-8).map((b) => [b.time, b.high, b.low]), plain(m.rows("minute", 240, 8, now() / 1000), 14400).map((b) => [b.time, b.high, b.low]), t);
+  }
+  const all = kept.repairs()["NQ|plain"];
+  assert.ok(all.some((r) => r.from <= STOP && r.to >= ny("2026-12-31T15:50")));
+  assert.ok(all.some((r) => r.from <= ny("2026-12-29T18:55") && r.to > ny("2026-12-29T18:55")));
   // two weeks and more on, another start, and no second candles from NinjaTrader at all
   now.set("2027-01-15T11:00");
   for (const [type, value, count] of [["minute", 60, 500], ["minute", 240, 120], ["minute", 15, 1500], ["day", 1, 20]]) {
     const r = await ninja(m, now, real, { seconds: false }).bars(candleGuard({ now, ...kept }), type, value, count);
-    assert.deepEqual(r.guard, { ok: true }, `${type} ${value}`);
+    assert.equal(r.guard.ok, true, `${type} ${value}`);
     const step = type === "day" ? 0 : value * 60;
     assert.ok(r.bars[0][0] < STOP, `${type} ${value}: goes back past it`);
     const pick = (l) => l.filter((b) => b.time > ny("2026-12-29T00:00") && b.time < ny("2027-01-06T00:00")).map((b) => [b.time, Math.round(b.high * 4), Math.round(b.low * 4)]);
@@ -426,7 +463,7 @@ const feeds = await import("../lib/feeds.js");
 const fault = (q) => fetch(`http://127.0.0.1:${port}/demo-fault?${new URLSearchParams(q)}`).then((r) => r.json());
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("the chart, the cloud copy and the laptop get rebuilt candles, and say so", async () => {
+test("the chart, the cloud copy and the laptop get rebuilt candles, without a word about it on the chart", async () => {
   const now = Math.floor(Date.now() / 1000);
   const good = await getCandles("GC1!", "5m", 200);
   assert.equal(good.guard, undefined);
@@ -434,7 +471,7 @@ test("the chart, the cloud copy and the laptop get rebuilt candles, and say so",
   await pause(450);
   const r = await getCandles("GC1!", "5m", 200);
   assert.ok(r.guard.fixed, JSON.stringify(r.guard));
-  assert.match(r.notes[0], /rebuilt them from NinjaTrader's second-by-second prices/);
+  assert.ok(!r.notes.some((n) => /rebuil|wrong/i.test(n)), r.notes.join(" "));
   assert.ok(r.candles.at(-1).time <= Date.now() / 1000);
   assert.ok(Math.min(...r.candles.map((b) => b.low)) > 2000);
   assert.ok(r.candles.length > 190);

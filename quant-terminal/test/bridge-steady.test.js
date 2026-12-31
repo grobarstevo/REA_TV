@@ -17,6 +17,7 @@ fs.writeFileSync(path.join(process.env.QT_DATA_DIR, "feeds.json"), JSON.stringif
 
 const NT = "127.0.0.1:8789";
 const MON = Date.UTC(2026, 10, 2) / 1000;
+let start = MON + 14 * 3600; // the first candle of both stand-ins
 let mode = "ok"; // ok | slow (answers after the timeout) | loading (504 from the add-on) | closed
 const yahooAsked = [];
 let yahooLater = 0; // seconds: the delayed candles moved on by this much
@@ -40,14 +41,14 @@ globalThis.fetch = async (url, opts = {}) => {
     if (u.pathname === "/bars") {
       const step = Number(u.searchParams.get("value")) * 60;
       const count = Math.min(Number(u.searchParams.get("count")), 400);
-      const bars = Array.from({ length: count }, (_, i) => [MON + 14 * 3600 + i * step, 21000 + i, 21002 + i, 20999 + i, 21001 + i, 10]);
+      const bars = Array.from({ length: count }, (_, i) => [start + i * step, 21000 + i, 21002 + i, 20999 + i, 21001 + i, 10]);
       return Response.json({ instrument: "NQ 03-27", type: "minute", value: step / 60, bars });
     }
     return Response.json({ error: "Unknown path" }, { status: 404 });
   }
   if (u.host === "query1.finance.yahoo.com") {
     yahooAsked.push(u.pathname);
-    const ts = Array.from({ length: 60 }, (_, i) => MON + 14 * 3600 + yahooLater + i * 300);
+    const ts = Array.from({ length: 60 }, (_, i) => start + yahooLater + i * 300);
     return Response.json({
       chart: { result: [{ meta: { gmtoffset: -18000 }, timestamp: ts, indicators: { quote: [{ open: ts.map(() => 25000), high: ts.map(() => 25010), low: ts.map(() => 24990), close: ts.map(() => 25005), volume: ts.map(() => 7) }] } }] },
     });
@@ -129,6 +130,10 @@ test("alerts wait out a busy NinjaTrader and a change of source", { skip: !isMar
   const fired = [];
   const off = A.onFire((e) => fired.push(e));
   const a = A.add({ symbol: "CME:NQ1!", tf: "5m", conditions: [{ left: "close", op: ">", right: 1 }], trigger: "oncePerBar", quiet: true });
+  // today's prices, because alerts wait on old ones: NinjaTrader's last candle, of 400, started 10 to 15
+  // minutes ago, and Yahoo's last, of 60, is the one before it
+  start = Math.floor(Date.now() / 300e3) * 300 - 600 - 399 * 300;
+  yahooLater = 339 * 300;
   const step = async (m) => {
     mode = m;
     await pause(450); // past the short cache for NinjaTrader charts
@@ -148,7 +153,7 @@ test("alerts wait out a busy NinjaTrader and a change of source", { skip: !isMar
     assert.equal(fired.length, 1, "the first check on the delayed prices only takes note of them");
     await step("closed");
     assert.equal(fired.length, 1, "a delayed candle older than the one it fired on doesn't fire it again");
-    yahooLater = 400 * 300;
+    yahooLater = 341 * 300; // and now the one after it
     await pause(4000); // past the cache for delayed charts
     await step("closed");
     assert.equal(fired.length, 2, "the next new candle counts as usual");

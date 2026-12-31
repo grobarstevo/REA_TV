@@ -264,7 +264,7 @@ test("without a Polygon key, futures chart Yahoo's delayed feed and say so", asy
   const r = await P.getCandles("NQ1!", "5m", 30);
   assert.equal(r.provider, "Yahoo (delayed)");
   assert.equal(r.candles.length, 30);
-  assert.ok(r.notes.some((n) => /^Delayed about 10 minutes/.test(n)), r.notes.join(" | "));
+  assert.ok(r.notes.some((n) => /^Delayed 10 minutes or more/.test(n)), r.notes.join(" | "));
 });
 
 test("with a Polygon key, futures chart the live front contract, key in a header", async () => {

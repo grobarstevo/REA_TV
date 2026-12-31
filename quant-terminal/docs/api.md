@@ -33,7 +33,7 @@ Five wrong tries from one address lock that name there for 15 minutes; 25 from t
 | `POST /api/update/auto` | Owner only. `{ on }`: updates by themselves while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
-| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
+| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes, last }`, oldest first. `last` is when the newest price is from (Yahoo only). `limit` is 10 to 20000 (default 1500) |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
 | `GET /api/hours` | `{ us: { years, closed, early }, live }`: NYSE's calendar as last read, and markets whose trades say something else than their calendar, `{ "cme:index": { open, since, to } }`. `hours` in `/api/bridge` changes when it does |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
