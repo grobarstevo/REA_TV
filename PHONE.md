@@ -125,8 +125,9 @@ A phone gets screens of its own, like TradingView's app. The PC keeps its layout
 
 - **Top:** the symbol and its change today (tap it to change symbol), the charts of this view when it has more than one (3m, 5m, 15m), and the PRI or PUB button.
 - **"∨ 8"** is how many indicators are on. Tap it for the list, tap one for its settings, hide or remove.
-- **Bar under the chart:** symbol and timeframe (swipe up or down on either for the next one, tap for all of them), drawing tools, indicators, alert, more (…) and undo.
+- **Bar under the chart:** symbol and timeframe (swipe up or down on either for the next one, tap for all of them), drawing tools, indicators, alert, more (…), undo and full screen.
 - **Turned sideways:** the chart gets the whole width, and the bar joins the top row.
+- **Full screen** (the four corners at the end of the bar): only the chart, upright or sideways. The small button at its top right leaves it, and so does Back on Android. When prices aren't live, PRI or PUB stays in view beside it. An iPhone's Safari keeps its own bars; open Quant from the home screen and they're gone too.
 - **Press and hold a price** to set an alert there.
 - **Back** on Android closes what's open before it leaves the app.
 - **Messages** come in at the top. Tap one to clear it.

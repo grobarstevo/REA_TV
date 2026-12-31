@@ -56,6 +56,66 @@ async function withOrders({ url, page, wait }) {
   ok(status === 200, `turning orders on for the made-up account answered ${status}`);
 }
 
+// Full screen: the charts alone, over the whole screen, and everything back as it was
+async function fullScreen({ page, wait, shot }, name) {
+  const pc = name === "pc";
+  const box = (sel) => page.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)]; })()`);
+  const seen = async () => ({ bars: await page.has(pc ? ".topbar" : "#phoneTop"), tabs: await page.has(pc ? ".tabstrip" : "#phoneTabs"), side: await page.has(".side"), out: await page.has("#fullExit") });
+  if (pc) await page.js(`window.app.panels.openSide("watchlist")`);
+  await wait(500);
+  const [was, wasSeen] = [await box("#grid"), JSON.stringify(await seen())];
+  await fits(page);
+  await shot(`${name}-full-button`);
+  await page.press(pc ? "#fullBtn" : '[data-pb="full"]');
+  await wait(900);
+  const size = await page.js(`[innerWidth, innerHeight]`);
+  ok(String(await box("#grid")) === String([0, 0, ...size]), `the charts are at ${await box("#grid")} on a screen of ${size}`);
+  ok(JSON.stringify(await seen()) === JSON.stringify({ bars: false, tabs: false, side: false, out: true }), `still in view: ${JSON.stringify(await seen())}`);
+  ok(await page.js(`!!document.fullscreenElement`), "the browser didn't go full screen");
+  await noOverlap(page);
+  // what the chart says at its top left is all there, also the longest warning
+  if (!pc) {
+    const cut = `[...document.querySelectorAll(".pane.active .legend .row")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.innerText)`;
+    ok(!(await page.js(cut)).length, `cut off: ${await page.js(cut)}`);
+    ok(await page.js(`(() => { const t = document.querySelector(".pane.active .legend .closed-tag, .pane.active .legend .guard-tag"); if (!t) return true; const was = t.textContent; t.textContent = "prices 38 min old · alerts wait"; const r = !${cut}.length && t.getBoundingClientRect().right < document.querySelector("#fullExit").getBoundingClientRect().left; t.textContent = was; return r; })()`), "a warning is cut off");
+  }
+  await shot(`${name}-full-screen`);
+  // a page opened from there has its way back
+  await page.js(`window.app.panels.openSide("alerts")`);
+  await wait(500);
+  ok(await page.has(".side"), "a page can't be opened");
+  await page.press(pc ? "#sideClose" : TAB("chart"));
+  await wait(300);
+  await page.press("#fullExit");
+  await wait(900);
+  ok(!(await page.js(`!!document.fullscreenElement`)), "the browser stayed full screen");
+  ok(JSON.stringify(await seen()) === wasSeen, `not back as it was: ${JSON.stringify(await seen())}`);
+  ok(String(await box("#grid")) === String(was), `the charts are at ${await box("#grid")}, not ${was}`);
+  // left the browser's own way (Escape, a phone's Back): the rest is back too
+  await page.press(pc ? "#fullBtn" : '[data-pb="full"]');
+  await wait(600);
+  await page.js(`document.exitFullscreen()`);
+  await wait(600);
+  ok(JSON.stringify(await seen()) === wasSeen, "the rows didn't come back with the browser's own way out");
+  // a browser that doesn't let a page do it (an iPhone's Safari): the charts have the whole page
+  await page.js(`(() => { document.documentElement.requestFullscreen = undefined; document.documentElement.webkitRequestFullscreen = undefined; })()`);
+  await page.press(pc ? "#fullBtn" : '[data-pb="full"]');
+  await wait(600);
+  ok((await box("#grid"))[1] === 0 && !(await seen()).bars, "the charts don't have the whole page without it");
+  if (!pc) await shot("phone-full-safari");
+  if (pc) {
+    await page.js(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+    await wait(300);
+    ok((await seen()).bars, "Escape doesn't leave it");
+    await page.js(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "F", shiftKey: true, bubbles: true }))`);
+    await wait(300);
+    ok(!(await seen()).bars && !(await page.js(`!document.querySelector("#modal").classList.contains("hidden")`)), "Shift+F doesn't do it");
+  }
+  await page.press("#fullExit");
+  await wait(300);
+  ok(JSON.stringify(await seen()) === wasSeen, "not back at the end");
+}
+
 // The candles go wrong, as on 31 December 2026: each chart puts itself right without a word; without
 // second candles it says alerts wait; and with NinjaTrader right again the label goes.
 async function wrongCandles({ page, wait, shot, bridge }, name) {
@@ -712,6 +772,23 @@ export const SCENES = [
       await wait(700);
       await fits(page);
       ok(await page.has("#phoneTabs"), "the tabs are back upright");
+    },
+  },
+  { name: "pc-full", size: PC, run: (t) => fullScreen(t, "pc") },
+  { name: "phone-full", size: PHONE, run: (t) => fullScreen(t, "phone") },
+  {
+    name: "phone-sideways-full",
+    size: PHONE_SIDE,
+    run: async ({ page, wait, shot }) => {
+      await fits(page);
+      await page.press('[data-pb="full"]');
+      await wait(800);
+      const h = await page.js(`document.querySelector(".pane.active").getBoundingClientRect().height`);
+      ok(h === 390, `the chart is ${h} high, not the whole screen`);
+      await shot();
+      await page.press("#fullExit");
+      await wait(500);
+      ok(await page.has("#phoneTop"), "the top row is back");
     },
   },
   {

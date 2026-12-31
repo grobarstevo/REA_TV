@@ -96,6 +96,9 @@
           <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
         </svg>
       </button>
+      <button id="fullBtn" class="tb icon" title="Full screen: the charts alone (Shift+F, Esc to leave)" aria-label="Full screen" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+      </button>
       <button id="settingsBtn" class="tb icon" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button id="themeBtn" class="tb icon" title="Light / dark">
         <svg viewBox="0 0 24 24">
@@ -110,6 +113,8 @@
       <section class="center">
         <div id="grid" class="grid"></div>
         <div id="phoneHint" class="ph-only" role="status" hidden></div>
+        <!-- in full screen (js/full.js): the way out, and the bridge button beside it when the prices aren't live -->
+        <div id="fullBar" hidden><button id="fullExit" type="button" title="Leave full screen (Esc)" aria-label="Leave full screen"><svg viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" /></svg></button></div>
       </section>
       <aside class="side">
         <div class="side-head">

@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## Full screen, 31 Dec 2026 (version 135)
+
+On the user's yes ("Yes add it on both"): a button in the computer's top bar and at the end of the phone's bar (`public/js/full.js`).
+
+- The charts alone fill the screen, and the browser's own bars go too. The way out is the small button, Escape or Shift+F, and a phone's Back. The side panel is back as it was.
+- Checked in a real browser at computer, phone and sideways phone size (`scripts/screens.js full`): the charts reach every edge, a page opened meanwhile has its way back, and it's left cleanly by the button and by the browser. When prices aren't live, the bridge label stays in view.
+- An iPhone's Safari doesn't let a page hide its bars; the app says so once. **Not tried on a real phone.**
+
 ## Market hours that follow the real markets, 31 Dec 2026
 
 Version 129 (`lib/markethours.js`, `public/lib/sessions.js`). Holidays and early closes for CME's stock index, metals, currency, rate and crypto futures, US stocks and forex come from rules that work for any year; NYSE's own calendar is read once a day; and the trades overrule both.

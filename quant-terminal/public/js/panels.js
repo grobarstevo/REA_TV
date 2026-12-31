@@ -276,6 +276,17 @@ export function initPanels(app) {
   }
   P.openSide = openSide;
   P.closeSide = () => (PICKERS.includes(sideTab) && sideOpen() ? pickDone() : setSideOpen(false));
+  // full screen (js/full.js): the panel folds away, and is back afterwards as it was
+  let folded = false;
+  P.fold = (yes) => {
+    if (yes) {
+      P.pickDone();
+      folded = sideOpen();
+      if (!folded) return;
+      mainEl.classList.add("side-closed");
+      paintRightbar();
+    } else if (folded && !sideOpen()) openSide(sideTab);
+  };
   P.redrawSide = () => showSide(sideTab === "menu" && !app.phone?.on ? "watchlist" : sideTab);
   $("#rightbar").onclick = (e) => {
     const t = e.target.closest("[data-side]")?.dataset.side;

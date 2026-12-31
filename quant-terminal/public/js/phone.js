@@ -1,6 +1,6 @@
 // The phone's own screens, laid out like TradingView's app: Watchlist, Chart, Alerts, Book and Menu
 // along the bottom, one full-screen chart with its own bar (symbol, timeframe, drawing, indicators,
-// alert, more, undo), and the chart alone when the phone is turned sideways. The same app underneath:
+// alert, more, undo, full screen), and the chart alone when the phone is turned sideways. The same app underneath:
 // the pages are the side panels (js/panels.js), the charts are the view's own, and views, drawings,
 // alerts and settings are shared with the computer. A computer or a tablet never sees any of this.
 import { api, esc, fmtPrice, fmtPct, ticker, exchange } from "./api.js";
@@ -28,6 +28,7 @@ const I = {
   bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20h4"/>',
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   undo: '<path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2" transform="translate(0 -3)"/>',
+  full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
   views: '<path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z"/>',
   trades: '<path d="M5 17l5-6 4 3 5-8"/><circle cx="5" cy="17" r="1.6"/><circle cx="19" cy="6" r="1.6"/>',
   orders: '<path d="M7 20V5M3.5 8.5 7 5l3.5 3.5M17 4v15M13.5 15.5 17 19l3.5-3.5"/>',
@@ -200,6 +201,7 @@ export function initPhone(app) {
     ["alert", "bell", "Create alert"],
     ["more", "more", "More"],
     ["undo", "undo", "Undo the last drawing"],
+    ["full", "full", "Full screen"],
   ]
     .map(([a, i, l]) => `<button type="button" data-pb="${a}" aria-label="${l}">${ico(I[i])}</button>`)
     .join("")}`;
@@ -214,6 +216,7 @@ export function initPhone(app) {
     if (a === "alert") panels().openAlertDialog();
     if (a === "more") moreSheet(b);
     if (a === "undo") app.undoDrawing();
+    if (a === "full") app.full.toggle();
   };
   app.bindWheel($("[data-pb=tf]", bar), { list: () => app.quickTfs(), at: () => app.active?.cfg.tf, pick: (tf) => app.setTf(tf) });
   app.bindWheel($("[data-pb=symbol]", bar), { list: symbols, at: () => app.active?.cfg.symbol, name: ticker, pick: (s) => app.setSymbol(s) });

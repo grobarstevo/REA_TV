@@ -14,6 +14,7 @@ import { initDesk, openOrderSetup } from "./orders.js";
 import { initExtras } from "./extras.js";
 import { openTradeReplay } from "./replay.js";
 import { initPhone, onPhone } from "./phone.js";
+import { initFull } from "./full.js";
 import { deletedBox } from "./deleted.js";
 import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd, hoursOf, setHours } from "../lib/sessions.js";
@@ -45,7 +46,9 @@ function popUnder(pop, btn, close) {
   pop.style.top = `${Math.round(r.bottom + 6)}px`;
   pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)))}px`;
   const away = (e) => {
-    if (e.type === "keydown" ? e.key === "Escape" : !pop.contains(e.target) && !btn.contains(e.target)) close();
+    if (e.type === "keydown" ? e.key !== "Escape" : pop.contains(e.target) || btn.contains(e.target)) return;
+    if (e.type === "keydown") e.stopPropagation(); // this menu only, not full screen as well
+    close();
   };
   // opened by a click, so the press that opened it is already over
   document.addEventListener("pointerdown", away, true);
@@ -273,6 +276,7 @@ class App {
     this.startChartChecks();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    this.full = initFull(this); // full screen, on a computer and a phone (js/full.js)
     this.extras = initExtras(this); // news lines, your trades and price alerts on every chart
     this.desk = initDesk(this); // placing orders, once you've turned it on at the PC
     setTimeout(() => this.desk.start(), 1500);
@@ -313,7 +317,7 @@ class App {
   // sideways, in the tab row, and on a phone at the top of the chart, so it's always in view.
   placePill() {
     const narrow = window.matchMedia("(max-width: 900px)").matches;
-    (this.phone?.on || onPhone() ? $("#phonePill") : narrow ? $("#tabstrip") : $(".topbar"))?.append($("#bridgeBtn"));
+    (this.full?.on ? $("#fullBar") : this.phone?.on || onPhone() ? $("#phonePill") : narrow ? $("#tabstrip") : $(".topbar"))?.append($("#bridgeBtn"));
   }
 
   // Another device (the phone, the other computer, the cloud copy) changed the workspace: reload
@@ -2517,8 +2521,9 @@ class App {
         if (this.active?.drawings.selected) {
           this.active.drawings.selected = null;
           this.active.drawings.update();
+          return;
         }
-        return;
+        return this.full.leave();
       }
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Tab" && $("#modal").classList.contains("hidden") && !document.activeElement?.closest?.(".side, .candle-pop, .tf-menu")) {
@@ -2542,6 +2547,10 @@ class App {
         return;
       }
       if (!$("#modal").classList.contains("hidden")) return;
+      if (e.shiftKey && e.key === "F") {
+        e.preventDefault();
+        return e.repeat ? undefined : this.full.toggle();
+      }
       if (/^[a-z0-9^]$/i.test(e.key)) {
         e.preventDefault();
         this.openSymbolSearch(e.key.toUpperCase());
