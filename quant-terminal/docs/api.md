@@ -30,7 +30,8 @@ Five wrong tries from one address lock that name there for 15 minutes; 25 from t
 | `GET /api/update` | Owner only. `{ ok, current, behind, commits, latest, canUpdate, reason, testsFailed, previous, lastNote, auto }`: what this copy runs and what's new on GitHub (it fetches first). `auto` is `{ on, quietNow, next, last, cloud }` for updates by themselves |
 | `POST /api/update` | Owner only. Runs the new version's own tests on a separate copy (a git worktree), moves to it (fast-forward only), checks it starts, then restarts on the same port. `{ from, to, sha, tests, commits, restarting }`. `?skipTests=1` only for a version whose tests already failed here |
 | `POST /api/update/undo` | Owner only. Back to the version before the last update, then restarts |
-| `POST /api/update/auto` | Owner only. `{ on }`: updates by themselves while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM) |
+| `POST /api/update/auto` | Owner only. `{ on }`: updates by themselves while futures are closed (Mon to Thu 5:00 to 5:45 PM New York, Fri 5 PM to Sun 5:45 PM, and CME holidays) |
+| `POST /api/update/addon` | Owner only. Puts a new NinjaTrader add-on in again that NinjaTrader didn't load, now instead of half a day later. 409 while futures are open |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes, last }`, oldest first. `last` is when the newest price is from (Yahoo only). `limit` is 10 to 20000 (default 1500) |

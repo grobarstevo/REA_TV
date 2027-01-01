@@ -141,6 +141,7 @@ test("a guest can't reach your files, keys, sync folder, people list, or the cod
     ["POST", "/api/update", {}],
     ["POST", "/api/update/auto", { on: false }],
     ["POST", "/api/update/undo", {}],
+    ["POST", "/api/update/addon", {}],
   ]) {
     const r = method === "GET" ? await get(p, "sam") : await send(method, p, body, "sam");
     assert.equal(r.status, 403, `${method} ${p}`);

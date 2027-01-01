@@ -1020,7 +1020,7 @@ async function route(req, res, url, p, q, user) {
       if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus({ recent: q.startup === "1" }));
       if (p === "/api/peer/update" && req.method === "POST") {
         const { action, skipTests, on } = await readBody(req);
-        if (!["update", "undo", "auto"].includes(action)) return send(res, 400, { error: "Unknown update action" });
+        if (!["update", "undo", "auto", "addon"].includes(action)) return send(res, 400, { error: "Unknown update action" });
         return await updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
       }
       // your PC bringing the laptop its version (lib/machines.js): each one's public key, which the
@@ -1180,7 +1180,7 @@ async function route(req, res, url, p, q, user) {
     if (p === "/api/tailscale" && req.method === "GET" && !peer.isStandby()) return send(res, 200, peer.role() ? await tailscale.state({ fresh: true }) : null);
     const what = UPDATE_PAGE[`${req.method} ${p}`];
     if (what) {
-      if (peer.isStandby() && !["status", "update", "undo", "auto"].includes(what)) return send(res, 409, { error: "Open this on your PC's or laptop's own link (PRI): the public link can't do that." });
+      if (peer.isStandby() && !["status", "update", "undo", "auto", "addon"].includes(what)) return send(res, 409, { error: "Open this on your PC's or laptop's own link (PRI): the public link can't do that." });
       const ask = { what };
       // ?startup=1: the app asking as it opens (app.js checkForUpdate); a recent answer will do
       if (what === "status") ask.recent = q.startup === "1";
@@ -1226,6 +1226,7 @@ const UPDATE_PAGE = {
   "POST /api/update": "update",
   "POST /api/update/undo": "undo",
   "POST /api/update/auto": "auto",
+  "POST /api/update/addon": "addon",
   "GET /api/machines": "list",
   "POST /api/machines": "with",
   "POST /api/update/file": "file",
@@ -1251,7 +1252,7 @@ async function updateAsk(res, ask, port, { far = false } = {}) {
     return send(res, 200, { ok: true });
   }
   if (ask.what === "install") return await updateDo(res, "file", { skipTests: ask.skipTests === true }, port);
-  if (["update", "undo", "auto"].includes(ask.what)) return await updateDo(res, ask.what, { skipTests: ask.skipTests === true, on: ask.on }, port);
+  if (["update", "undo", "auto", "addon"].includes(ask.what)) return await updateDo(res, ask.what, { skipTests: ask.skipTests === true, on: ask.on }, port);
   return send(res, 400, { error: "Unknown update action" });
 }
 // On the laptop: the PC does it, asked over its private link with the laptop's own signature. With
@@ -1290,10 +1291,11 @@ async function laptopViaPc(res, ask, far) {
 const UPDATE_RECENT_MS = 10 * 60000;
 let lastUpdateStatus = { at: 0, st: null };
 async function updateStatus({ recent = false } = {}) {
-  // (Tailscale's connection is always as it is now)
+  // (Tailscale's connection and NinjaTrader's add-on are always as they are now)
   const ts = peer.role() && !peer.isStandby() ? await tailscale.state() : null;
-  if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return { ...lastUpdateStatus.st, tailscale: ts };
-  const st = { ...(await update.check()), auto: autoupdate.status(), addon: ntaddon.status() };
+  const addon = ntaddon.status();
+  if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return { ...lastUpdateStatus.st, addon, tailscale: ts };
+  const st = { ...(await update.check()), auto: autoupdate.status(), addon };
   if (peer.role() === "primary") {
     const b = await peer.peerBuild();
     st.cloud = b === undefined ? { on: false } : { on: true, sha: b, number: await update.numberOf(b) };
@@ -1306,6 +1308,7 @@ async function updateStatus({ recent = false } = {}) {
 // Update now, Go back, or the switch for updates by themselves, done here (on the PC).
 async function updateDo(res, action, { skipTests = false, on } = {}, port) {
   if (action === "auto") return send(res, 200, autoupdate.setOn(on));
+  if (action === "addon") return send(res, 200, await ntaddon.tryAgain({ quiet: autoupdate.quietNow() }));
   if (action === "update" && peer.role() === "primary" && updater) {
     // nothing new on GitHub (or it isn't answering), but another of your machines runs another
     // version: bring the ticked ones to this one (cloudOnly: this PC itself doesn't restart)

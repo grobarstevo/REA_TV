@@ -85,10 +85,59 @@ test("NinjaTrader doesn't load it: nudged once, then the one before goes back, w
   clock += 3 * 60000;
   assert.equal(await look(), "putBack");
   assert.equal(fs.readFileSync(installed, "utf8"), OLD, "NinjaTrader keeps compiling, and the bridge works as before");
-  assert.match(said[0], /didn't load the new Quant Terminal add-on \(1\.1\.0\).*1\.0\.0.*put back.*press F5/);
+  assert.match(said[0], /didn't load the new Quant Terminal add-on \(1\.1\.0\).*1\.0\.0.*put back.*NinjaScript Editor.*Try again/);
+  assert.equal(N.status().failed, "1.1.0");
   clock += 60 * 60000;
-  assert.equal(await look(), "wait", "that version isn't tried again by itself");
+  assert.equal(await look(), "wait", "not over and over");
   assert.equal(fs.readFileSync(installed, "utf8"), OLD);
+});
+
+test("one that didn't load is tried again half a day later, only while futures are closed, and said once", async () => {
+  fresh();
+  await look();
+  await fails();
+  clock += 12 * 3600000;
+  quiet = false;
+  assert.equal(await look(), "wait", "futures are open");
+  quiet = true;
+  assert.equal(await look(), "copied");
+  assert.equal(N.status().failed, null);
+  await fails();
+  assert.equal(fs.readFileSync(installed, "utf8"), OLD);
+  assert.equal(said.length, 1, "one message, not one a day");
+  clock += 12 * 3600000;
+  assert.equal(await look(), "copied");
+  running = "1.1.0"; // the editor window was open this time
+  assert.equal(await look(), "done");
+  assert.match(said[1], /updated itself to 1\.1\.0/);
+  assert.equal(N.status().failed, null);
+});
+
+test("Try again: refused while futures are open, else it's tried at once", async () => {
+  fresh();
+  await look();
+  await fails();
+  await assert.rejects(N.tryAgain({ quiet: false }), { status: 409, message: /Futures are open/ });
+  assert.equal(N.status().failed, "1.1.0");
+  const stop = N.keepUpToDate({ source, folders: N.ninjaTraderFolders(home), bridge: async () => ({ ok: true, version: running }), quiet: () => quiet, now: () => clock, notify: async (t) => said.push(t) });
+  const r = await N.tryAgain({ quiet: true });
+  stop();
+  assert.equal(r.addon.waiting, "1.1.0");
+  assert.equal(fs.readFileSync(installed, "utf8"), NEW);
+  running = "1.1.0";
+  assert.equal(await look(), "done");
+});
+
+test("compiled by hand after it didn't load: the Updates page stops saying it failed", async () => {
+  fresh();
+  await look();
+  await fails();
+  running = "1.1.0";
+  quiet = false;
+  assert.equal(await look(), "done");
+  assert.match(said.at(-1), /runs the new Quant Terminal add-on \(1\.1\.0\)/);
+  assert.equal(N.status().failed, null);
+  assert.equal(await look(), "none");
 });
 
 test("copied in by setup but not compiled yet: it's saved again to nudge NinjaTrader", async () => {

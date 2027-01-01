@@ -333,11 +333,11 @@ export function addonVerdict({ want, has, live, open, gaveUp }) {
   const text = `NinjaTrader's add-on: this version is ${want}; the file in NinjaTrader is ${has || "?"}; ${where}.`;
   const now = "node scripts/ninjatrader.js setup, then F5 in NinjaTrader's NinjaScript Editor";
   if (gaveUp === want)
-    return { kind: "fix", text, more: `NinjaTrader didn't load it when it tried by itself, so it needs you: ${now}. If red errors show, send them to Claude.` };
+    return { kind: "fix", text, more: `NinjaTrader didn't load it when it tried by itself: it only does while its NinjaScript Editor window is open. In NinjaTrader: New > NinjaScript Editor, leave it open, then press Try again in Quant Terminal under Settings > Updates (it also tries again by itself while futures are closed). Or by hand: ${now}. If red errors show, send them to Claude.` };
   return {
     kind: "wait",
     text,
-    more: `Nothing to do: it goes in by itself at the next futures break (5 to 5:45 PM New York, or the weekend) with NinjaTrader and Quant Terminal open, and the bridge keeps working meanwhile. To do it now instead: ${now}.`,
+    more: `Nothing to do: it goes in by itself at the next futures break (5 to 5:45 PM New York, a CME holiday or the weekend) with NinjaTrader, its NinjaScript Editor window and Quant Terminal open, and the bridge keeps working meanwhile. To do it now instead: ${now}.`,
   };
 }
 

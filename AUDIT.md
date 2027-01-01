@@ -38,6 +38,14 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## What an audit of 135 on the PC found, 1 Jan 2027 (version 136)
+
+Read on the PC itself, with its own NinjaTrader: no candle missing at 1, 3, 5 or 15 minutes in the week the second candles cover, except on 24 December. Two things were open:
+
+- **MNQ stopped at 10:00 and MGC at 8:20 (Chicago) on 24 December.** The background check looked back exactly seven days, and that morning had just passed the edge when 135 went in; Yahoo's minutes still had it (they hold seven days of trading). It now looks back as far as those go (`OUTSIDE_REACH` in `lib/candleguard.js`). Repeated here with the PC's own hours and Yahoo's real minutes: 25 and 43 five-minute candles missing on 135, none of those Yahoo has on 136, also looked at on 2 and 3 January. **Not in Yahoo**: MGC 8:20 to 8:30, and the last minutes after 12:00. Only NinjaTrader can give those, once add-on 1.3.2 runs; alerts aren't held for them.
+- **Add-on 1.3.2 didn't go in.** Quant copied it at the 4 PM close, NinjaTrader didn't load it, and 1.3.1 was put back. NinjaTrader's support says a changed file is only picked up while the NinjaScript Editor window is open; 1.3.1 did go in by itself on 23 December. Now the message says to open that window, it's tried again by itself half a day later instead of never, and Settings > Updates has a button for it. **Not proven on the real NinjaTrader**: that the closed window was the reason.
+- **CME's holidays count as closed hours** for updates and the add-on (`quietNow`), by the same calendar as the charts. Compared with the old hours at every five minutes of 14 months: only holidays and the hours after early closes differ.
+
 ## Full screen, 31 Dec 2026 (version 135)
 
 On the user's yes ("Yes add it on both"): a button in the computer's top bar and at the end of the phone's bar (`public/js/full.js`).

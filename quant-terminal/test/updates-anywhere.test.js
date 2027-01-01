@@ -94,6 +94,8 @@ test("Update now, Go back and the switch on the cloud copy are done by the PC", 
   r = await call("POST", "/api/update/auto", { on: false });
   assert.deepEqual(asked.at(-1).body, { action: "auto", on: false });
   assert.deepEqual(r.body, { on: false, via: "cloud" });
+  await call("POST", "/api/update/addon");
+  assert.equal(asked.at(-1).body.action, "addon", "NinjaTrader's add-on, tried again on the PC");
 });
 
 test("what the PC refused comes back in its own words", async () => {

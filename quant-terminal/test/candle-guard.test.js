@@ -676,10 +676,10 @@ test("alerts: none goes out on a wrong candle, they wait while it can't be rebui
 
 // ---------- held against another source (Yahoo's minute candles) ----------
 // Yahoo's candles of the same contract: right, but `late` seconds behind. fault(rows) changes them.
-const elsewhere = (m, now, { late = 3600, fault = (rows) => rows } = {}) => {
+const elsewhere = (m, now, { late = 3600, fault = (rows) => rows, most = 7000 } = {}) => {
   const f = async (name) => {
     f.asked.push(name);
-    const rows = fault(m.rows("minute", 1, 7000, Math.floor(now() / 1000) - late));
+    const rows = fault(m.rows("minute", 1, most, Math.floor(now() / 1000) - late));
     return Object.assign(plain(rows, 60), { last: Math.floor(now() / 1000) - late });
   };
   f.asked = [];
@@ -1093,5 +1093,21 @@ test("a chart whose feed stands still goes on from the second candles: after the
       now2.add(20);
     }
     assert.ok(!asked.some((a) => a.startsWith("second")), `${when}: ${asked}`);
+  }
+});
+
+test("the background check goes as far back as Yahoo's minutes do, also past seven days", async () => {
+  // MNQ on 24 December, looked at on the evening of the 31st: its last hours gone from NinjaTrader's minutes
+  // and its seconds, seven days and some hours ago. Yahoo's seven days are days of trading, so it had them.
+  const m = market();
+  const [a, z] = [ny("2027-02-03T11:00"), ny("2027-02-03T16:59")];
+  const gone = (type, value, rows) => rows.filter((r) => r[0] < a || r[0] > z);
+  for (const when of ["2027-02-10T20:20", "2027-02-11T20:20"]) {
+    const now = at(when);
+    const nt = ninja(m, now, gone);
+    const guard = candleGuard({ now, settle: 1, waitMs: 300, outside: elsewhere(m, now, { most: 10000 }), ...mem() });
+    await nt.bars(guard, "minute", 5, 2200);
+    await guard.settled();
+    for (const [value, count] of [[5, 2200], [15, 750], [60, 190]]) right(await nt.bars(guard, "minute", value, count), m, now, value, count, `${value}m on ${when}`);
   }
 });

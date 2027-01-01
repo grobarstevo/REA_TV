@@ -1,8 +1,8 @@
 // Updates by themselves (Settings > Updates > Install updates by themselves; on unless you turn it off).
 //
 // - When: only while futures are closed, so a restart never lands while you're trading: the CME
-//   daily break (Monday to Thursday, 5:00 to 5:45 PM New York time) and the weekend (Friday 5:00 PM
-//   to Sunday 5:45 PM). "Update now" on the Updates page still works any time.
+//   daily break (Monday to Thursday, 5:00 to 5:45 PM New York time), the weekend (Friday 5:00 PM to
+//   Sunday 5:45 PM) and CME's holidays. "Update now" on the Updates page still works any time.
 // - What: the newest version on GitHub, the same way as Update now (lib/update.js): its own tests
 //   on a separate copy first, then the start-up check, then a restart that goes back by itself if
 //   the new version won't answer. A version that failed is left alone until a newer one is on GitHub.
@@ -23,6 +23,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import * as store from "./store.js";
 import * as update from "./update.js";
+import { isMarketOpen, nextOpen } from "../public/lib/sessions.js";
 
 const EVERY_MS = Number(process.env.QT_AUTOUPDATE_MS) || 10 * 60000;
 const CLOUD_RETRY_MS = 6 * 3600000; // a cloud copy that didn't take a version is tried again after this
@@ -34,14 +35,16 @@ export function nyTime(d = new Date()) {
   return { day: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday), mins: Number(parts.hour) * 60 + Number(parts.minute) };
 }
 
-// Futures closed, with time to spare before they open again at 6 PM.
+// One of each kind of CME hours (crypto hardly ever closes, so it doesn't count).
+const MARKETS = ["CME:NQ1!", "CME:GC1!", "CME:6E1!", "CME:ZN1!"];
+const SPARE_MS = 15 * 60000;
+
+// Futures closed, all of them, with a quarter of an hour to spare before they open again at 6 PM: the
+// daily break, the weekend, and a holiday or the hours after an early close. By CME's calendar, and
+// not while the trades say a market is open after all.
 export function quietNow(d = new Date()) {
-  const { day, mins } = nyTime(d);
-  const FIVE = 17 * 60, LAST = 17 * 60 + 45;
-  if (day === 6) return true; // Saturday
-  if (day === 5) return mins >= FIVE; // Friday from 5 PM
-  if (day === 0) return mins < LAST; // Sunday until 5:45 PM
-  return mins >= FIVE && mins < LAST; // Monday to Thursday, the daily break
+  const t = d.getTime();
+  return MARKETS.every((m) => !isMarketOpen(m, t) && !isMarketOpen(m, t, { calendar: true }) && nextOpen(m, t) - t > SPARE_MS);
 }
 
 // The next time quietNow() turns true (to the minute), for "installs at …" on the Updates page.

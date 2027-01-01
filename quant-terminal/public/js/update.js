@@ -57,7 +57,24 @@
   // NinjaTrader's add-on follows updates by itself (lib/ntaddon.js): what it did last.
   function showAddon(nt) {
     $("autoAddon").textContent = nt?.waiting ? `NinjaTrader add-on: ${nt.waiting} copied in, waiting for NinjaTrader to load it.` : nt?.last ? `NinjaTrader add-on: ${nt.last.text} (${when(nt.last.at)})` : "";
+    $("addonAgain").hidden = !nt?.failed;
   }
+  // Tried again now: copied in, then followed until NinjaTrader runs it or the one before is back (about 6 minutes).
+  $("addonAgain").onclick = async () => {
+    $("addonAgain").disabled = true;
+    try {
+      let nt = (await api("/api/update/addon", "POST")).addon;
+      for (const until = Date.now() + 9 * 60000; ; ) {
+        showAddon(nt);
+        if (!nt?.waiting || Date.now() > until) break;
+        await sleep(5000);
+        nt = (await api("/api/update?startup=1").catch(() => null))?.addon || nt;
+      }
+    } catch (e) {
+      $("autoAddon").textContent = e.message;
+    }
+    $("addonAgain").disabled = false;
+  };
   $("auto").onchange = async () => {
     $("auto").disabled = true;
     try {

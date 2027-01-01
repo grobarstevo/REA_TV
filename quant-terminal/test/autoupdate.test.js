@@ -34,6 +34,18 @@ test("it installs only while futures are closed, with time to spare before 6 PM"
   assert.equal(A.quietNow(at(SUN_610PM)), false, "Sunday after the open");
   assert.equal(A.quietNow(at(FRI_459PM)), false, "Friday still trading");
   assert.equal(A.quietNow(at(FRI_5PM)), true, "Friday after the close");
+  // holidays and early closes, as CME has them
+  for (const [when, want, what] of [
+    ["2026-12-31T21:59:00Z", false, "New Year's Eve, still trading"],
+    ["2027-01-01T01:30:00Z", true, "New Year's Eve, 8:30 PM: shut until Sunday"],
+    ["2027-01-01T15:10:00Z", true, "New Year's Day"],
+    ["2026-12-24T18:30:00Z", false, "24 December, 1:30 PM: metals trade until 1:45"],
+    ["2026-12-24T18:50:00Z", true, "24 December, 1:50 PM: everything shut"],
+    ["2026-12-25T15:00:00Z", true, "Christmas"],
+    ["2027-01-18T18:30:00Z", false, "Martin Luther King Day, 1:30 PM: metals and currencies still trade"],
+    ["2027-01-18T22:50:00Z", false, "ten minutes before they open again"],
+  ])
+    assert.equal(A.quietNow(at(when)), want, what);
 });
 
 test("the next chance is the next break", () => {

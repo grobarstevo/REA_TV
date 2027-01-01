@@ -40,7 +40,10 @@ const CME = BAR_ANCHORS.cme;
 const DAY = 86400;
 const SLACK = 90; // seconds a clock may be off before a candle counts as in the future
 const REACH = 3 * DAY; // how far back something odd is looked into: second history is slow to load
-const WEEK = 7 * DAY; // ...and in the background with Yahoo's minutes, which go back that far
+// ...and in the background with Yahoo's minutes, as far as those go: seven days of trading, so a weekend
+// and a holiday longer. (Counted as seven days, 24 December's morning was past the edge on the evening of
+// the 31st, while Yahoo still had it.)
+const OUTSIDE_REACH = 12 * DAY;
 const KNOWN_REACH = 14 * DAY; // ...and for a stretch already found wrong once
 const AUDIT_EVERY = 4 * 3600; // how often a market in use is checked in the background...
 const OUTSIDE_EVERY = 3600; // ...and with Yahoo's candles, which are an hour late at most as a rule
@@ -546,9 +549,9 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     const symbol = `CME:${key.split(" ")[0]}1!`;
     const unkept = faultsOf(key).filter((f) => t - f[1] < KNOWN_REACH && !repairsOf(id).some((r) => isFinal(r) && r.from <= f[0] && r.to >= f[1]));
     // Three days, further back for a stretch known to be wrong, and one day when that's too much to load.
-    // Against the outside candles a week: the seconds, slow to load, still only that far.
+    // Against the outside candles as far as they go: the seconds, slow to load, still only that far.
     const far = Math.max(REACH, ...unkept.map((f) => t - f[0]));
-    for (const reach of [...(outside && far < WEEK ? [WEEK] : []), far, DAY]) {
+    for (const reach of [...(outside && far < OUTSIDE_REACH ? [OUTSIDE_REACH] : []), far, DAY]) {
       const since = sessionStart(t - reach, CME);
       const fine = sessionStart(t - Math.min(reach, far), CME);
       const count = String(Math.min(50000, Math.ceil((t - since) / 60) + 10));
