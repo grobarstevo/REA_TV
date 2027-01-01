@@ -20,7 +20,7 @@ This connects Quant Terminal to NinjaTrader 8 on the same Windows PC. Your CME f
 
 2. In NinjaTrader, open **New > NinjaScript Editor** and press **F5** to compile. Wait for the sound or the "compiled" message.
 3. Open **New > NinjaScript Output**. It should say:
-   `Quant Terminal bridge 1.4.0 listening on http://127.0.0.1:8789`
+   `Quant Terminal bridge 1.4.1 listening on http://127.0.0.1:8789`
 4. Back in the `quant-terminal` folder, run:
 
    ```
@@ -48,7 +48,7 @@ If the new one doesn't compile or doesn't answer, the one before goes on, the br
 
 **Going from an older one to 1.4.0 takes NinjaTrader's editor once**, on each computer: NinjaTrader picks up a changed file by itself only **while its NinjaScript Editor window is open** (New > NinjaScript Editor). Open it, leave it open, and press **Load it now** under Settings > Updates; or leave all of it open and it goes in by itself while futures are closed. By hand works too: `node scripts/ninjatrader.js setup`, then **F5** in that editor. If NinjaTrader doesn't load it within a few minutes, the one before is put back. Send any red errors to Claude.
 
-To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones. Version 1.2.0 adds `/fills`, today's fills on your accounts, for the trades on your charts and their replays; the charts work as before on 1.1.0, only without the trades. Version 1.3.0 can place orders, once you turn that on ([ORDERS.md](ORDERS.md)). Version 1.3.1: Flatten on a market covers every contract month of it. Version 1.3.2 loads a candle feed again when it stopped or has a hole. Version 1.4.0 loads newer versions of itself.
+To check which version runs: NinjaScript Output says it when the add-on starts, and `http://127.0.0.1:8789/health` in a browser on the PC shows it. Version 1.1.0 answers each request on its own thread, so a chart loading history can no longer hold up the quick ones. Version 1.2.0 adds `/fills`, today's fills on your accounts, for the trades on your charts and their replays; the charts work as before on 1.1.0, only without the trades. Version 1.3.0 can place orders, once you turn that on ([ORDERS.md](ORDERS.md)). Version 1.3.1: Flatten on a market covers every contract month of it. Version 1.3.2 loads a candle feed again when it stopped or has a hole. Version 1.4.0 loads newer versions of itself; 1.4.1 brings the one before back sooner when a new one starts but doesn't answer.
 
 ## Markets
 

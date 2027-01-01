@@ -78,7 +78,8 @@ public static class LoaderCheck
 		Check(Runs() == "9.0.2", "and the one before goes on (" + Runs() + ")");
 
 		put(as_("9.0.4").Replace("l.Start();", "throw new InvalidOperationException(\"no\");").Replace("catch (SocketException e)", "catch (InvalidOperationException e)"));
-		Check(Within(120, delegate () { return Get("/health").Contains("\"version\":\"9.0.4\",\"ok\":false"); }), "one that compiles but never answers is taken out again");
+		DateTime from = DateTime.UtcNow;
+		Check(Within(75, delegate () { return Get("/health").Contains("\"version\":\"9.0.4\",\"ok\":false"); }), "one that compiles but never answers is taken out again, within " + (int)(DateTime.UtcNow - from).TotalSeconds + " seconds");
 		Check(Runs() == "9.0.2", "and the one before answers again (" + Runs() + ")");
 
 		put("nothing to see here");

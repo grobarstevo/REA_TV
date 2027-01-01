@@ -18,7 +18,7 @@
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.4.0 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.4.1 listening on http://127.0.0.1:8789".
 //   From then on it takes newer versions of itself without that editor (see QtHost below).
 //
 // Your market data
@@ -66,7 +66,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.4.0";
+		public const string Version = "1.4.1";
 
 		public static void Log(string message)
 		{
@@ -302,10 +302,12 @@ namespace NinjaTrader.NinjaScript.AddOns
 			}
 		}
 
-		// Does this version answer on the port? (The one before can take a moment to let go of it.)
+		// Does this version answer on the port, within 40 seconds? (The one before can take a moment to let
+		// go of it. Counted in time, not in tries: on Windows one that nobody answers takes 2 seconds.)
 		private static bool Answers(Turn mine, string version)
 		{
-			for (int i = 0; i < 80; i++)
+			System.Diagnostics.Stopwatch since = System.Diagnostics.Stopwatch.StartNew();
+			while (since.Elapsed.TotalSeconds < 40)
 			{
 				try
 				{
