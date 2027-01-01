@@ -7,6 +7,7 @@
 // It starts its own Quant Terminal and demo bridge on spare ports with a throwaway data folder, so
 // it never touches yours, and the only accounts it knows are the demo bridge's made-up ones.
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -177,19 +178,23 @@ class Page {
     const text = await this.js(`new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(window.saved[${i}].b); })`);
     fs.writeFileSync(path.join(OUT, `${name}.${(await this.js(`window.saved[${i}].name`)).split(".").pop()}`), Buffer.from(text, "base64"));
   }
+  // what this browser answers a site that asks for something: "denied", "granted", "prompt"
+  async allow(name, setting, origin) {
+    await this.b.send("Browser.setPermission", { permission: { name }, setting, origin, browserContextId: this.ctx });
+  }
   async close() {
     await this.b.send("Target.disposeBrowserContext", { browserContextId: this.ctx }).catch(() => {});
   }
 }
 
 // ---------- the app, with everything made up ----------
-async function startApp(tmp, name, { friend = false } = {}) {
+async function startApp(tmp, name, { friend = false, cloud = false } = {}) {
   const [bridgePort, port] = [await freePort(), await freePort()];
   const data = path.join(tmp, "data");
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, "feeds.json"), JSON.stringify({ ninjatrader: { url: `http://127.0.0.1:${bridgePort}` } }));
   const env = { ...process.env, QT_NT_PORT: String(bridgePort), QT_DATA_DIR: data, QT_ORDERS_FILE: path.join(data, "QuantTerminalOrders.txt"), QT_NO_OPEN: "1", PORT: String(port), HOST: "127.0.0.1", QT_TRADES_MS: "1500" };
-  const more = friend ? await withFriend(tmp, port, env) : null;
+  const more = friend ? await withFriend(tmp, port, env) : cloud ? await withCloud(tmp, port, env) : null;
   const log = fs.openSync(path.join(OUT, `${name}.server.log`), "w");
   const openBridge = () => spawn(process.execPath, [path.join(root, "ninjatrader", "mock-bridge.js")], { env, stdio: ["ignore", log, log] });
   let nt = openBridge();
@@ -203,7 +208,7 @@ async function startApp(tmp, name, { friend = false } = {}) {
     if (i > 100) throw new Error("Quant Terminal didn't start");
     await wait(150);
   }
-  return { url, bridge, friend: more?.url, stop: () => [nt, srv, ...(more?.procs || [])].forEach((p) => p.kill()) };
+  return { url, bridge, friend: more?.url, cloud: more?.front, stop: () => [nt, srv, ...(more?.procs || [])].forEach((p) => p.kill()) };
 }
 // For the scenes with two people: this computer gets a cloud copy, and a friend has a computer of
 // their own. Each has its own folder for indicators, so nothing is written among the app's.
@@ -230,6 +235,34 @@ async function withFriend(tmp, port, env) {
   const url = `http://127.0.0.1:${theirs}`;
   for (let i = 0; i < 100 && !((await fetch(`${url}/api/health`).then((r) => r.ok, () => false)) && (await fetch(`http://127.0.0.1:${cloud}/api/health`).then((r) => r.ok, () => false))); i++) await wait(150);
   return { url, procs };
+}
+
+// For the scene about the public link: this computer gets a cloud copy, opened through a stand-in for
+// Tailscale, which says of each visitor whether they came over your own Tailscale or the internet.
+async function withCloud(tmp, port, env) {
+  const [inner, outer] = [await freePort(), await freePort()];
+  const token = "screens".repeat(8);
+  const data = path.join(tmp, "cloud-data");
+  fs.mkdirSync(data, { recursive: true });
+  const peer = (dir, role, p) => fs.writeFileSync(path.join(dir, "peer.json"), JSON.stringify({ role, peer: `http://127.0.0.1:${p}`, token }));
+  peer(data, "standby", port);
+  peer(env.QT_DATA_DIR, "primary", inner);
+  Object.assign(env, { QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "2000" });
+  const proc = spawn(process.execPath, [path.join(root, "server.js")], { env: { ...env, QT_DATA_DIR: data, PORT: String(inner) }, stdio: "ignore" });
+  const front = { url: `http://127.0.0.1:${outer}`, tailscale: false };
+  const srv = http.createServer((q, s) => {
+    const who = front.tailscale ? { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.64.0.9" } : { "tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.9" };
+    const r = http.request({ host: "127.0.0.1", port: inner, path: q.url, method: q.method, headers: { ...q.headers, ...who } }, (a) => {
+      s.writeHead(a.statusCode, a.headers);
+      a.pipe(s);
+    });
+    r.on("error", () => s.destroy());
+    q.pipe(r);
+  });
+  await new Promise((r) => srv.listen(outer, "127.0.0.1", r));
+  const procs = [proc, { kill: () => (srv.close(), srv.closeAllConnections()) }];
+  for (let i = 0; i < 100 && !(await fetch(`http://127.0.0.1:${inner}/api/health`).then((r) => r.ok, () => false)); i++) await wait(150);
+  return { front, procs };
 }
 
 const chrome = findChrome();
@@ -261,7 +294,7 @@ async function play(s) {
     await p.go(app.url);
     await p.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the charts loading");
     await wait(1800);
-    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, visit, shot: (n = s.name) => p.picture(n), keep: (i) => p.keepSaved(i, s.name) });
+    await s.run({ page: p, wait, url: app.url, bridge: app.bridge, cloud: app.cloud, visit, shot: (n = s.name) => p.picture(n), keep: (i) => p.keepSaved(i, s.name) });
     p.errors.push(...others.flatMap((o) => o.errors.map((x) => `(friend) ${x}`)));
     if (p.errors.length) throw new Error(`The page reported: ${[...new Set(p.errors)].join(" | ").slice(0, 900)}`);
     console.log(`ok   ${s.name} (${((Date.now() - t) / 1000).toFixed(1)} s)`);

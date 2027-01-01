@@ -115,13 +115,26 @@ export function noteCaller(req) {
 
 // What your devices need to switch by themselves (nothing secret): on the PC, where the laptop and
 // the always-on copy are; on the laptop, where the PC and the always-on copy are; on the cloud copy,
-// where the PC and the laptop are, and whether the PC answers.
-export async function publicInfo() {
+// where the PC and the laptop are, and whether the PC answers. `now`: whether each answers this very
+// moment (a page about to open one without trying it first asks that), with what was asked sent back,
+// so an answer kept from earlier (public/sw.js) doesn't pass for a new one. `tailscale`: whether the
+// device asking came in over Tailscale itself, which is what the private links need (null: can't tell).
+export async function publicInfo({ now = null, tailscale = null } = {}) {
   const l = links();
   if (role() === "primary") return { standby: peerConfig().peer, ...(l.laptop ? { laptop: l.laptop } : {}) };
   if (role() === "laptop") return { standby: peerConfig().peer, ...(l.pc ? { primary: l.pc } : {}) };
-  if (role() === "standby")
-    return { primary: peerConfig().peer, primaryUp: await peerAlive(), ...(l.laptop ? { laptop: l.laptop, laptopSeen: laptopSeen ? new Date(laptopSeen).toISOString() : null } : {}) };
+  if (role() === "standby") {
+    if (now) alive = { ...alive, at: 0 }; // really asked: that the PC called here a moment ago doesn't say its link opens
+    const [primaryUp, laptopUp] = await Promise.all([peerAlive(), now && l.laptop ? answersFresh(l.laptop) : null]);
+    return {
+      primary: peerConfig().peer,
+      primaryUp,
+      ...(l.laptop ? { laptop: l.laptop, laptopSeen: laptopSeen ? new Date(laptopSeen).toISOString() : null } : {}),
+      ...(laptopUp == null ? {} : { laptopUp }),
+      ...(tailscale == null ? {} : { tailscale }),
+      ...(now ? { now } : {}),
+    };
+  }
   return {};
 }
 
@@ -265,6 +278,15 @@ function answersNow(url) {
     seen.set(url, s);
   }
   return s.ok;
+}
+
+// The same this very moment (3 seconds old at most), waiting for the answer.
+async function answersFresh(url) {
+  const s = seen.get(url);
+  if (s && !s.checking && Date.now() - s.at > 3000) s.at = 0;
+  answersNow(url);
+  await seen.get(url).checking;
+  return seen.get(url).ok;
 }
 
 // Your other computers' NinjaTrader, read through their own Quant Terminal (/api/peer/nt, with the

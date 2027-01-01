@@ -18,7 +18,7 @@ import { initFull } from "./full.js";
 import { deletedBox } from "./deleted.js";
 import { newsSettings } from "../lib/news.js";
 import { CHART_ZONES, anchorOf, barEnd, hoursOf, setHours } from "../lib/sessions.js";
-import { privateUrl, answers, candidates, elsewhere, lanPermission, whyPublic } from "./links.js";
+import { privateUrl, answers, candidates, elsewhere, backAgain, lanPermission, mayOpen, openable, wayThere, whyPublic } from "./links.js";
 import { LAYOUTS, layoutOf, cellsOf, gridCss, layoutIcon, dragTracks, normTracks } from "../lib/layouts.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -292,7 +292,18 @@ class App {
     const flush = () => this.saveTimer && this.putState({ leaving: true });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) flush();
-      else this.goneSince = 0; // back in view: the wait before leaving starts over (leaveGone)
+      else {
+        this.goneSince = 0; // back in view: the wait before leaving starts over (leaveGone)
+        // back from turning Tailscale on, maybe: no need to wait for the next look
+        if (this.copy === "cloud" && Date.now() - (this.lookedAt || 0) > 5000) this.preferPrivate().catch(() => {});
+      }
+    });
+    // back here right after opening a private link by itself (Back, or its can't-reach page)
+    this.keepWent(backAgain(this.went()));
+    addEventListener("pageshow", (e) => {
+      if (!e.persisted) return;
+      this.leaving = false;
+      this.keepWent(backAgain(this.went()));
     });
     addEventListener("pagehide", flush);
     setTimeout(() => this.checkForUpdate(), 3000); // after the charts, which matter more right now
@@ -368,33 +379,59 @@ class App {
   // speed and use none of Google's free data, and the PC and the laptop are each live from either
   // one's NinjaTrader, so a page on one stays there. When the one a page is on can't be reached,
   // the page goes to the other, else the public link: leaveGone while it's open, its can't-reach
-  // page as the app opens (offline.js). Checked as the app opens and every 2 minutes; people you let
-  // in stay where they are.
+  // page as the app opens (offline.js). Checked as the app opens, every 2 minutes, and when the page
+  // comes back into view; people you let in stay where they are. links.js says how (wayThere).
   // asked: you tapped the button, so it says what it found when it stays here.
   async preferPrivate({ asked = false } = {}) {
     if (!this.me?.owner || this.leaving || this.looking) return;
     this.looking = true;
+    this.lookedAt = Date.now();
     try {
-      const j = (await api.get("/api/peer/public")) || {};
+      let j = (await api.get("/api/peer/public")) || {};
       let perm = await lanPermission();
-      // the browser asks you first (links.js): once by itself, then only when you tap
-      if (perm === "denied" || (perm === "prompt" && this.lanAsked && !asked)) {
-        if (asked) this.sayWhyPublic(j, perm);
-        return;
-      }
-      const asking = perm === "prompt";
+      this.cameInside ??= j.tailscale === true;
+      const way = wayThere(j, perm, { asked, before: this.lanAsked, inside: this.cameInside });
       let hint;
-      if (asking) {
+      if (way?.question) {
+        // the browser asks you first: once by itself, then only when you tap
         this.lanAsked = true;
         hint = setTimeout(() => this.toast("Your browser is asking about your local network. Allow it, so this page can open your PC's private link by itself.", "", 12000), 1200);
       }
-      const found = await this.findPrivate(j, asking ? 60000 : 4000).finally(() => clearTimeout(hint));
-      if (!found && asked) {
-        if (asking) perm = await lanPermission();
+      if (way?.ask && (await this.findPrivate(j, way.ask).finally(() => clearTimeout(hint)))) return;
+      if (way?.open) {
+        // is that computer on right now?
+        const now = String(Date.now());
+        const k = (await api.get(`/api/peer/public?now=${now}`)) || {};
+        if (k.now === now) {
+          j = k;
+          const to = openable(j);
+          if (to && (asked || mayOpen(this.went()))) {
+            this.keepWent({ at: Number(now) });
+            return void this.goPrivate(to, true);
+          }
+        }
+      }
+      if (asked) {
+        if (way?.question) perm = await lanPermission();
         this.sayWhyPublic(j, perm);
       }
     } finally {
       this.looking = false;
+    }
+  }
+  // what this browser keeps about opening a private link by itself (links.js mayOpen)
+  went() {
+    try {
+      return JSON.parse(localStorage.getItem("qt-went-private")) || {};
+    } catch {
+      return {};
+    }
+  }
+  keepWent(rec) {
+    try {
+      if (rec.at) localStorage.setItem("qt-went-private", JSON.stringify(rec));
+    } catch {
+      /* no storage here: nothing is kept */
     }
   }
   sayWhyPublic(j, perm) {
@@ -405,13 +442,17 @@ class App {
   async findPrivate(j, ms) {
     for (const [u, copy, who] of candidates(j)) {
       if (!(await answers(u, copy, ms))) continue; // off, or this device can't reach it (no Tailscale here)
-      if (this.saveTimer || this.leaving) return true; // a change made here is still being saved: next time
-      this.leaving = true;
-      this.toast(`${who} is on: switching to its private link (full speed, no Google data).`);
-      setTimeout(() => location.replace(u), 1500);
+      this.goPrivate([u, copy, who]);
       return true;
     }
     return false;
+  }
+  // `back`: not tried from here first, so Back comes back to this page
+  goPrivate([u, , who], back = false) {
+    if (this.saveTimer || this.leaving) return; // a change made here is still being saved: next time
+    this.leaving = true;
+    this.toast(`${who} is on: switching to its private link (full speed, no Google data).`);
+    setTimeout(() => (back ? location.assign(u) : location.replace(u)), 1500);
   }
 
   // The computer behind this page (your PC, or your laptop) went off with the page open: to your
@@ -2429,7 +2470,12 @@ class App {
   }
 
   clearSyncedCrosshair(src) {
-    for (const pane of this.panes) if (pane !== src) pane.chart.clearCrosshairPosition();
+    for (const pane of this.panes) {
+      if (pane === src) continue;
+      pane.chart.clearCrosshairPosition();
+      // the chart library doesn't report that: nothing is pointed at there any more either
+      if (pane.pointedAt != null) pane.onCrosshair({});
+    }
   }
 
   syncCrosshair(src, p) {

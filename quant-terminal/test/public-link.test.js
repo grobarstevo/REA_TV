@@ -14,7 +14,7 @@ process.env.QT_SIGNIN_PER_ADDRESS_MIN = "1000";
 process.env.HOST = "127.0.0.1";
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-public-"));
 const people = await import("../lib/people.js");
-const { start, clientAddress, fromInternet } = await import("../server.js");
+const { start, clientAddress, fromInternet, overTailscale } = await import("../server.js");
 
 let server, base;
 const H = { "x-qt": "1", "Content-Type": "application/json" };
@@ -49,6 +49,13 @@ test("where a request came from: the address the proxy added last, never one the
   assert.equal(fromInternet(req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.64.0.2" })), false, "your own tailnet device");
   assert.equal(fromInternet(req("127.0.0.1")), false, "this PC's own browser");
   assert.equal(fromInternet(req("192.168.1.20", { "tailscale-funnel-request": "?1" })), false, "a Wi-Fi device can't claim it");
+  // whether the page can count on the private links opening on that device
+  assert.equal(overTailscale(req("127.0.0.1", { "tailscale-user-login": "me@example.com", "x-forwarded-for": "100.64.0.2" })), true);
+  for (const a of ["100.101.2.3", "100.127.255.1", "fd7a:115c:a1e0::5"]) assert.equal(overTailscale(req("127.0.0.1", { "x-forwarded-for": a })), true, a);
+  assert.equal(overTailscale(req("127.0.0.1", { "tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.9" })), false);
+  assert.equal(overTailscale(req("127.0.0.1", { host: "qt-cloud.tail1234.ts.net", "x-forwarded-for": "100.20.0.2" })), false, "the public link, from an address that isn't Tailscale's");
+  assert.equal(overTailscale(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" })), null, "another tunnel: can't be told");
+  assert.equal(overTailscale(req("127.0.0.1")), null);
 });
 
 test("before anyone is added, the public link still signs in (this PC itself doesn't)", async () => {

@@ -71,10 +71,9 @@ Passwords later, without me doing anything:
 
 ### PRI or PUB on the phone
 
-The button at the top right starts with **PRI** (my PC's or laptop's own link) or **PUB** (the public link, on the cloud copy). Signed in as me with Tailscale on, the public link goes to my PC's by itself when the PC is on. If it stays on PUB, **tap it**: it says why, with a button to open the PC's link. The usual reasons:
+The button at the top right starts with **PRI** (my PC's or laptop's own link) or **PUB** (the public link, on the cloud copy). Signed in as me with Tailscale on, the public link goes to my PC's by itself when the PC is on: as it opens, every 2 minutes, and as soon as I come back to it from another app. It needs no permission from Chrome: the cloud copy sees that the phone came in over Tailscale. The first time, the PC's link asks me to sign in once. If it stays on PUB, **tap it**: it says why, with a button to open the PC's link. The usual reasons:
 
-- Tailscale is off on the phone.
-- Chrome asked to look on my local network and I said no. In Chrome, open the site's settings (the icon beside the address) and set **Local network access** to Allow.
+- The phone isn't on Tailscale: in the Tailscale app it must say **Connected**. (A page opened before I turned it on finds out when I come back to it.) If it does say Connected, look at the phone's Settings > Network > **Private DNS**: Off or Automatic. With a DNS provider's name there, the phone may not find Tailscale's own addresses.
 - The PC is off or asleep. `node scripts/pc.js` at the PC says whether Windows is set to sleep.
 
 The surest way is to install the app from the **PC's own link**: that icon opens PRI first and only goes to PUB when the PC and the laptop are off.

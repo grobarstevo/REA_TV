@@ -534,6 +534,16 @@ export function fromInternet(req) {
   if (req.headers["tailscale-funnel-request"] || req.headers["cf-connecting-ip"]) return true;
   return !req.headers["tailscale-user-login"];
 }
+// Whether a visitor's device came in over your Tailscale itself (true) or by the public link, over the
+// internet (false); null when it can't be told. The private links open only over Tailscale, so the
+// page on the cloud copy goes by this (public/js/links.js). It opens nothing: that's fromInternet.
+export function overTailscale(req) {
+  if (!loopback(req.socket?.remoteAddress || "") || !viaProxy(req)) return null;
+  if (req.headers["tailscale-funnel-request"]) return false;
+  if (req.headers["tailscale-user-login"]) return true;
+  if (/^(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|fd7a:115c:a1e0:)/i.test(clientAddress(req))) return true;
+  return /\.ts\.net(:\d+)?$/i.test(req.headers.host || "") ? false : null;
+}
 // Where a request really came from: the address a proxy on this PC passed on (the last one it
 // added: earlier ones are whatever the visitor sent), or the connection's own. Tailscale (your
 // tailnet and the public link) writes X-Forwarded-For itself and passes other headers on as sent,
@@ -957,7 +967,7 @@ async function route(req, res, url, p, q, user) {
     // The always-on cloud copy and the PC (lib/peer.js).
     // Where your cloud copy is, for your devices' can't-reach-the-PC page. Not for guests: the
     // cloud copy has no sign-in of its own, so it stays yours alone.
-    if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo() : {});
+    if (p === "/api/peer/public") return send(res, 200, isOwner ? await peer.publicInfo({ now: String(q.now || "").slice(0, 20) || null, tailscale: overTailscale(req) }) : {});
     // the friend you share indicators with, asking your cloud copy's box (lib/shared.js): their key
     // is checked before anything they send is read, and it opens nothing else
     if (p.startsWith("/api/friend/")) {

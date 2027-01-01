@@ -208,6 +208,10 @@ test("each copy knows where the others are, for your devices to switch", async (
   });
   assert.equal(cloud.primary, url(pcPort));
   assert.equal(cloud.laptop, url(laptopPort));
+  assert.ok(!("laptopUp" in cloud) && !("now" in cloud), "the laptop isn't asked each time");
+  // a page about to open one without reaching it first: does each answer right now?
+  const now = await get(...CLOUD, "/api/peer/public?now=17");
+  assert.deepEqual([now.now, now.primaryUp, now.laptopUp], ["17", true, true]);
   const pc = await until(async () => {
     const j = await get(...PC, "/api/peer/public");
     return j.laptop && j;

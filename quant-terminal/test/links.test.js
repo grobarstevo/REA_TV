@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { privateUrl, lanPermission, answers, candidates, elsewhere, whyPublic } from "../public/js/links.js";
+import { privateUrl, lanPermission, answers, backAgain, candidates, elsewhere, mayOpen, openable, wayThere, whyPublic } from "../public/js/links.js";
 
 const HERE = "https://qt-cloud.tail1234.ts.net";
 const PC = "https://trading-pc.tail1234.ts.net";
@@ -73,4 +73,54 @@ test("a page left open goes to the other computer first, then the public link, n
   assert.deepEqual(to(null, PC), []);
   assert.deepEqual(to({ standby: "https://evil.example.com", laptop: "javascript:alert(1)" }, PC), []);
   assert.match(elsewhere({ standby: CLOUD }, PC)[0][2], /public link \(futures about 10 minutes delayed\)/);
+});
+
+test("a phone with Tailscale on goes to the PC whatever the browser says about your local network", () => {
+  const on = { primary: PC, primaryUp: true, tailscale: true };
+  for (const perm of ["denied", "prompt"]) {
+    // the page opened over Tailscale: looking for the PC needs no permission, so it looks, by itself too
+    assert.deepEqual(wayThere(on, perm, { inside: true, before: true }, HERE), { ask: 4000, open: true }, perm);
+    // Tailscale turned on with the page open: no question, the link is opened instead
+    assert.deepEqual(wayThere(on, perm, { inside: false }, HERE), { ask: 0, open: true }, perm);
+  }
+  // nothing to allow: an answer from there is needed, as it's known to be worth asking
+  for (const perm of ["granted", null]) assert.deepEqual(wayThere(on, perm, {}, HERE), { ask: 4000, open: false }, String(perm));
+  // the PC off and no laptop: nothing to go to, and nothing is used up (it looks again next time)
+  assert.equal(wayThere({ ...on, primaryUp: false }, "prompt", { inside: true }, HERE), null);
+});
+
+test("over the internet no question comes up by itself; where Tailscale can't be told, once", () => {
+  const out = { primary: PC, primaryUp: true, tailscale: false };
+  assert.equal(wayThere(out, "prompt", {}, HERE), null);
+  assert.equal(wayThere(out, "denied", { asked: true }, HERE), null);
+  assert.equal(wayThere(out, "prompt", { asked: true }, HERE).question, true);
+  assert.deepEqual(wayThere(out, "granted", {}, HERE), { ask: 4000, open: false });
+  const unknown = { primary: PC, primaryUp: true };
+  assert.deepEqual(wayThere(unknown, "prompt", {}, HERE), { ask: 60000, open: false, question: true });
+  assert.equal(wayThere(unknown, "prompt", { before: true }, HERE), null);
+  assert.equal(wayThere(unknown, "prompt", { before: true, asked: true }, HERE).question, true);
+  const said = whyPublic(out, "denied", HERE);
+  assert.match(said.text, /not through Tailscale/);
+  assert.doesNotMatch(said.text, /Local network access/, "the browser's setting isn't the reason");
+  assert.equal(said.open.url, PC);
+  assert.doesNotMatch(said.text, /Private DNS/);
+  assert.match(whyPublic(out, "denied", HERE, "Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/150.0").text, /Private DNS to Off or Automatic/, "which keeps Android from finding Tailscale's own names");
+  assert.match(whyPublic({ primary: PC, primaryUp: false, laptop: LAP, tailscale: false }, null, HERE).text, /PC is off, but .* your laptop's private link opens only through Tailscale/);
+});
+
+test("without an answer from here, only what answers the cloud copy right now is opened, and not again and again", () => {
+  assert.equal(openable({ primary: PC, primaryUp: true }, HERE)[1], "pc");
+  assert.equal(openable({ primary: PC, primaryUp: false }, HERE), null);
+  assert.equal(openable({ primary: PC, primaryUp: false, laptop: LAP }, HERE), null, "the laptop: not known to be on");
+  assert.equal(openable({ primary: PC, primaryUp: false, laptop: LAP, laptopUp: true }, HERE)[0], LAP);
+  const t = 1.8e12;
+  assert.equal(mayOpen({}, t), true);
+  assert.equal(mayOpen({ at: t - 300000 }, t), false);
+  assert.equal(mayOpen({ at: t - 700000 }, t), true, "it opened, and later the PC went off and came back");
+  const failed = backAgain({ at: t - 5000 }, t);
+  assert.equal(failed.failed, t, "back within a minute: it didn't open");
+  assert.equal(mayOpen(failed, t + 3600000), false);
+  assert.equal(mayOpen(failed, t + 90000000), true);
+  assert.deepEqual(backAgain({ at: t - 120000 }, t), { at: t - 120000 });
+  assert.deepEqual(backAgain(null, t), {});
 });

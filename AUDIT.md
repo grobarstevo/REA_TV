@@ -38,6 +38,20 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## The phone stayed on the public link with Tailscale on, 1 Jan 2027 (version 144)
+
+The user's phone, on Tailscale with the PC on, stayed on PUB and said "this browser hasn't let this page look for it". Repeated in a real Chrome at phone size that enforces its local network rules:
+
+- **A "no" that Chrome keeps ended it for good.** With one recorded, the page never looked for the PC again, though on a phone that's on Tailscale there's nothing to allow: looking took 5 ms there and worked.
+- **The one look by itself was used up with the PC off.** The page then didn't switch when the PC came on, only after a tap.
+- **The reason it gave was a guess.** It named Chrome's setting whatever the cause, also with Tailscale off.
+
+Now the cloud copy says whether the device came in over Tailscale (`overTailscale` in `server.js`), and the page goes by that (`wayThere` in `public/js/links.js`): it looks for the PC whatever Chrome has on record, and where Chrome does stand in the way (Tailscale turned on with the page open) it opens the link directly, after the cloud copy has checked that the PC answers at that moment. Not again within 10 minutes, nor for a day if you were back within a minute of it. It also looks as soon as you come back to the page, and doesn't bring up Chrome's question where no answer could help.
+
+Found on the way: with several charts, the ones that follow the mouse's crosshair kept the labels of the last candle it was on after it left (`clearSyncedCrosshair` in `public/js/app.js`).
+
+**Checked**: nine situations in that Chrome, old and new; the new scene `phone-goes-private` (it fails on 143); tests for each rule. **Not checked**: a real phone.
+
 ## MNQ changed between two sets of candles: the cause, 1 Jan 2027 (version 140)
 
 Read on the PC on 137 and 138: the same MNQ request came back with candles missing at 11 PM Chicago on three nights, a minute later without, then with them missing again. NQ, ES, GC and MGC were steady. **139 was built on a wrong reading of this** (that the whole chart came from Yahoo). A second look on the PC showed the worse answers said "NinjaTrader" and took 10 seconds, which is how long the candle guard waits for its second candles.

@@ -37,6 +37,35 @@ async function replayButton(page) {
   await page.until(`document.querySelector(${JSON.stringify(button + ":not([disabled])")})`, 60000, "its replay ready");
   return button;
 }
+// The public link on a phone whose browser once said no to looking on your local network: over the
+// internet it says it isn't on Tailscale; with Tailscale on it's off to the PC's link by itself.
+async function goesPrivate({ page, wait, url, cloud, shot }) {
+  const set = await page.js(`fetch("/api/people/owner", { method: "PUT", headers: { "Content-Type": "application/json", "x-qt": "1" }, body: JSON.stringify({ name: "Me", password: "${PW}" }) }).then((r) => r.status)`);
+  ok(set === 200, `the name and password weren't taken (${set})`);
+  const signIn = `fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json", "x-qt": "1" }, body: JSON.stringify({ name: "Me", password: "${PW}" }) }).then((r) => r.ok)`;
+  await page.allow("local-network", "denied", cloud.url);
+  await page.go(`${cloud.url}/login.html`);
+  await page.until(`location.origin === "${cloud.url}" && document.querySelector("#signIn")`, 8000, "the sign-in page");
+  let signed = false; // (the cloud copy takes the name and password from the PC a moment later)
+  for (let i = 0; i < 30 && !signed; i++) if (!(signed = await page.js(signIn))) await wait(500);
+  ok(signed, "signing in on the public link didn't work");
+  await page.go(cloud.url);
+  await page.until(`window.app?.copy === "cloud" && window.app.me?.owner`, 20000, "the public link");
+  await wait(2500);
+  ok((await page.js("location.origin")) === cloud.url, "it left for the private link over the internet");
+  await page.press("#bridgeBtn");
+  await page.until(`[...document.querySelectorAll(".toast")].some((e) => /not through Tailscale/.test(e.textContent))`, 8000, "why it stays on the public link");
+  await shot("phone-goes-private-why");
+  cloud.tailscale = true; // turned on, and back to the page
+  await wait(3000);
+  await page.js(`window.app.preferPrivate()`);
+  await page.until(`location.origin === "${url}" && window.app?.copy === "pc"`, 15000, "the PC's link by itself");
+  await page.until("document.querySelectorAll('.pane canvas').length > 0 && !document.querySelector('.pane-msg:not(.hidden)')", 25000, "the charts there");
+  await page.until(`/^PRI/.test(document.querySelector("#bridgeBtn").textContent.trim())`, 8000, "PRI on the button");
+  await wait(1200);
+  await fits(page);
+  await shot();
+}
 // A trade's replay: the chart is really there, and both the entry and the exit are tagged on it
 async function replayed(page, wait, shot, name) {
   const button = await replayButton(page);
@@ -83,6 +112,13 @@ async function fullScreen({ page, wait, shot }, name) {
   ok(String(await box("#grid")) === String([0, 0, ...size]), `the charts are at ${await box("#grid")} on a screen of ${size}`);
   ok(JSON.stringify(await seen()) === JSON.stringify({ bars: false, tabs: false, side: false, out: true }), `still in view: ${JSON.stringify(await seen())}`);
   ok(await page.js(`!!document.fullscreenElement`), "the browser didn't go full screen");
+  if (pc) {
+    // the mouse off the charts: the candle you point at shows all its labels, also one on another
+    const at = await page.at("#fullExit");
+    await page.hover(at.x, at.y);
+    await wait(400);
+    ok(await page.js(`window.app.panes.every((p) => p.focusX() == null)`), "a chart still shows what the mouse pointed at before it left");
+  }
   await noOverlap(page);
   // what the chart says at its top left is all there, also the longest warning
   if (!pc) {
@@ -632,6 +668,7 @@ export const SCENES = [
   { name: "pc-old-prices", size: PC, run: (t) => oldPrices(t, "pc") },
   { name: "pc-no-prices", size: PC, run: (t) => noPrices(t, "pc") },
   { name: "phone-no-prices", size: PHONE, run: (t) => noPrices(t, "phone") },
+  { name: "phone-goes-private", size: PHONE, cloud: true, run: goesPrivate },
   {
     name: "phone-old-prices",
     size: PHONE,
