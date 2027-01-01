@@ -1825,11 +1825,20 @@ export class ChartPane {
           return void this.load({ keepView: true });
         }
         // The source changed (the bridge came on after this chart loaded from Yahoo, or went off):
-        // reload all of it, so the history and the label come from one place.
-        if (r.provider && this.provider && r.provider !== this.provider && r.provider !== "fixture") return void this.load({ keepView: true });
-        this.last = r.last || 0;
-        if (this.guardChanged(r)) return void this.load({ keepView: true });
-        this.merge(r.candles);
+        // reload all of it, so the history and the label come from one place. When that came from the old
+        // one again (NinjaTrader has the newest candles at hand, and is slow with the history), the next
+        // try is 20 seconds later.
+        const was = this.provider;
+        const other = r.provider && was && r.provider !== was && r.provider !== "fixture";
+        if (other && !(this.turned?.to === r.provider && Date.now() - this.turned.at < 20000))
+          return void Promise.resolve(this.load({ keepView: true })).then(() => {
+            this.turned = this.provider === was ? { to: r.provider, at: Date.now() } : null;
+          });
+        if (!other) {
+          this.last = r.last || 0;
+          if (this.guardChanged(r)) return void this.load({ keepView: true });
+          this.merge(r.candles);
+        }
       } catch {
         /* keep trying */
       } finally {

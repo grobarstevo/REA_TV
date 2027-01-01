@@ -77,7 +77,7 @@ const median = (list) => {
 const traded = (b) => b.volume > 0 || b.high !== b.low;
 
 // Seconds of open market between two times (by the calendar); stops counting at `enough`.
-function openSeconds(symbol, from, to, enough) {
+export function openSeconds(symbol, from, to, enough) {
   const each = to - from > 6 * 3600 ? 900 : 60;
   let n = 0;
   for (let t = from + each / 2; t < to && n < enough; t += each) if (isMarketOpen(symbol, t * 1000)) n += each;
@@ -310,6 +310,68 @@ export function settleOn(minutes, seconds, outside, usual) {
   return [...out.values()];
 }
 
+// The minutes NinjaTrader has and the outside candles lack, three or more in a row: Yahoo has none from
+// 10:59 to 11:08 PM Chicago on most nights for index futures. (A single one can be a trade that one of
+// them counts for the minute beside it.) Rows, oldest first.
+export function lackingOutside(minutes, outside) {
+  const out = [];
+  let run = [];
+  let hole = 0; // which one: the outside candle after it
+  let i = 0;
+  const end = () => {
+    if (run.length >= 3) out.push(...run);
+    run = [];
+  };
+  for (const b of minutes) {
+    while (i < outside.length && outside[i].time < b.time) i++;
+    if (i >= outside.length) break;
+    if (!i || outside[i].time === b.time || !traded(b)) continue;
+    if (i !== hole) end();
+    hole = i;
+    run.push(b);
+  }
+  end();
+  return out.map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]);
+}
+// A chart of the outside candles with those minutes put in. `fills`: rows of them. A hole is only filled
+// when its prices lie with the candles around it: after a rollover they're another contract's.
+export function fillHoles(candles, fills, step) {
+  if (!candles.length || !fills?.length || !step || step % 60) return candles;
+  const runs = [];
+  for (const [time, open, high, low, close, volume] of fills) {
+    const last = runs.at(-1)?.at(-1);
+    const b = { time, open, high, low, close, volume };
+    if (last && time - last.time <= 1800) runs.at(-1).push(b);
+    else runs.push([b]);
+  }
+  const at = new Map(candles.map((b) => [b.time, b]));
+  const [first, newest] = [candles[0].time, candles.at(-1).time];
+  const beside = (b, price) => b && price >= b.low - price * 0.002 && price <= b.high + price * 0.002;
+  let n = 0;
+  for (const run of runs) {
+    const [from, to] = [run[0].time, run.at(-1).time + 60];
+    if (from < first || to > newest) continue;
+    const i = candles.findIndex((b) => b.time >= from); // the first that starts in it or after it
+    const before = candles[i - 1] || candles[0];
+    const after = candles.slice(Math.max(0, i - 1)).find((b) => barEnd(b.time, step, CME) > to);
+    if (!beside(before, run[0].open) || !beside(after, run.at(-1).close)) continue;
+    const made = new Map();
+    for (const b of run) {
+      const time = bucketStart(b.time, `${step}s`, CME);
+      const m = made.get(time);
+      if (!m) made.set(time, { ...b, time });
+      else Object.assign(m, { high: Math.max(m.high, b.high), low: Math.min(m.low, b.low), close: b.close, volume: m.volume + b.volume });
+    }
+    for (const [time, m] of made) {
+      const was = at.get(time);
+      // the part of the candle that isn't in the hole stays
+      at.set(time, !was ? m : { ...was, open: from <= time ? m.open : was.open, high: Math.max(was.high, m.high), low: Math.min(was.low, m.low), close: to >= barEnd(time, step, CME) ? m.close : was.close, volume: was.volume + m.volume });
+      n++;
+    }
+  }
+  return n ? [...at.values()].sort((a, b) => a.time - b.time) : candles;
+}
+
 // Checks the answers of the add-on's /bars and rebuilds what's wrong. check(answer, params, ask):
 //   answer   { instrument, bars, ... } for `params` ({ type, value, count, merge, root or instrument })
 //   ask      (path, params) => the same NinjaTrader's answer
@@ -322,8 +384,11 @@ export function settleOn(minutes, seconds, outside, usual) {
 // candles again when it changes. (`settle`: ms before a market is checked in the background; null: not)
 const FILE = "candle-faults";
 const KEPT = "candle-repairs";
+const FILLS = "candle-fills";
+const FILLS_REACH = 60 * DAY; // as far back as Yahoo's 5-minute candles go
 // `outside(name)`: another source's minute candles of a contract by NinjaTrader's name for it, or null.
-export function candleGuard({ outside = null, now = Date.now, waitMs = Number(process.env.QT_GUARD_WAIT_MS) || 10000, load = () => store.read(FILE, {}), save = (x) => store.write(FILE, x), loadKept = () => store.read(KEPT, {}), saveKept = (x) => store.write(KEPT, x), settle = process.env.QT_GUARD_AUDIT === "off" ? null : Number(process.env.QT_GUARD_AUDIT) || 20000 } = {}) {
+// `calm()`: resolves once no chart is waiting for its history.
+export function candleGuard({ outside = null, calm = async () => {}, now = Date.now, waitMs = Number(process.env.QT_GUARD_WAIT_MS) || 10000, load = () => store.read(FILE, {}), save = (x) => store.write(FILE, x), loadKept = () => store.read(KEPT, {}), saveKept = (x) => store.write(KEPT, x), loadFills = () => store.read(FILLS, {}), saveFills = (x) => store.write(FILLS, x), settle = process.env.QT_GUARD_AUDIT === "off" ? null : Number(process.env.QT_GUARD_AUDIT) || 20000 } = {}) {
   const fine = new Map(); // what the second candles agreed with -> until when it isn't asked again
   const trades = new Map(); // market -> its last trade, kept for a second
   const state = new Map(); // market -> what's wrong with it now, for the status and the notes
@@ -415,6 +480,30 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
       out = [...list.filter((b) => b.time < a), ...made.filter((m) => m.time >= first), ...list.filter((b) => b.time >= z)];
     }
     return out;
+  }
+  // ---------- what the outside candles lack ----------
+  let fills = null; // "NQ" -> rows, for the delayed charts of whoever this NinjaTrader belongs to
+  const fillsOf = (root) => {
+    if (!fills) {
+      try {
+        fills = loadFills() || {};
+      } catch {
+        fills = {};
+      }
+    }
+    return Array.isArray(fills[root]) ? fills[root] : [];
+  };
+  function keepFills(root, rows, other, t) {
+    const had = fillsOf(root);
+    const [a, z] = [other[0].time, other.at(-1).time];
+    const list = [...had.filter((r) => t - r[0] < FILLS_REACH && (r[0] <= a || r[0] >= z)), ...rows].sort((x, y) => x[0] - y[0]);
+    if (JSON.stringify(list) === JSON.stringify(had)) return;
+    fills[root] = list;
+    try {
+      saveFills(fills);
+    } catch {
+      /* kept in memory */
+    }
   }
   const revOf = (id) => {
     const list = repairsOf(id);
@@ -554,7 +643,9 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     for (const reach of [...(outside && far < OUTSIDE_REACH ? [OUTSIDE_REACH] : []), far, DAY]) {
       const since = sessionStart(t - reach, CME);
       const fine = sessionStart(t - Math.min(reach, far), CME);
-      const count = String(Math.min(50000, Math.ceil((t - since) / 60) + 10));
+      // (in whole days: with a count that grew each time, all of it would be loaded again each time)
+      const count = String(Math.min(50000, Math.ceil((t - since) / DAY) * 1440 + 10));
+      await calm();
       const sent = await ask("/bars", { ...target, type: "minute", value: "1", count, ...(merge ? { merge } : {}) });
       const minutes = candlesOf(sent.bars, 60);
       if (!minutes.length) continue;
@@ -569,6 +660,7 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
       const agreed =
         other.length > 60 && other[0].time <= Math.max(start, fine) + 3600 && !unkept.length && !minutes.some((b) => b.time > t + SLACK) &&
         other.every((y) => y.time < since || y.time >= upto || !traded(y) || (own.has(y.time) && alike(own.get(y.time), y, usual.price * 0.0001)));
+      if (!agreed) await calm();
       const seconds = agreed ? [] : (await secondsFrom(key, target, 60, fine, t, merge, ask, { patience: 60000, symbol, last: await lastTrade(key, target, ask) })) || [];
       if (!agreed && !seconds.length && !other.length) continue;
       const from = other.length ? Math.max(since, Math.min(other[0].time, seconds[0]?.time ?? Infinity)) : Math.max(since, seconds[0].time);
@@ -613,6 +705,8 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
       // Settled as far as the outside candles go; without them, by NinjaTrader's own two versions.
       const sure = other.length ? Math.min(upto, other.at(-1).time + 60) : upto;
       settled.set(id, { rows: best.filter((b) => b.time < sure), from, upto: sure, at: new Map() });
+      // (the front contract's only, by its root: that's what a delayed chart shows)
+      if (other.length && target.root && (merge || "plain") === "plain") keepFills(key, lackingOutside(best.filter((b) => b.time < sure), other), other, t);
       await holdCharts(id, target, merge, ask, t);
       return other.length ? "outside" : true;
     }
@@ -624,6 +718,7 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     const off = new Set();
     for (const [value, u] of uses.get(id) || []) {
       if (t - u.at > 600) continue;
+      await calm();
       const j = await ask("/bars", { ...target, type: "minute", value, count: String(u.count), ...(merge ? { merge } : {}) }).catch(() => null);
       const bars = candlesOf(j?.bars, value * 60);
       if (!bars.length) continue;
@@ -825,7 +920,16 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     const type = params.type;
     if (type) asks.set(feedOf(params), Math.max(asks.get(feedOf(params)) || 0, Number(params.count) || 500));
     ask = asking(ask);
-    if (!["second", "minute", "day"].includes(type) || !Array.isArray(answer?.bars) || !answer.bars.length) return answer;
+    if (!["second", "minute", "day"].includes(type) || !Array.isArray(answer?.bars)) return answer;
+    // Nothing at all: NinjaTrader wasn't ready when this feed was loaded, and the add-on would go on
+    // sending nothing. It's loaded again, once in a while.
+    if (!answer.bars.length) {
+      let timer;
+      const again = await Promise.race([Promise.resolve(renew(params, answer, ask)).catch(() => null), new Promise((r) => (timer = setTimeout(r, waitMs, null)))]);
+      clearTimeout(timer);
+      if (!again?.bars?.length) return answer;
+      answer = again;
+    }
     const step = type === "second" ? Number(params.value) : type === "minute" ? Number(params.value) * 60 : 0;
     const target = params.instrument ? { instrument: params.instrument } : { root: params.root };
     const root = String(params.root || params.instrument || "").toUpperCase().split(" ")[0];
@@ -1073,6 +1177,8 @@ export function candleGuard({ outside = null, now = Date.now, waitMs = Number(pr
     settled: () => auditing,
     // when each market was last checked in the background, and whether Yahoo's candles were there for it
     checks: () => [...audits].map(([market, a]) => ({ market, at: a.at, done: !a.busy && !!a.ok, yahoo: a.ok === "outside" })),
+    // the minutes of a market (NQ) that NinjaTrader has and Yahoo lacks
+    fills: fillsOf,
     // the markets with something wrong in the past few minutes: [{ market, bad, why, from, since }]
     status: () => [...state].filter(([, s]) => now() - s.at < 180000).map(([market, s]) => ({ market, bad: s.bad, why: s.why, from: s.from, since: s.since })),
   };

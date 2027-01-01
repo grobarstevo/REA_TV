@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Threading;
 
 namespace NinjaTrader.Cbi
 {
@@ -38,9 +39,11 @@ namespace NinjaTrader.Cbi
 	}
 	public class Instrument
 	{
-		public string FullName { get { return ""; } }
-		public MasterInstrument MasterInstrument { get { return null; } }
-		public static Instrument GetInstrument(string name) { return null; }
+		private string name = "";
+		public string FullName { get { return name; } }
+		public MasterInstrument MasterInstrument { get { return new MasterInstrument(); } }
+		// (none is known, but for BarsCheck.cs)
+		public static Instrument GetInstrument(string name) { return NinjaTrader.Data.StandInHistory.Delay == null ? null : new Instrument { name = name }; }
 	}
 
 	public class Order
@@ -126,15 +129,26 @@ namespace NinjaTrader.Data
 		public event EventHandler<MarketDepthEventArgs> Update { add { } remove { } }
 	}
 
+	// What BarsRequest answers, and how slowly, set by BarsCheck.cs; without it, never.
+	public static class StandInHistory
+	{
+		public static Func<BarsRequest, int> Delay; // milliseconds; less than 0: never
+		public static Func<BarsRequest, int> Size = delegate (BarsRequest r) { return r.BarsBack; };
+		public static ErrorCode Code = ErrorCode.NoError;
+		public static int Asked;
+	}
 	public class Bars
 	{
-		public int Count { get { return 0; } }
-		public DateTime GetTime(int i) { return DateTime.MinValue; }
-		public double GetOpen(int i) { return 0; }
-		public double GetHigh(int i) { return 0; }
-		public double GetLow(int i) { return 0; }
-		public double GetClose(int i) { return 0; }
-		public long GetVolume(int i) { return 0; }
+		private readonly DateTime last = new DateTime(2027, 1, 4, 12, 0, 0);
+		private readonly int count, step;
+		public Bars(int count, int step) { this.count = count; this.step = step; }
+		public int Count { get { return count; } }
+		public DateTime GetTime(int i) { return last.AddSeconds(-(double)step * (count - 1 - i)); }
+		public double GetOpen(int i) { return 100; }
+		public double GetHigh(int i) { return 102; }
+		public double GetLow(int i) { return 99; }
+		public double GetClose(int i) { return 101; }
+		public long GetVolume(int i) { return 7; }
 	}
 	public class BarsUpdateEventArgs : EventArgs
 	{
@@ -144,14 +158,29 @@ namespace NinjaTrader.Data
 	}
 	public class BarsRequest : IDisposable
 	{
-		public BarsRequest(Instrument instrument, int barsBack) { }
-		public Bars Bars { get { return null; } }
+		private volatile bool gone;
+		public readonly int BarsBack;
+		public BarsRequest(Instrument instrument, int barsBack) { BarsBack = barsBack; }
+		public Bars Bars { get; private set; }
 		public BarsPeriod BarsPeriod { get; set; }
 		public TradingHours TradingHours { get; set; }
 		public MergePolicy MergePolicy { get; set; }
 		public event EventHandler<BarsUpdateEventArgs> Update { add { } remove { } }
-		public void Request(Action<BarsRequest, ErrorCode, string> callback) { }
-		public void Dispose() { }
+		public void Request(Action<BarsRequest, ErrorCode, string> callback)
+		{
+			if (StandInHistory.Delay == null) return;
+			Interlocked.Increment(ref StandInHistory.Asked);
+			int wait = StandInHistory.Delay(this);
+			if (wait < 0) return;
+			ThreadPool.QueueUserWorkItem(delegate
+			{
+				Thread.Sleep(wait);
+				if (gone) return;
+				Bars = new Bars(StandInHistory.Size(this), BarsPeriod.Value * (BarsPeriod.BarsPeriodType == BarsPeriodType.Minute ? 60 : 1));
+				callback(this, StandInHistory.Code, "");
+			});
+		}
+		public void Dispose() { gone = true; }
 	}
 }
 

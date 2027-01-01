@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 process.env.QT_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qt-guard-"));
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { candleGuard, candlesOf, sameContract, suspects, tradingDate } = await import("../lib/candleguard.js");
+const { candleGuard, candlesOf, fillHoles, sameContract, suspects, tradingDate } = await import("../lib/candleguard.js");
 const { nyOffsetSeconds, sessionStart, BAR_ANCHORS } = await import("../public/lib/sessions.js");
 
 const ny = (s) => {
@@ -76,8 +76,8 @@ function ninja(m, now, spoil = (type, value, rows) => rows, { seconds = true, la
   return { ask, bars, all: () => asked, asked: () => asked.filter(([p, q]) => p === "/bars" && q.type === "second") };
 }
 const mem = () => {
-  let [kept, repairs] = [{}, {}];
-  return { load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept, loadKept: () => structuredClone(repairs), saveKept: (x) => (repairs = structuredClone(x)), repairs: () => repairs };
+  let [kept, repairs, fills] = [{}, {}, {}];
+  return { loadFills: () => structuredClone(fills), saveFills: (x) => (fills = structuredClone(x)), load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept, loadKept: () => structuredClone(repairs), saveKept: (x) => (repairs = structuredClone(x)), repairs: () => repairs };
 };
 // The fault as it was: candles stop at 5:55 PM Chicago, an empty one, then one hours ahead takes it all.
 const STOP = ny("2026-12-30T19:00");
@@ -1110,4 +1110,89 @@ test("the background check goes as far back as Yahoo's minutes do, also past sev
     await guard.settled();
     for (const [value, count] of [[5, 2200], [15, 750], [60, 190]]) right(await nt.bars(guard, "minute", value, count), m, now, value, count, `${value}m on ${when}`);
   }
+});
+
+// Yahoo has no minute candles from 10:59 to 11:08 PM Chicago on most nights, for NQ, MNQ and ES.
+test("ten minutes of a night that Yahoo lacks: NinjaTrader's are kept, and a delayed chart has them at every size", async () => {
+  const m = market({ quiet: (t) => t >= ny("2027-02-10T00:03") && t < ny("2027-02-10T00:04") });
+  const now = at("2027-02-10T13:38");
+  const nights = ["2027-02-04", "2027-02-05", "2027-02-09", "2027-02-10"].map((d) => ny(`${d}T00:00`) - 60);
+  const single = ny("2027-02-09T05:34");
+  const outside = elsewhere(m, now, { fault: (rows) => rows.filter((r) => r[0] !== single && !nights.some((n) => r[0] >= n && r[0] < n + 600)) });
+  const nt = ninja(m, now);
+  const kept = mem();
+  const guard = candleGuard({ now, settle: 1, waitMs: 300, outside, ...kept });
+  const before = await nt.bars(guard, "minute", 5, 1400);
+  await guard.settled();
+  const rows = guard.fills("NQ");
+  assert.equal(rows.length, 39, "ten of each night, less the minute nobody traded in; the single one isn't a hole");
+  assert.deepEqual(guard.fills("ES"), []);
+  const after = await nt.bars(guard, "minute", 5, 1400);
+  assert.deepEqual([after.bars, after.guard], [before.bars, { ok: true }], "NinjaTrader's own chart stays as it is");
+  const minutes = plain((await outside("NQ MAR27")).map((b) => [b.time, b.open, b.high, b.low, b.close, b.volume]), 60).slice(0, -1); // (its last one isn't over)
+  const sized = (list, step) => {
+    const out = new Map();
+    for (const b of list) {
+      const s = sessionStart(b.time, BAR_ANCHORS.cme);
+      const time = s + Math.floor((b.time - s) / step) * step;
+      const c = out.get(time);
+      if (!c) out.set(time, { ...b, time });
+      else Object.assign(c, { high: Math.max(c.high, b.high), low: Math.min(c.low, b.low), close: b.close, volume: c.volume + b.volume });
+    }
+    return [...out.values()];
+  };
+  const end = minutes.at(-1).time;
+  const all = plain(m.rows("minute", 1, 7100, now() / 1000), 60).filter((b) => b.time >= minutes[0].time && b.time <= end && b.time !== single);
+  // after a restart too, with NinjaTrader off
+  const again = candleGuard({ now, settle: null, ...kept }).fills("NQ");
+  for (const size of [1, 2, 3, 5, 15, 30, 60, 90, 240]) {
+    const [holed, want] = [sized(minutes, size * 60), sized(all, size * 60)];
+    const got = fillHoles(holed, again, size * 60);
+    assert.notDeepEqual(holed, want);
+    assert.deepEqual(got, want, `${size}m`);
+  }
+  // the contract before a rollover runs 1% away: its chart isn't touched
+  const other = sized(minutes, 300).map((b) => ({ ...b, open: b.open * 0.99, high: b.high * 0.99, low: b.low * 0.99, close: b.close * 0.99 }));
+  assert.equal(fillHoles(other, again, 300), other);
+  assert.equal(fillHoles([], again, 300).length, 0);
+});
+
+test("an add-on that sends nothing, loaded before NinjaTrader was ready: it's asked to load it again", async () => {
+  const now = at("2027-02-10T14:00");
+  const m = market();
+  const nt = ninja(m, now);
+  let ready = false;
+  const fresh = [];
+  const ask = async (p, q) => {
+    if (p === "/bars" && q.fresh) fresh.push((ready = true));
+    return p === "/bars" && !ready ? { instrument: "NQ MAR27", loaded: 1, bars: [] } : nt.ask(p, q);
+  };
+  const params = { root: "NQ", type: "minute", value: "5", count: "300", merge: "plain" };
+  const guard = candleGuard({ now, settle: null, waitMs: 300, ...mem() });
+  const r = await guard.check(await ask("/bars", params), params, ask);
+  assert.equal(r.bars.length, 300);
+  assert.equal(fresh.length, 1);
+  // one that stays empty isn't loaded over and over
+  let n = 0;
+  const none = async (p, q) => (q.fresh && n++, { instrument: "XX MAR27", loaded: 1, bars: [] });
+  for (let k = 0; k < 20; k++) assert.equal((await guard.check(await none("/bars", { ...params, root: "XX" }), { ...params, root: "XX" }, none)).bars.length, 0);
+  assert.equal(n, 1);
+});
+
+test("the background check lets the charts that wait for their history go first", async () => {
+  const now = at("2027-02-10T14:00");
+  const m = market();
+  const nt = ninja(m, now);
+  let go;
+  const busy = new Promise((r) => (go = r));
+  const outside = elsewhere(m, now);
+  const guard = candleGuard({ now, settle: 1, waitMs: 300, outside, calm: () => busy, ...mem() });
+  await nt.bars(guard, "minute", 5, 300);
+  await new Promise((r) => setTimeout(r, 100));
+  const before = nt.all().filter(([p]) => p === "/bars").length;
+  assert.equal(before, 1, "only the chart's own");
+  go();
+  await guard.settled();
+  assert.ok(nt.all().filter(([p]) => p === "/bars").length > 1);
+  assert.equal(guard.checks()[0].yahoo, true);
 });

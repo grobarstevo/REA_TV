@@ -75,7 +75,7 @@ jobs:
   # the .NET Framework NinjaTrader runs on: it loads newer versions of itself (compile-check/LoaderCheck.cs).
   addon:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - shell: pwsh
@@ -94,6 +94,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:QT_STANDIN_DIR = "$t\documents"
           & "$t\LoaderCheck.exe" QuantTerminalBridge.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$fw\csc.exe" /nologo "/out:$t\BarsCheck.exe" "/r:$t\NinjaTrader.Core.dll" "/r:$t\NinjaTrader.Custom.dll" compile-check\BarsCheck.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Recurse "$t\documents\*"
+          & "$t\BarsCheck.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # The app in a real browser at phone, tablet and computer size, on made-up prices (scripts/screens.js):

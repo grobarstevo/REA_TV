@@ -237,3 +237,27 @@ test("a chart that's closed stops its candle's glide: nothing is drawn on it aft
     [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame, globalThis.document] = saved;
   }
 });
+
+test("NinjaTrader has the newest candles and is slow with the history: the chart isn't loaded over and over", async () => {
+  const p = pane({ provider: "Yahoo (delayed)", served: () => ({ provider: "NinjaTrader", candles: [bar(NOW)] }) });
+  let gives = "Yahoo (delayed)";
+  p.load = async () => {
+    p.calls.loads.push(gives);
+    p.stopLive();
+    p.provider = gives;
+    p.poll();
+  };
+  p.app.every = () => 5;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  p.poll();
+  await wait(150);
+  assert.deepEqual(p.calls.loads, ["Yahoo (delayed)"], "one try, and the next one is later");
+  assert.equal(p.provider, "Yahoo (delayed)");
+  // twenty seconds on
+  gives = "NinjaTrader";
+  p.turned.at -= 20000;
+  await wait(100);
+  p.stopLive();
+  assert.deepEqual(p.calls.loads, ["Yahoo (delayed)", "NinjaTrader"], "then it's NinjaTrader's, for good");
+  assert.equal(p.turned, null);
+});

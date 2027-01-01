@@ -26,6 +26,7 @@ import {
   MAX_BARS,
 } from "../public/lib/series.js";
 import * as feeds from "./feeds.js";
+import { fillHoles } from "./candleguard.js";
 import { saw } from "./markethours.js";
 import { BAR_ANCHORS, SESSIONS, offsetIn, sessionStart } from "../public/lib/sessions.js";
 import * as imports from "./imports.js";
@@ -1534,6 +1535,11 @@ export async function getCandles(rawSymbol, tf = "1D", limit = 1500, { live = fa
       notes.push(
         `${busy} isn't answering right now, so this chart uses ${res.provider}.`,
       );
+    }
+    // Yahoo lacks ten minutes of most nights, which your own NinjaTrader had while it was on
+    if (res.provider === "Yahoo (delayed)" && isIntraday(tf) && cmeParts(sym) && !cmeParts(sym).contract) {
+      const whole = fillHoles(res.candles, feeds.candleFills(cmeParts(sym).root), parseTf(tf).seconds);
+      if (whole !== res.candles) res.candles = Object.assign(whole.slice(-limit), { last: res.candles.last });
     }
     // NinjaTrader is open but its data connection is down: Yahoo's candles carry the chart on
     const carried = res.provider === "NinjaTrader" && res.candles.late;

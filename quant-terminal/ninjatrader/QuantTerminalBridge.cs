@@ -18,7 +18,7 @@
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.4.1 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.4.2 listening on http://127.0.0.1:8789".
 //   From then on it takes newer versions of itself without that editor (see QtHost below).
 //
 // Your market data
@@ -66,7 +66,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.4.1";
+		public const string Version = "1.4.2";
 
 		public static void Log(string message)
 		{
@@ -697,10 +697,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 				feed.LastUsed = DateTime.UtcNow;
 			}
 			// fresh=1: Quant Terminal found a hole or a wrong bar in it, so it's loaded again
-			feed.Ensure(count, Get(q, "fresh", "") == "1");
+			// (not whole: NinjaTrader is slow with it, so these are the bars there are so far)
+			bool whole = feed.Ensure(count, Get(q, "fresh", "") == "1", new DateTime(Interlocked.Read(ref pricesBack), DateTimeKind.Utc));
 			if (type != BarsPeriodType.Day) feed.KeepUp(QuoteFor(instrument).LastTime, new DateTime(Interlocked.Read(ref pricesBack), DateTimeKind.Utc));
 			return "{\"instrument\":" + QtJson.Str(instrument.FullName) + ",\"type\":" + QtJson.Str(typeName)
-				+ ",\"value\":" + value + ",\"loaded\":" + feed.LoadedAt + ",\"bars\":" + feed.ToJson(count) + "}";
+				+ ",\"value\":" + value + ",\"loaded\":" + feed.LoadedAt + (whole ? "" : ",\"loading\":true") + ",\"bars\":" + feed.ToJson(count) + "}";
 		}
 
 		public string Quote(Dictionary<string, string> q)
@@ -857,13 +858,23 @@ namespace NinjaTrader.NinjaScript.AddOns
 		{
 			public QtBarsFeed Feed;
 			public BarsRequest Request;
+			public int Count;
 			public bool GivenUp;
+			public readonly DateTime Asked = DateTime.UtcNow;
+			public readonly ManualResetEventSlim Done = new ManualResetEventSlim(false);
+			public ErrorCode Code = ErrorCode.NoError;
+			public string Message;
 			public void OnUpdate(object sender, BarsUpdateEventArgs e) { Feed.Take(this, e); }
 		}
 
 		// Minutes between two tries by itself: a history that stays wrong isn't loaded over and over.
 		private static readonly int[] Waits = new int[] { 1, 3, 10, 30, 120 };
 		private static readonly SemaphoreSlim OneByOne = new SemaphoreSlim(1);
+		// How long an answer waits for NinjaTrader, and how long NinjaTrader gets for a history. Some take
+		// longer than an answer can: a busy market's second bars, the first time. That load goes on, and the
+		// next time they're asked for it's in, instead of being started again from nothing.
+		private const int AnswerMs = 30000;
+		private static readonly TimeSpan LoadLimit = TimeSpan.FromMinutes(2);
 
 		public DateTime LastUsed = DateTime.UtcNow;
 		private readonly Instrument instrument;
@@ -875,6 +886,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private readonly object loadGate = new object();
 		private List<QtBar> bars = new List<QtBar>();
 		private Source live;
+		private Source coming; // the load that's going on, under gate
+		private DateTime emptyAt = DateTime.MinValue; // when NinjaTrader last had no bars at all, under gate
 		private volatile bool ready;
 		private volatile int loaded;
 		private DateTime loadedAt = DateTime.MinValue; // UTC; under gate, like the two below
@@ -895,24 +908,46 @@ namespace NinjaTrader.NinjaScript.AddOns
 		// When these bars were loaded from NinjaTrader (seconds, UTC).
 		public long LoadedAt { get { lock (gate) return loadedAt == DateTime.MinValue ? 0 : QtTime.Unix(loadedAt); } }
 
-		// Loads history (again, with more bars, when more are asked for) and waits for NinjaTrader.
-		public void Ensure(int count, bool fresh)
+		// Loads history (again, with more bars, when more are asked for) and waits for NinjaTrader. False
+		// when it's still at it: the bars here are fewer than asked for, or not the fresh ones.
+		public bool Ensure(int count, bool fresh, DateTime pricesBack)
 		{
 			// Enough bars already, kept up to date tick by tick: answer now, without waiting behind a
 			// longer history another chart is loading.
-			if (ready && loaded >= count && !fresh) return;
-			lock (loadGate)
+			if (ready && loaded >= count && !fresh) return true;
+			// (it had nothing a moment ago: not asked twice a second)
+			if (!ready) lock (gate) if (DateTime.UtcNow - emptyAt < TimeSpan.FromSeconds(15)) return true;
+			DateTime until = DateTime.UtcNow.AddMilliseconds(AnswerMs);
+			// one load at a time; behind another one, wait no longer than for an own one
+			if (!System.Threading.Monitor.TryEnter(loadGate, AnswerMs)) return Partly();
+			try
 			{
+				// one that took too long for an earlier answer is still going on: wait for that one
+				Source going;
+				lock (gate) going = coming;
+				if (going != null && going.Asked >= pricesBack && !Wait(going, until)) return Partly();
+				if (!Idle(pricesBack)) return Partly();
 				if (ready && loaded >= count)
 				{
 					// just loaded for another chart that asked the same: that will do
-					if (!fresh || DateTime.UtcNow - Since() < TimeSpan.FromSeconds(20)) return;
-					try { Load(loaded, true); }
-					catch (QtBridgeException) { } // what's here still stands
-					return;
+					if (!fresh || DateTime.UtcNow - Since() < TimeSpan.FromSeconds(20)) return true;
+					try { return Load(loaded, true, until); }
+					catch (QtBridgeException) { return true; } // what's here still stands
 				}
-				Load(count, false);
+				return Load(count, false, until) || Partly();
 			}
+			finally { System.Threading.Monitor.Exit(loadGate); }
+		}
+
+		// Not loaded in time: what's here, if anything is.
+		private bool Partly()
+		{
+			if (ready) return false;
+			throw TooSlow();
+		}
+		private QtBridgeException TooSlow()
+		{
+			return new QtBridgeException(504, "NinjaTrader took too long to load " + instrument.FullName + ". Is your data connection on?");
 		}
 
 		private DateTime Since() { lock (gate) return loadedAt; }
@@ -949,7 +984,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				try
 				{
 					OneByOne.Wait();
-					try { lock (loadGate) { if (ready) Load(loaded, true); } }
+					try { lock (loadGate) { if (ready && Idle(pricesBack)) Load(loaded, true, DateTime.UtcNow.AddMilliseconds(AnswerMs)); } }
 					finally { OneByOne.Release(); }
 				}
 				catch (Exception ex) { QtAbout.Log("Quant Terminal bridge: loading " + instrument.FullName + " again didn't work: " + ex.Message); }
@@ -957,10 +992,22 @@ namespace NinjaTrader.NinjaScript.AddOns
 			});
 		}
 
-		// Under loadGate. The bars here stay, and stay up to date, until the new ones are in.
+		// No load is going on that still counts. (Under loadGate.)
+		private bool Idle(DateTime pricesBack)
+		{
+			Source going;
+			lock (gate) going = coming;
+			if (going == null) return true;
+			// (the connection was down meanwhile: that one may never be answered)
+			if (going.Asked < pricesBack) { Drop(going); return true; }
+			return Wait(going, DateTime.UtcNow);
+		}
+
+		// Under loadGate. The bars here stay, and stay up to date, until the new ones are in; true once they
+		// are, false when NinjaTrader needs longer than `until`: they come in by themselves then.
 		// `again`: asked from your data provider, not from what NinjaTrader has stored: a stored day
 		// can be wrong or have a hole, and the provider's answer replaces it there too.
-		private void Load(int count, bool again)
+		private bool Load(int count, bool again, DateTime until)
 		{
 			BarsRequest r = new BarsRequest(instrument, count);
 			BarsPeriod period = new BarsPeriod();
@@ -973,19 +1020,19 @@ namespace NinjaTrader.NinjaScript.AddOns
 			Source mine = new Source();
 			mine.Feed = this;
 			mine.Request = r;
+			mine.Count = count;
 			r.Update += mine.OnUpdate;
-
-			Source old = null;
-			ManualResetEventSlim done = new ManualResetEventSlim(false);
-			ErrorCode code = ErrorCode.NoError;
-			string message = null;
+			lock (gate) coming = mine;
 			r.Request(delegate(BarsRequest answered, ErrorCode errorCode, string errorMessage)
 			{
+				Source old = null;
+				bool taken = false;
 				lock (gate)
 				{
-					code = errorCode;
-					message = errorMessage;
-					if (errorCode == ErrorCode.NoError && !mine.GivenUp && !disposed && (answered.Bars.Count > 0 || live == null))
+					mine.Code = errorCode;
+					mine.Message = errorMessage;
+					// (no bars at all: NinjaTrader wasn't ready for it, so the next time it's asked again)
+					if (errorCode == ErrorCode.NoError && !mine.GivenUp && !disposed && answered.Bars.Count > 0)
 					{
 						List<QtBar> list = new List<QtBar>(answered.Bars.Count + 16);
 						for (int i = 0; i < answered.Bars.Count; i++)
@@ -997,27 +1044,43 @@ namespace NinjaTrader.NinjaScript.AddOns
 						loadedAt = DateTime.UtcNow;
 						loaded = count;
 						ready = true;
+						taken = true;
 					}
+					else if (errorCode == ErrorCode.NoError && !mine.GivenUp) emptyAt = DateTime.UtcNow;
+					if (coming == mine) coming = null;
 				}
-				done.Set();
+				mine.Done.Set();
+				// (the ones not taken, and the ones replaced, on a thread of their own: this one is NinjaTrader's)
+				Source closing = taken ? old : mine;
+				if (closing != null) ThreadPool.QueueUserWorkItem(delegate { Close(closing); });
 			});
-			bool answeredInTime = done.Wait(30000);
-			bool taken;
+			return Wait(mine, until);
+		}
+
+		private void Drop(Source s)
+		{
 			lock (gate)
 			{
-				taken = live == mine;
-				if (!taken) mine.GivenUp = true; // an answer that comes later doesn't count
+				if (coming == s) coming = null;
+				if (live == s) return; // it came just now
+				s.GivenUp = true;
 			}
-			if (taken)
+			Close(s);
+		}
+
+		// Waits for a load: true when its bars are in, false when it's still going on at `until`.
+		private bool Wait(Source s, DateTime until)
+		{
+			double left = (until - DateTime.UtcNow).TotalMilliseconds;
+			if (!s.Done.Wait((int)Math.Max(0, Math.Min(AnswerMs, left))))
 			{
-				if (old != null) Close(old);
-				return;
+				if (DateTime.UtcNow - s.Asked < LoadLimit) return false;
+				Drop(s); // it never came: the next one starts over
+				return true;
 			}
-			Close(mine);
-			if (!answeredInTime)
-				throw new QtBridgeException(504, "NinjaTrader took too long to load " + instrument.FullName + ". Is your data connection on?");
-			if (code != ErrorCode.NoError)
-				throw new QtBridgeException(502, "NinjaTrader couldn't load " + instrument.FullName + ": " + code + (string.IsNullOrEmpty(message) ? "" : " " + message));
+			if (s.Code != ErrorCode.NoError)
+				throw new QtBridgeException(502, "NinjaTrader couldn't load " + instrument.FullName + ": " + s.Code + (string.IsNullOrEmpty(s.Message) ? "" : " " + s.Message));
+			return true;
 		}
 
 		// LookupPolicy = Provider, set by name: a NinjaTrader version without it still compiles this
@@ -1093,15 +1156,19 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 		public void Dispose()
 		{
-			Source last;
+			Source last, going;
 			lock (gate)
 			{
 				disposed = true;
 				ready = false;
 				last = live;
 				live = null;
+				going = coming;
+				coming = null;
+				if (going != null) going.GivenUp = true;
 			}
 			if (last != null) Close(last);
+			if (going != null) Close(going);
 		}
 	}
 

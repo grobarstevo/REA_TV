@@ -41,7 +41,7 @@ import {
 } from "../public/lib/series.js";
 import { BAR_ANCHORS } from "../public/lib/sessions.js";
 import { publicOnly } from "./people.js";
-import { candleGuard } from "./candleguard.js";
+import { candleGuard, openSeconds } from "./candleguard.js";
 
 export const FEEDS_FILE = path.join(DATA_DIR, "feeds.json");
 const TIMEOUT_MS = Number(process.env.QT_TIMEOUT_MS) || 10000;
@@ -542,13 +542,118 @@ async function ntGet(pathname, params, timeoutMs = TIMEOUT_MS, asks = ntAsk) {
 // (`outside`: Yahoo's minute candles of the same contract, from lib/providers.js, which uses this file)
 let outside = null;
 export const setOutside = (fn) => (outside = fn);
-const guard = candleGuard({ outside: (name) => outside?.(name) ?? null });
+// (`calm`: the background check loads days of history, so it lets the charts waiting for theirs go first)
+let waiting = 0;
+const calm = async (most = 300000) => {
+  for (const end = Date.now() + most; waiting && Date.now() < end; ) await new Promise((r) => setTimeout(r, 250));
+};
+const guard = candleGuard({ outside: (name) => outside?.(name) ?? null, calm });
 export const candleState = () => guard.status();
 export const candleChecks = () => guard.checks();
+// The minutes Yahoo lacks, from this computer's NinjaTrader, for your own delayed charts (not a guest's).
+export const candleFills = (root) => (publicOnly() ? [] : guard.fills(root));
 async function askBars(src, pathname, params, timeoutMs) {
-  const j = await ntAsk(src, pathname, params, timeoutMs);
-  if (j.guard) return j;
-  return guard.check(j, params, (p, q) => ntAsk(src, p, q, p === "/bars" ? NT_BARS_TIMEOUT_MS : 3000), { quote: src.local });
+  const ask = (p, q) => ntAsk(src, p, q, p === "/bars" ? NT_BARS_TIMEOUT_MS : 3000);
+  return steady(params, timeoutMs, src.local ? ask : null, (ms) => ntAsk(src, pathname, params, ms), (j) => (j.guard ? j : guard.check(j, params, ask, { quote: src.local })), (q, ms) => ntAsk(src, pathname, q, ms));
+}
+
+// ---------- a NinjaTrader that's on, but slow for one market ----------
+// On 1 January 2027 NinjaTrader took longer than half a minute over MNQ's history, while NQ, ES and gold
+// came at once. Each time the chart was loaded from Yahoo instead, which lacks ten minutes of most nights
+// (from 10:59 PM Chicago on index futures), and a moment later it was NinjaTrader's again. So the candles
+// a chart got from NinjaTrader are remembered. When it doesn't answer in time, they're the chart's, with
+// its newest candles put on the end, which it has at hand: a few of them are asked for twice a second.
+// Without those, they only count while nothing was traded since.
+const NT_QUICK_MS = Number(process.env.QT_NT_QUICK_MS) || Math.min(8000, NT_BARS_TIMEOUT_MS);
+const REFRESH = 50; // an open chart's refresh asks for no more than these: NinjaTrader's answer or none
+const KEEP = 6000; // candles of one chart
+const good = new Map(); // a feed -> { instrument, rows, asked: the most asked for, rev, at }
+const feedKey = (p) => `${p.instrument || p.root}|${p.type}|${p.value}|${p.merge || ""}`.toUpperCase();
+const slowAt = new Map(); // a feed -> when its history last took too long
+const overlaps = (rows, fresh) => rows.length && fresh.length && fresh[0][0] <= rows.at(-1)[0];
+const joined = (rows, fresh) => (fresh[0][0] <= rows[0][0] ? fresh : [...rows.filter((r) => r[0] < fresh[0][0]), ...fresh]);
+function keepGood(params, j) {
+  const rows = Array.isArray(j.bars) ? j.bars.slice(-KEEP) : [];
+  // (left out or carried on by Yahoo's: not NinjaTrader's own candles)
+  if (!rows.length || j.guard?.bad || j.guard?.since || j.demo) return;
+  const key = feedKey(params);
+  const had = good.get(key);
+  const asked = j.loading ? rows.length : Math.min(KEEP, Math.max(rows.length, Number(params.count) || 500));
+  const rev = j.guard?.rev || null;
+  const same = had && had.instrument === j.instrument;
+  let next = { instrument: j.instrument, rows, asked, rev };
+  if (same && asked < had.asked) {
+    // a few new ones: they go on the end, unless candles between are missing
+    if (overlaps(had.rows, rows)) next = { ...had, rows: joined(had.rows, rows).slice(-Math.max(had.asked, had.rows.length)) };
+    else if (asked < had.asked * 0.6) return;
+  }
+  good.delete(key);
+  good.set(key, { ...next, at: Date.now() });
+  if (good.size > 60) good.delete(good.keys().next().value);
+}
+// The remembered candles for this chart, up to now, or null. `newest(params)`: NinjaTrader's answer for
+// the last few. `ask`: to have all of it looked at again (this computer's own NinjaTrader).
+// (`seen`: it just said it's on, only slow; otherwise it's asked, as it may have been closed since)
+async function fromGood(had, params, ask, newest, seen) {
+  const t = Date.now();
+  const size = Number(params.value) * ({ second: 1, minute: 60 }[params.type] || 86400);
+  const count = Number(params.count) || 500;
+  const symbol = `CME:${String(params.root || params.instrument).toUpperCase().split(" ")[0]}1!`;
+  const open = (from) => openSeconds(symbol, from, t / 1000, Infinity);
+  let rows = had.rows;
+  let rev = had.rev;
+  const current = t - had.at < 15000 || open(had.at / 1000) === 0;
+  const n = Math.ceil(open(rows.at(-1)[0]) / size) + 5;
+  let j = null;
+  if ((!current && n < count) || !seen)
+    try {
+      j = await newest({ ...params, count: String(Math.min(n, count)) }, current ? NT_QUICK_MS / 4 : NT_QUICK_MS);
+    } catch (e) {
+      if (e.unreachable && !e.busy) return null;
+    }
+  if (j?.bars?.length && j.instrument === had.instrument && overlaps(rows, j.bars)) {
+    rows = joined(rows, j.bars);
+    if (j.guard) rev = j.guard.rev || null;
+    if (j.guard?.bad || j.guard?.since) return null;
+  } else if (!current) return null;
+  const out = { instrument: had.instrument, bars: rows.slice(-count) };
+  if (ask) return guard.check(out, params, ask, { quote: false });
+  // (another computer's: some were put right there since)
+  return rev === had.rev ? { ...out, guard: { ok: true, ...(rev ? { rev } : {}) } } : null;
+}
+// Asks with `load(ms)`, has the answer looked at with `look`, and makes do with the remembered candles when
+// NinjaTrader is on but has no answer, or not all of it yet (`loading`, from add-on 1.4.2 on).
+async function steady(params, timeoutMs, ask, load, look, newest) {
+  const count = Number(params.count) || 500;
+  const key = feedKey(params);
+  const had = count > REFRESH ? good.get(key) : null;
+  const use = had && Math.max(had.asked, had.rows.length) >= count * 0.6 ? had : null;
+  let failed = null;
+  const busy = () => Object.assign(feedError("NinjaTrader is still loading this chart's history", 504), { busy: true, skipped: true });
+  if (count > REFRESH) waiting++;
+  try {
+    // (slow a moment ago: it's still at that load, and another one on top wouldn't make it quicker)
+    const ago = use ? Date.now() - (slowAt.get(key) || 0) : Infinity;
+    if (ago < 30000) throw busy();
+    const j = await load(use ? Math.min(timeoutMs, ago < 300000 ? NT_QUICK_MS / 4 : NT_QUICK_MS) : timeoutMs);
+    const looked = await look(j);
+    keepGood(params, looked);
+    if (count > REFRESH && !j.loading) slowAt.delete(key);
+    const n = looked?.bars?.length || 0;
+    // (a chart in seconds has nothing but NinjaTrader's: a part of it is better than none)
+    if (n ? !j.loading || n >= count * 0.6 || count <= REFRESH || (params.type === "second" && !use) : !use) return looked;
+    failed = busy();
+  } catch (e) {
+    // closed, or switched off there: then there's nothing of NinjaTrader's to show
+    if (!use || (e.unreachable && !e.busy)) throw e;
+    failed = e;
+    if (e.busy && !e.skipped) slowAt.set(key, Date.now());
+  } finally {
+    if (count > REFRESH) waiting--;
+  }
+  const again = use ? await fromGood(good.get(key) || use, params, ask, newest, !failed.skipped).catch(() => null) : null;
+  if (again?.bars?.length) return again;
+  throw failed;
 }
 
 // A chart's bars. While prices come in on one computer, that one is asked and no other: another's
@@ -780,23 +885,30 @@ export async function passToLocalNinjaTrader(pathname, params) {
     delete p.root;
   }
   if (pathname === "/bars") p.merge = k.merge;
-  let res;
+  const read = async (q, ms) => {
+    let res;
+    try {
+      res = await fetch(`${src.url}${pathname}?${new URLSearchParams(q)}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(ms) });
+    } catch (e) {
+      if (e.name === "TimeoutError") return { status: 504, body: { error: "NinjaTrader didn't answer in time" } };
+      return { status: 502, body: { error: "NinjaTrader isn't running there, or its Quant Terminal add-on is off" }, off: true };
+    }
+    try {
+      return { status: res.status, body: JSON.parse(await res.text()) };
+    } catch {
+      return { status: res.status, body: { error: `NinjaTrader's add-on answered ${res.status}` } };
+    }
+  };
+  if (pathname !== "/bars") return read(p, NT_BARS_TIMEOUT_MS + 5000);
+  const ask = (path, q) => ntAsk(src, path, q, path === "/bars" ? NT_BARS_TIMEOUT_MS : 3000);
+  const load = async (q, ms) => {
+    const r = await read(q, ms);
+    if (r.status === 200) return r.body;
+    throw Object.assign(new Error(r.body.error), { answer: r, unreachable: Boolean(r.off), busy: !r.off });
+  };
   try {
-    res = await fetch(`${src.url}${pathname}?${new URLSearchParams(p)}`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(NT_BARS_TIMEOUT_MS + 5000),
-    });
+    return { status: 200, body: await steady(p, NT_BARS_TIMEOUT_MS + 5000, ask, (ms) => load(p, ms), (j) => guard.check(j, p, ask), load) };
   } catch (e) {
-    if (e.name === "TimeoutError") return { status: 504, body: { error: "NinjaTrader didn't answer in time" } };
-    return { status: 502, body: { error: "NinjaTrader isn't running there, or its Quant Terminal add-on is off" } };
+    return e.answer ? { status: e.answer.status, body: e.answer.body } : { status: e.status || 504, body: { error: e.message } };
   }
-  const text = await res.text();
-  let body;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = { error: `NinjaTrader's add-on answered ${res.status}` };
-  }
-  if (pathname === "/bars" && res.status === 200) body = await guard.check(body, p, (path, q) => ntAsk(src, path, q, path === "/bars" ? NT_BARS_TIMEOUT_MS : 3000));
-  return { status: res.status, body };
 }

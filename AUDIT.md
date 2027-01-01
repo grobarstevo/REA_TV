@@ -38,6 +38,17 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## MNQ changed between two sets of candles, 1 Jan 2027 (version 139)
+
+Read on the PC on 137: the same MNQ request came back with candles missing at 11 PM Chicago on three nights, a minute later without, then with them missing again. NQ, ES, GC and MGC were steady.
+
+- **The worse ones were Yahoo's.** Yahoo has no minutes from 10:59 to 11:08 PM Chicago on most nights for NQ, MNQ and ES: the same holes, to the minute, were in its data read here that morning. When NinjaTrader takes longer than half a minute over a market's history, a chart is loaded from Yahoo instead, and NinjaTrader was that slow with MNQ. An open chart then asked for its newest candles, got NinjaTrader's, loaded itself again, and got Yahoo's.
+- **The chart stays on NinjaTrader's candles** (`steady` in `lib/feeds.js`): what it sent before is remembered, and put together with its newest candles while it's slow with the rest. Only when it says nothing at all while the market trades is it Yahoo's. The same goes for the laptop and the cloud copy, and the background check waits until no chart is waiting for its history.
+- **Add-on 1.4.2 lets a slow history finish.** Until now it gave up after 30 seconds and started from nothing the next time, so one that takes 45 seconds never got in. An empty answer from a NinjaTrader that wasn't ready is asked for again.
+- **Yahoo's ten minutes are filled in on your own delayed charts** (`fillHoles` in `lib/candleguard.js`), from your own NinjaTrader's minutes, kept by the background check in `data/candle-fills.json`. Guests and the cloud copy on its own still see Yahoo's hole: those minutes are licensed to you.
+- **Repeated side by side** with Yahoo's real MNQ minutes of that week and a NinjaTrader slow by turns: 138 went from Yahoo's (5 candles missing) to NinjaTrader's and back; 139 went to NinjaTrader's once and stayed, nothing missing. Real candles with ten minutes of each night taken out came back the same at nine sizes from 1 minute to 4 hours.
+- **Not known:** why the PC's NinjaTrader is slow with MNQ and not with NQ. In the first minute after Quant starts, before NinjaTrader has sent a history once, a chart can still be Yahoo's.
+
 ## The NinjaTrader add-on loads its own new versions, 1 Jan 2027 (version 137)
 
 Asked for by the user ("this should be automated somehow"): updating the add-on took NinjaTrader's editor window, on each computer.
