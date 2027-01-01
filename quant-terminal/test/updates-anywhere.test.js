@@ -27,6 +27,8 @@ const PC_STATUS = {
 };
 const asked = [];
 let answer = () => ({ status: 200, body: PC_STATUS });
+// what the page asked last; the cloud copy also asks by itself now and then whether the PC is there
+const last = () => asked.filter((x) => !x.url.startsWith("/api/peer/ping")).at(-1);
 const pc = http.createServer(async (req, res) => {
   let text = "";
   for await (const c of req) text += c;
@@ -72,30 +74,30 @@ test("on the cloud copy, the Updates page shows what the PC says, and what this 
   assert.deepEqual(r.body.commits, ["Faster charts", "Laptop link"]);
   assert.equal(r.body.current.sha, "a".repeat(40), "the PC's version");
   assert.ok(r.body.here?.sha, "and this copy's own");
-  assert.equal(asked.at(-1).url, "/api/peer/update");
+  assert.equal(last().url, "/api/peer/update");
 });
 
 test("the app's own check as it opens goes to the PC too, which may answer from its last look", async () => {
   const r = await call("GET", "/api/update?startup=1");
   assert.equal(r.status, 200);
   assert.equal(r.body.behind, 2, "so the app can say a newer version is ready");
-  assert.equal(asked.at(-1).url, "/api/peer/update?startup=1");
+  assert.equal(last().url, "/api/peer/update?startup=1");
 });
 
 test("Update now, Go back and the switch on the cloud copy are done by the PC", async () => {
   answer = (req, body) => ({ status: 200, body: body.action === "auto" ? { on: body.on } : { ok: true, to: "bbbbbbb", sha: "b".repeat(40), restarting: true } });
   let r = await call("POST", "/api/update?skipTests=1");
   assert.equal(r.status, 200);
-  assert.deepEqual(asked.at(-1), { method: "POST", url: "/api/peer/update", body: { action: "update", skipTests: true } });
+  assert.deepEqual(last(), { method: "POST", url: "/api/peer/update", body: { action: "update", skipTests: true } });
   assert.equal(r.body.sha, "b".repeat(40));
   assert.equal(r.body.via, "cloud");
   r = await call("POST", "/api/update/undo");
-  assert.equal(asked.at(-1).body.action, "undo");
+  assert.equal(last().body.action, "undo");
   r = await call("POST", "/api/update/auto", { on: false });
-  assert.deepEqual(asked.at(-1).body, { action: "auto", on: false });
+  assert.deepEqual(last().body, { action: "auto", on: false });
   assert.deepEqual(r.body, { on: false, via: "cloud" });
   await call("POST", "/api/update/addon");
-  assert.equal(asked.at(-1).body.action, "addon", "NinjaTrader's add-on, tried again on the PC");
+  assert.equal(last().body.action, "addon", "NinjaTrader's add-on, tried again on the PC");
 });
 
 test("what the PC refused comes back in its own words", async () => {
