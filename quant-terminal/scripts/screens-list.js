@@ -336,13 +336,14 @@ async function shareBothWays(page, friend, wait, shot) {
   ok(!(await friend.js(`fetch("/api/state").then((r) => r.text())`)).includes("lunch_range"), "a chart of mine on their side");
 }
 
-// Swipe the list up until this is on the screen, as you would: an open trade at the top can push a
-// finished one's buttons under the edge of a small phone.
+// Swipe the list until this is on the screen, as you would: an open trade at the top can push a finished
+// one's buttons under the edge of a small phone. (Or it's above it: a trade further up got its replay
+// ready in the middle of the swipe, and is the first one now.)
 async function reach(page, sel) {
   for (let k = 0; k < 6; k++) {
-    const under = await page.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return Math.round(r.bottom - (innerHeight - 80)); })()`);
-    if (under <= 0) return;
-    if (page.touch) await page.drag(page.width / 2, page.height * 0.7, 0, -Math.min(page.height * 0.5, under + 30));
+    const { under, over } = await page.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { under: Math.round(r.bottom - (innerHeight - 80)), over: Math.round(110 - r.top) }; })()`);
+    if (under <= 0 && over <= 0) return;
+    if (page.touch) await page.drag(page.width / 2, page.height * (under > 0 ? 0.7 : 0.3), 0, under > 0 ? -Math.min(page.height * 0.5, under + 30) : Math.min(page.height * 0.5, over + 30));
     else await page.js(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" })`);
     await page.js(`new Promise((r) => setTimeout(r, 300))`);
   }

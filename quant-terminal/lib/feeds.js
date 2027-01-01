@@ -558,9 +558,9 @@ async function askBars(src, pathname, params, timeoutMs) {
 }
 
 // ---------- a NinjaTrader that's on, but slow for one market ----------
-// On 1 January 2027 NinjaTrader took longer than half a minute over MNQ's history, while NQ, ES and gold
-// came at once. Each time the chart was loaded from Yahoo instead, which lacks ten minutes of most nights
-// (from 10:59 PM Chicago on index futures), and a moment later it was NinjaTrader's again. So the candles
+// When it takes longer than half a minute over a market's history, the chart would be loaded from Yahoo
+// instead, which lacks ten minutes of most nights (from 10:59 PM Chicago on index futures), and a moment
+// later it would be NinjaTrader's again. So the candles
 // a chart got from NinjaTrader are remembered. When it doesn't answer in time, they're the chart's, with
 // its newest candles put on the end, which it has at hand: a few of them are asked for twice a second.
 // Without those, they only count while nothing was traded since.

@@ -77,7 +77,8 @@ function ninja(m, now, spoil = (type, value, rows) => rows, { seconds = true, la
 }
 const mem = () => {
   let [kept, repairs, fills] = [{}, {}, {}];
-  return { loadFills: () => structuredClone(fills), saveFills: (x) => (fills = structuredClone(x)), load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept, loadKept: () => structuredClone(repairs), saveKept: (x) => (repairs = structuredClone(x)), repairs: () => repairs };
+  const settled = new Map();
+  return { loadSettled: (id) => structuredClone(settled.get(id) ?? null), saveSettled: (id, x) => settled.set(id, structuredClone(x)), settledAs: settled, loadFills: () => structuredClone(fills), saveFills: (x) => (fills = structuredClone(x)), load: () => structuredClone(kept), save: (x) => (kept = structuredClone(x)), kept: () => kept, loadKept: () => structuredClone(repairs), saveKept: (x) => (repairs = structuredClone(x)), repairs: () => repairs };
 };
 // The fault as it was: candles stop at 5:55 PM Chicago, an empty one, then one hours ahead takes it all.
 const STOP = ny("2026-12-30T19:00");
@@ -295,6 +296,7 @@ test("a wrong stretch that's over is kept, and stays right for good, also after 
   assert.ok(all.some((r) => r.from <= STOP && r.to >= ny("2026-12-31T15:50")));
   assert.ok(all.some((r) => r.from <= ny("2026-12-29T18:55") && r.to > ny("2026-12-29T18:55")));
   // two weeks and more on, another start, and no second candles from NinjaTrader at all
+  kept.settledAs.clear(); // (that alone would do for the first days)
   now.set("2027-01-15T11:00");
   for (const [type, value, count] of [["minute", 60, 500], ["minute", 240, 120], ["minute", 15, 1500], ["day", 1, 20]]) {
     const r = await ninja(m, now, real, { seconds: false }).bars(candleGuard({ now, ...kept }), type, value, count);
@@ -1155,6 +1157,113 @@ test("ten minutes of a night that Yahoo lacks: NinjaTrader's are kept, and a del
   const other = sized(minutes, 300).map((b) => ({ ...b, open: b.open * 0.99, high: b.high * 0.99, low: b.low * 0.99, close: b.close * 0.99 }));
   assert.equal(fillHoles(other, again, 300), other);
   assert.equal(fillHoles([], again, 300).length, 0);
+});
+
+// MNQ on 1 January 2027: a stretch to put right, second candles that take longer than a chart waits, and
+// Yahoo without ten minutes of each night. `slow.on`: they're late; `fault`: on NinjaTrader's minutes.
+function lateSeconds(now, { name = "NQ MAR27", up = 0, fault = (rows) => rows } = {}) {
+  const m = market();
+  const slow = { on: true, never: false };
+  const nights = ["2026-12-29", "2026-12-30", "2026-12-31"].map((d) => ny(`${d}T00:00`) - 60);
+  const [gone, spike] = [ny("2026-12-28T10:00"), ny("2026-12-31T08:03")];
+  const inHole = (t) => nights.some((n) => t >= n && t < n + 600);
+  const outside = elsewhere(m, now, { fault: (rows) => rows.filter((r) => !inHole(r[0])) });
+  const nt = ninja(m, now, (type, value, rows) => {
+    if (type !== "minute") return rows;
+    const step = value * 60;
+    return fault(rows.filter((r) => !(r[0] >= gone && r[0] + step <= gone + 2700)).map((r) => (r[0] <= spike && r[0] + step > spike ? [r[0], r[1], r[2] + 70, ...r.slice(3)] : r)), step);
+  });
+  const ask = async (p, q) => {
+    if (q?.type === "second" && slow.never) throw new Error("no second candles");
+    if (q?.type === "second" && slow.on) await new Promise((r) => setTimeout(r, 420));
+    const j = await nt.ask(p, q);
+    return j.bars ? { ...j, instrument: name, bars: j.bars.map(([t, o, h, l, c, v]) => [t, o + up, h + up, l + up, c + up, v]) } : j;
+  };
+  const look = async (guard, value, count) => {
+    const q = { root: "NQ", type: "minute", value: String(value), count: String(count), merge: "plain" };
+    return guard.check(await ask("/bars", q), q, ask);
+  };
+  const want = (value, count) => plain(m.rows("minute", value, count, now() / 1000), value * 60).map((b) => [b.time, b.high, b.low]);
+  const got = (r, value) => plain(r.bars, value * 60).map((b) => [b.time, b.high, b.low]);
+  const known = { NQ: [[gone, spike + 60]] };
+  return { m, slow, outside, look, want, got, known, nights, inHole };
+}
+
+test("second candles that come late: no candle of NinjaTrader's goes missing where Yahoo has none, and the chart stays as it is", async () => {
+  for (const [value, count] of [[1, 4500], [5, 1000], [15, 330], [60, 84]]) {
+    const now = at("2026-12-31T10:20");
+    const x = lateSeconds(now);
+    const store = mem();
+    store.save(x.known);
+    const guard = candleGuard({ now, settle: null, waitMs: 120, outside: x.outside, ...store });
+    const first = await x.look(guard, value, count);
+    assert.deepEqual(x.got(first, value).map((b) => b[0]), x.want(value, count).map((b) => b[0]), `${value}m: every candle is there without the second candles`);
+    assert.ok(!first.guard.bad);
+    assert.deepEqual(x.got(first, value).filter((b) => !x.inHole(b[0])), x.want(value, count).filter((b) => !x.inHole(b[0])), `${value}m: and right`);
+    await new Promise((r) => setTimeout(r, 300));
+    // they're in: the chart hears of it once, and from then on a slow answer changes nothing
+    x.slow.on = false;
+    const second = await x.look(guard, value, count);
+    assert.notEqual(second.guard.rev, first.guard.rev, `${value}m: an open chart loads its candles again`);
+    assert.deepEqual(x.got(second, value), x.want(value, count));
+    x.slow.on = true;
+    for (let k = 0; k < 3; k++) {
+      const r = await x.look(guard, value, count);
+      assert.deepEqual(r.bars, second.bars, `${value}m: slow again, the same candles`);
+      assert.equal(r.guard.rev, second.guard.rev, `${value}m: and nothing to load again for`);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    x.slow.never = true;
+    assert.deepEqual((await x.look(guard, value, count)).bars, second.bars, `${value}m: and without any`);
+  }
+});
+
+test("where Yahoo has no minutes, a candle of NinjaTrader's that can't be right doesn't stay", async () => {
+  const now = at("2026-12-31T10:20");
+  const off = ny("2026-12-30T00:03");
+  const x = lateSeconds(now, { fault: (rows, step) => rows.map((r) => (r[0] <= off && r[0] + step > off ? [r[0], r[1], r[2] + 150, ...r.slice(3)] : r)) });
+  const store = mem();
+  store.save(x.known);
+  const r = await x.look(candleGuard({ now, settle: null, waitMs: 120, outside: x.outside, ...store }), 1, 4500);
+  const gone = x.want(1, 4500).map((b) => b[0]).filter((t) => !r.bars.some((b) => b[0] === t));
+  assert.deepEqual(gone, [off]);
+});
+
+test("after a restart a chart is right from its first look, and not with another contract's prices", async () => {
+  const now = at("2026-12-31T10:20");
+  const store = mem();
+  const x = lateSeconds(now);
+  store.save(x.known);
+  x.slow.on = false;
+  const guard = candleGuard({ now, settle: 1, waitMs: 120, outside: x.outside, ...store });
+  await x.look(guard, 5, 1000);
+  await guard.settled();
+  assert.deepEqual(x.got(await x.look(guard, 5, 1000), 5), x.want(5, 1000));
+  assert.equal(store.settledAs.get("NQ|plain").name, "NQ MAR27");
+  // started again, with NinjaTrader slow and Yahoo out of reach
+  now.add(300);
+  x.slow.on = true;
+  for (const [value, count] of [[5, 1000], [1, 4500], [60, 80]]) {
+    const r = await x.look(candleGuard({ now, settle: null, waitMs: 120, outside: async () => null, ...store }), value, count);
+    assert.deepEqual(x.got(r, value), x.want(value, count), `${value}m`);
+    assert.equal(r.guard.ok, true);
+  }
+  // the same hours on the next contract, 250 points higher: nothing of the one before is put in
+  store.save({});
+  const next = lateSeconds(now, { name: "NQ JUN27", up: 250 });
+  next.slow.never = true;
+  const r = await next.look(candleGuard({ now, settle: null, waitMs: 120, outside: async () => null, ...store }), 5, 1000);
+  const low = Math.min(...next.want(5, 1000).map((b) => b[2]));
+  assert.ok(r.bars.length > 900 && r.bars.every((b) => b[3] >= low + 249), "no candle of the contract before");
+  // made-up prices of the demo bridge are never kept
+  const demo = mem();
+  const g = candleGuard({ now, settle: 1, waitMs: 120, outside: async () => null, ...demo });
+  const nt = ninja(market(), now);
+  const ask = async (p, q) => ({ ...(await nt.ask(p, q)), demo: true });
+  const q = { root: "NQ", type: "minute", value: "5", count: "500", merge: "plain" };
+  await g.check(await ask("/bars", q), q, ask);
+  await g.settled();
+  assert.equal(demo.settledAs.size, 0);
 });
 
 test("an add-on that sends nothing, loaded before NinjaTrader was ready: it's asked to load it again", async () => {
