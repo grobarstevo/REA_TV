@@ -118,6 +118,9 @@ test("an 'Only once' alert that went out from the PC is stopped on the cloud cop
   await wait(600);
   const a = await post(pcPort, "/api/alerts", onceAlert(1));
   sentByPc = a.id;
+  // the cloud copy already has it, from before it went out: it then joins the two itself, and the
+  // test after this one checks that what it has still counts as the same
+  await until(() => alertOn(cloudPort, a.id));
   await post(pcPort, "/api/alerts/check");
   assert.equal((await alertOn(pcPort, a.id)).fired, 1);
   const there = await until(async () => {

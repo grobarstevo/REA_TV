@@ -376,11 +376,14 @@ export function pushSoon(ms = 3000) {
 
 // The workspace as it's sent to the other copy, and its ETag. `had`: what the other copy has just
 // sent; the tag is only given back when nothing here differs from it.
+// (Alerts joined from two copies can have the same things in another order: that's no difference. In
+// the rest the order counts, as in the list of your views.)
+const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 export function workspaceDoc(had = null) {
   const doc = workspace();
   const text = JSON.stringify(doc);
   const tag = `"${crypto.createHash("sha256").update(text).digest("base64url").slice(0, 27)}"`;
-  const same = !had || ["savedAt", "state", "alerts", "notify", "people"].every((k) => JSON.stringify(doc[k]) === JSON.stringify(had[k]));
+  const same = !had || (["savedAt", "state", "notify", "people"].every((k) => JSON.stringify(doc[k]) === JSON.stringify(had[k])) && sorted(doc.alerts) === sorted(had.alerts));
   return { text, tag: same ? tag : null };
 }
 
