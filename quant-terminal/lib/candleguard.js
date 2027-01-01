@@ -923,7 +923,7 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
   // The second candles as they came last. On 1 January 2027 MNQ's took more than ten seconds now and
   // then: its charts were put right without them, from Yahoo's alone, and a moment later with them, so
   // one chart had two sets of candles by turns.
-  const lasts = new Map(); // "NQ|300|plain" -> { name: the contract, rows }
+  const lasts = new Map(); // "NQ|300|plain" -> { name: the contract, rows, at: when they came }
   const came = new Map(); // "NQ|plain" -> how often they came in after a chart had to do without them, for `rev`
   function keepSeconds(id, name, list, t) {
     if (!list.length || list.some((b) => b.time > t + SLACK)) return { rows: list, more: false };
@@ -931,13 +931,14 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
     const same = was && isOf(was, name) ? was.rows : [];
     const rows = [...same.filter((b) => b.time < list[0].time), ...list].slice(-20000);
     lasts.delete(id);
-    lasts.set(id, { name, rows });
+    lasts.set(id, { name, rows, at: t });
     if (lasts.size > 60) lasts.delete(lasts.keys().next().value);
     return { rows, more: !same.length || rows[0].time < same[0].time, upto: same.at(-1)?.time ?? 0 };
   }
   // The second candles from `from` to now, or null when they can't be had. When they aren't here soon
-  // enough they keep loading, and it's the remembered ones (`how.late`: they end a while ago). `need`: the
-  // last time a chart wants to know something about; once they're in and say more, its `rev` changes.
+  // enough they keep loading, and it's the remembered ones: as good as new within a minute and while nobody
+  // traded since, else good for what's past only (`how.late`). `need`: the last time a chart wants to know
+  // something about; once they're in and say more than the remembered ones, its `rev` changes.
   async function secondsFrom(key, target, base, from, t, merge, ask, { most = Infinity, patience = waitMs, symbol, last = null, name = null, need = 0, how = {} } = {}) {
     const want = Math.min(Math.ceil((t - from) / base), most) + 3;
     // asked for in steps: a count that grew by one each time would load it all again each time
@@ -970,10 +971,13 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
     clearTimeout(timer);
     // with a candle in the future themselves, they prove nothing
     if (got?.length && got.every((b) => b.time <= t + SLACK)) return got;
-    if (got === null) job.need = Math.max(job.need, need);
     const was = lasts.get(feed);
-    if (!was || !isOf(was, name) || was.rows.at(-1).time < from) return null;
+    const here = was && isOf(was, name) && was.rows.at(-1).time >= from;
+    if (here && (t - was.at <= 60 || (symbol && openSeconds(symbol, was.at, t, 60) < 60))) return was.rows;
+    if (got === null) job.need = Math.max(job.need, need);
+    if (!here) return null;
     how.late = true;
+    how.at = was.at;
     return was.rows;
   }
 
@@ -1100,8 +1104,8 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
     // (the newest ones are asked for again in a moment anyway)
     const need = Math.max(...list.map((s) => (t - s.from > 600 ? s.from : 1)));
     let seconds = type === "second" ? null : await secondsFrom(key, target, base, since, t, params.merge, ask, { most: (asked + 1) * (step / base), symbol, last, name: answer.instrument, need, how });
-    // (remembered ones end a while ago: no part of the candle they end in)
-    if (how.late) seconds = seconds.filter((b) => b.time < bucketStart(seconds.at(-1).time + base, `${step}s`, CME));
+    // (remembered ones end a while ago: no part of the candle that was going on then)
+    if (how.late) seconds = seconds.filter((b) => b.time < bucketStart(Math.min(how.at, seconds.at(-1).time + base), `${step}s`, CME));
     const sees = seconds?.length ? [seconds[0].time, seconds.at(-1).time + base] : [Infinity, 0];
     const lacks = new Map(); // a candle made of Yahoo's minutes -> what those that aren't there might hold
     if (type === "minute") seconds = await withOutside(seconds, base, since);
@@ -1159,9 +1163,10 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
       if (after) return trouble({ bad: true, from: after.from, why: after.why }, out);
       return trouble({ fixed: out.filter((b) => !b.row).length, from: short ? gap : first, why: list[0].why, ...(short ? { short: true, ...(enough ? {} : { bad: true }) } : {}) }, out);
     }
-    // What can't be, later than the remembered second candles go: nothing says yet what it was.
+    // Wrong up to now, or what can't be later than the remembered second candles go: nothing says yet
+    // what has traded since.
     function later() {
-      return how.late ? list.find((s) => s.sure && s.from > made.at(-1).time) : null;
+      return how.late ? list.find((s) => s.why === "future" || s.why === "stopped" || s.why === "last" || (s.sure && s.from > made.at(-1).time)) : null;
     }
     // A quarter of an hour or more missing in a market with a candle each minute, that the outside
     // candles don't reach past yet: nobody can say what traded there, so alerts wait, and the feed is
@@ -1226,7 +1231,7 @@ export function candleGuard({ outside = null, calm = async () => {}, now = Date.
         const how = {};
         const seconds = await secondsFrom(key, target, 300, sessionOfDate(open[0]), t, params.merge, ask, { symbol, name: answer.instrument, need: 1, how });
         for (const m of seconds ? build(seconds, 0, open[0]) : []) {
-          if (!open.includes(m.time) || (how.late && seconds.at(-1).time + 900 < closes(sessionOfDate(m.time)))) continue;
+          if (!open.includes(m.time) || (how.late && how.at < closes(sessionOfDate(m.time)))) continue;
           const b = at.get(m.time);
           // one that agrees keeps its own numbers (its close can be the settlement price)
           checked.set(on(m.time), { bar: b && differ([b], [m], { step, now: t, usual }) == null ? null : m, until: now() + (m.time < today ? 12 * 3600e3 : 0) });

@@ -648,21 +648,25 @@ test("alerts: none goes out on a wrong candle, they wait while it can't be rebui
   const { isMarketOpen } = await import("../public/lib/sessions.js");
   if (!isMarketOpen("CME:GC1!")) return; // alerts only run while the market does
   const now = Math.floor(Date.now() / 1000);
-  // gold below 100 only happens on the junk candle; above 100 always
-  const never = A.add({ symbol: "CME:GC1!", tf: "5m", left: "close", op: "<", right: 100, trigger: "oncePerBar" });
-  const always = A.add({ symbol: "CME:GC1!", tf: "5m", left: "close", op: ">", right: 100, trigger: "oncePerBar" });
+  // ES had no second candles yet (gold's came a moment ago in the tests above, and are remembered)
+  const waits = A.add({ symbol: "CME:ES1!", tf: "5m", left: "close", op: ">", right: 100, trigger: "oncePerBar" });
   const of = (a) => A.list().find((x) => x.id === a.id);
   await fault({ kind: "minutes", since: now - 3 * 3600, seconds: "off" });
   await pause(450);
   await A.evaluate();
-  assert.match(of(always).error, /candles coming through the NinjaTrader bridge are wrong/);
-  assert.equal(of(always).fired || 0, 0);
+  assert.match(of(waits).error, /candles coming through the NinjaTrader bridge are wrong/);
+  assert.equal(of(waits).fired || 0, 0);
+  // gold below 100 only happens on the junk candle; above 100 always
+  const never = A.add({ symbol: "CME:GC1!", tf: "5m", left: "close", op: "<", right: 100, trigger: "oncePerBar" });
+  const always = A.add({ symbol: "CME:GC1!", tf: "5m", left: "close", op: ">", right: 100, trigger: "oncePerBar" });
   // rebuilt: checked again from right prices
   await fault({ kind: "minutes", since: now - 3 * 3600 });
   await pause(450);
   await A.evaluate();
   await pause(450);
   await A.evaluate();
+  assert.equal(of(waits).error, undefined);
+  assert.equal(of(waits).fired, 1);
   assert.equal(of(always).error, undefined);
   assert.equal(of(always).fired, 1);
   assert.equal(of(never).fired || 0, 0);
@@ -1216,6 +1220,57 @@ test("second candles that come late: no candle of NinjaTrader's goes missing whe
     x.slow.never = true;
     assert.deepEqual((await x.look(guard, value, count)).bars, second.bars, `${value}m: and without any`);
   }
+});
+
+test("the second candles stop coming: the past stays right; wrong up to now, alerts wait after a minute", async () => {
+  // a stretch that's over, ten minutes on: the newest candles are NinjaTrader's own
+  for (const [value, count] of [[1, 4500], [5, 1000], [60, 84]]) {
+    const now = at("2026-12-31T10:20");
+    const x = lateSeconds(now);
+    const store = mem();
+    store.save(x.known);
+    x.slow.on = false;
+    const guard = candleGuard({ now, settle: null, waitMs: 120, outside: x.outside, ...store });
+    await x.look(guard, value, count);
+    x.slow.never = true;
+    for (const more of [30, 600, 3600]) {
+      now.add(more);
+      const r = await x.look(guard, value, count);
+      assert.deepEqual(x.got(r, value), x.want(value, count), `${value}m, ${more} s later`);
+      assert.ok(!r.guard.bad, `${value}m, ${more} s later`);
+    }
+  }
+  // as on 31 December: every new trade goes into a candle hours ahead
+  const now = at("2026-12-31T13:02");
+  const spoil = (type, value, rows) => {
+    if (type !== "minute") return rows;
+    const step = value * 60;
+    const good = rows.filter((r) => r[0] + step <= ny("2026-12-31T11:00"));
+    return [...good, [ny("2026-12-31T16:00"), good.at(-1)[4], 28031, 27558, rows.at(-1)[4], 41552]];
+  };
+  const nt = ninja(market(), now, spoil);
+  let gone = false;
+  const ask = async (p, q) => {
+    if (gone && q?.type === "second") throw new Error("no second candles");
+    return nt.ask(p, q);
+  };
+  const q = { root: "NQ", type: "minute", value: "5", count: "400", merge: "plain" };
+  const guard = candleGuard({ now, settle: null, waitMs: 120, ...mem() });
+  const look = async () => guard.check(await ask("/bars", q), q, ask);
+  const first = await look();
+  assert.ok(first.guard.fixed && !first.guard.bad);
+  gone = true;
+  now.add(30);
+  const soon = await look();
+  assert.ok(!soon.guard.bad, "half a minute without them is no reason to worry");
+  assert.deepEqual(soon.bars.map((b) => b[0]), first.bars.map((b) => b[0]));
+  now.add(60);
+  const later = await look();
+  assert.ok(later.guard.bad, "what traded since isn't known");
+  assert.ok(later.bars.every((b) => b[0] <= now() / 1000 && b[2] < 28031), "and nothing impossible on the chart");
+  gone = false;
+  now.add(61);
+  assert.ok(!(await look()).guard.bad, "right again once they come");
 });
 
 test("where Yahoo has no minutes, a candle of NinjaTrader's that can't be right doesn't stay", async () => {

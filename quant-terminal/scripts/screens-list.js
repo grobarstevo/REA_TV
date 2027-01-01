@@ -27,10 +27,19 @@ const noOverlap = async (page) => {
   const r = await page.js(`(() => { const out = []; for (const p of window.app.panes) { if (getComputedStyle(p.el).visibility === "hidden") continue; const b = p.labels.placed.filter((x) => x.mode === "full"); for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) { const m = b[i].box, n = b[j].box; if (m.x < n.x + n.w && n.x < m.x + m.w && m.y < n.y + n.h && n.y < m.y + m.h) out.push(p.cfg.tf + ": " + b[i].c.text + " / " + b[j].c.text); } } return out; })()`);
   ok(!r.length, `labels on top of each other: ${r.slice(0, 5).join("; ")}`);
 };
+// The Replay button of one finished trade: the newest whose candles go on past its end, if there is one
+// (one that ended a moment ago has none after it yet, so there's little to trim). By its id, as another
+// can get its replay ready while the list is being swiped.
+async function replayButton(page) {
+  await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a trade with its replay ready");
+  const id = await page.js(`(() => { const on = [...document.querySelectorAll("[data-replay]:not([disabled])")].map((e) => e.closest("[data-trade]").dataset.trade); const whole = new Set(window.app.extras.day.trades.filter((t) => t.replay === "ready").map((t) => t.id)); return on.find((x) => whole.has(x)) || on[0]; })()`);
+  return `[data-trade="${id}"] [data-replay]`;
+}
 // A trade's replay: the chart is really there, and both the entry and the exit are tagged on it
 async function replayed(page, wait, shot, name) {
-  await reach(page, "[data-replay]:not([disabled])");
-  await page.press("[data-replay]:not([disabled])");
+  const button = await replayButton(page);
+  await reach(page, button);
+  await page.press(button);
   await page.until(`document.querySelector(".rp-stage canvas")`, 8000, "the replay's chart");
   await wait(700);
   ok(await page.js(`getComputedStyle(document.querySelector(".rp-stage .pane")).visibility === "visible"`), "the replay's chart is hidden");
@@ -130,8 +139,9 @@ async function wrongCandles({ page, wait, shot, bridge }, name) {
   ok(await page.js(right), "a wrong or missing candle on the chart");
   ok((await page.js(tag)) === "" && !/rebuilt/i.test(await page.js(`document.body.innerText + [...document.querySelectorAll(".legend [title]")].map((e) => e.title).join(" ")`)), "a message about it on the chart");
   await shot(`${name}-candles-put-right`);
+  // (gold's second candles came a moment ago and are remembered; ES has none yet)
   await bridge.fault({ kind: "minutes", since, seconds: "off" });
-  await page.js(`window.app.active.guardAt = 0`);
+  await page.js(`window.app.setSymbol("CME:ES1!")`);
   await page.until(`${tag} === "candles wrong · alerts wait"`, 15000, "the label saying alerts wait");
   ok(await page.js(`window.app.active.bars.at(-1).time <= Date.now() / 1000 && Math.min(...window.app.active.bars.slice(-300).map((x) => x.low)) > 1000`), "an impossible candle on the chart");
   await wait(3500); // through the next look at the prices
@@ -350,11 +360,11 @@ async function reach(page, sel) {
 }
 // Trim a replay, and save the part and the whole clip as real videos: the part has to be the shorter.
 async function trimReplay(page, wait, look, keep) {
-  await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
+  const button = await replayButton(page);
   // files are looked at here instead of going to a downloads folder
   await page.js(`(() => { window.saved = []; const make = URL.createObjectURL; URL.createObjectURL = (b) => { const u = make.call(URL, b); if (b.type.startsWith("video")) window.saved.push({ b }); return u; }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) { if (window.saved.length) window.saved.at(-1).name ||= this.download; } else click.call(this); }; })()`);
-  await reach(page, "[data-replay]:not([disabled])");
-  await page.press("[data-replay]:not([disabled])");
+  await reach(page, button);
+  await page.press(button);
   await page.until(`document.querySelector(".rp-stage canvas") && Number(document.querySelector(".rp-seek").value) > 0`, 10000, "the replay playing");
   ok(await page.js(`[...document.querySelectorAll(".rp-stage canvas")].some((c) => { const r = c.getBoundingClientRect(); return r.width > 200 && r.height > 100 && getComputedStyle(c).visibility === "visible"; })`), "the replay's chart isn't in view");
   ok((await page.js(`document.querySelector('[data-r="video"]').textContent`)) === "Save video", "the whole clip is one press");
@@ -404,7 +414,9 @@ async function trimReplay(page, wait, look, keep) {
   const whole = await length(1);
   console.log(`     trimmed: ${JSON.stringify(part)} whole: ${JSON.stringify(whole)}`);
   ok(part.w === 1280 && part.h === 720 && part.size > 20000, "the trimmed video is empty");
-  ok(part.seconds > 2 && part.seconds < whole.seconds - 2, `the trimmed video (${part.seconds}s) isn't shorter than the whole one (${whole.seconds}s)`);
+  // (a trade that went on for long leaves little to trim: then the part is only so much shorter)
+  const less = Math.min(2, (whole.seconds * (1 - (to - from) / last)) / 2);
+  ok(part.seconds > 2 && less > 0 && part.seconds < whole.seconds - less, `the trimmed video (${part.seconds}s) isn't shorter than the whole one (${whole.seconds}s)`);
   ok(/-part-\d{4}-\d{4}\.(mp4|webm)$/.test(part.name) && !/part/.test(whole.name), `the files' names: ${part.name}, ${whole.name}`);
   await keep?.(0);
   await page.press('[data-r="trim"]');
@@ -568,9 +580,9 @@ export const SCENES = [
     size: SMALL,
     run: async ({ page, wait, shot }) => {
       await page.js(`window.app.panels.openSide("trades")`);
-      await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a replay");
-      await reach(page, "[data-replay]:not([disabled])");
-      await page.press("[data-replay]:not([disabled])");
+      const button = await replayButton(page);
+      await reach(page, button);
+      await page.press(button);
       await wait(800);
       await shot("phone-small-replay");
       await page.press('[data-r="trim"]');
