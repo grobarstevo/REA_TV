@@ -82,8 +82,10 @@ test("on the PC it runs scripts/restart.js; under systemd (the cloud copy) it on
   };
   const pc = crashAt("");
   assert.equal(pc.r.status, 1);
-  for (let i = 0; i < 50 && !fs.existsSync(pc.mark); i++) await new Promise((res) => setTimeout(res, 100));
-  assert.match(fs.readFileSync(pc.mark, "utf8"), /^3777 \d+ again$/, "restart.js <port> <this process> again");
+  // (there for an instant before what's in it is written)
+  const said = () => (fs.existsSync(pc.mark) ? fs.readFileSync(pc.mark, "utf8") : "");
+  for (let i = 0; i < 50 && !said(); i++) await new Promise((res) => setTimeout(res, 100));
+  assert.match(said(), /^3777 \d+ again$/, "restart.js <port> <this process> again");
   const cloud = crashAt("abc123");
   assert.equal(cloud.r.status, 1);
   await new Promise((res) => setTimeout(res, 800));
