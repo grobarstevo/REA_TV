@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { portPair, tidy } from "./helpers.js";
 import { decode } from "../scripts/laptop.js";
 import { versionOf } from "../lib/ntaddon.js";
+import { quietNow } from "../lib/autoupdate.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,12 +56,12 @@ fs.writeFileSync(path.join(laptopDir, "state.json"), JSON.stringify({ savedAt: D
 // coming in (you're logged in there). This version's add-on, so nothing tries to update it.
 const ADDON = versionOf(fs.readFileSync(path.join(root, "ninjatrader", "QuantTerminalBridge.cs"), "utf8"));
 function addon(label) {
-  const a = { label, fresh: true, fills: [] };
+  const a = { label, fresh: true, fills: [], version: ADDON };
   a.server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     const send = (o, status = 200) => (res.writeHead(status, { "Content-Type": "application/json" }), res.end(JSON.stringify(o)));
     const now = Math.floor(Date.now() / 1000);
-    if (u.pathname === "/health") return send({ ok: true, app: "QuantTerminalBridge", version: ADDON, from: label });
+    if (u.pathname === "/health") return send({ ok: true, app: "QuantTerminalBridge", version: a.version, from: label });
     if (u.pathname === "/quote") return send({ instrument: "NQ 03-27", last: 21000, time: a.fresh ? now - 3 : now - 3600, from: label });
     if (u.pathname === "/fills") return send({ fills: a.fills });
     if (u.pathname === "/depth") return send({ instrument: "NQ 03-27", bids: [[20999.75, 5]], asks: [[21000, 4]], from: label });
@@ -74,7 +75,13 @@ const laptopNt = addon("laptop");
 fs.writeFileSync(path.join(pcDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(pcNt.server)) } }));
 fs.writeFileSync(path.join(laptopDir, "feeds.json"), JSON.stringify({ ninjatrader: { url: url(await listen(laptopNt.server)) } }));
 
-const env = (dataDir, port) => ({ ...process.env, QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort), QT_NT_PICK_MS: "200", QT_NT_STATUS_MS: "0", QT_TRADES_MS: "300" });
+// each has a NinjaTrader folder, with the add-on from before this one in it
+const ownCopy = (d) => path.join(d, "home", "Documents", "NinjaTrader 8", "bin", "Custom", "AddOns", "QuantTerminalBridge.cs");
+for (const d of [pcDir, laptopDir]) {
+  fs.mkdirSync(path.dirname(ownCopy(d)), { recursive: true });
+  fs.writeFileSync(ownCopy(d), 'public const string Version = "1.3.2";\n');
+}
+const env = (dataDir, port) => ({ ...process.env, QT_NT_HOME: path.join(dataDir, "home"), QT_DATA_DIR: dataDir, PORT: String(port), QT_OFFLINE: "1", QT_PEER_ALLOW_LOCAL: "1", QT_PEER_TTL_MS: "300", QT_PEER_PULL_MS: "1000", QT_PEER_SELF: url(laptopPort), QT_NT_PICK_MS: "200", QT_NT_STATUS_MS: "0", QT_TRADES_MS: "300" });
 const procs = new Set();
 function run(port, dataDir) {
   const p = spawn(process.execPath, [path.join(root, "server.js")], { env: env(dataDir, port), stdio: "ignore" });
@@ -284,6 +291,41 @@ test("the laptop's Updates page is the PC's: the same list, ticks and files, ask
   assert.equal((await req(...CLOUD, "/api/peer/from-laptop", { method: "POST", headers: asIfLaptop, body: { payload, signature } })).status, 403);
   assert.equal((await get(...PC, "/api/machines")).list.find((m) => m.id === "laptop").want, true);
   assert.equal((await req(...CLOUD, "/api/machines", { method: "POST", body: { with: {} } })).status, 409);
+});
+
+test("both computers' NinjaTrader add-ons are on the Updates page, and its button reaches the right one", async () => {
+  laptopNt.version = "1.3.2";
+  const rows = async (who) => Object.fromEntries((await get(...who, "/api/machines")).list.map((m) => [m.id, m.addon]));
+  const quiet = quietNow();
+  for (const who of [PC, LAPTOP]) {
+    const r = await until(async () => {
+      const x = await rows(who);
+      return x.laptop?.runs === "1.3.2" && x;
+    });
+    assert.equal(r.pc.state, "same", `${r.pc.text}`);
+    assert.match(r.pc.text, new RegExp(ADDON.replace(/\./g, "\\.")));
+    assert.match(r.laptop.text, /add-on 1\.3\.2\..*this once/);
+    assert.equal(r.laptop.button, quiet ? "Load it now" : "");
+    assert.equal(r.cloud, undefined, "the cloud copy has no NinjaTrader");
+  }
+  assert.equal(versionOf(fs.readFileSync(ownCopy(laptopDir), "utf8")), "1.3.2");
+  // pressed on the laptop's page, on the PC's and on the public link, for the laptop: each time the laptop's, never the PC's
+  for (const who of [LAPTOP, PC, CLOUD]) {
+    const res = await req(...who, "/api/update/addon", { method: "POST", body: { machine: "laptop" } });
+    const j = await res.json();
+    if (quiet) {
+      assert.equal(res.status, 200, j.error);
+      assert.equal(j.addon.waiting, ADDON);
+      assert.equal(versionOf(fs.readFileSync(ownCopy(laptopDir), "utf8")), ADDON, "copied in there");
+      assert.equal((await rows(PC)).laptop.state, "working");
+    } else {
+      assert.equal(res.status, 409);
+      assert.match(j.error, /Futures are open/);
+    }
+    assert.equal(versionOf(fs.readFileSync(ownCopy(pcDir), "utf8")), "1.3.2", "the PC's is left alone");
+  }
+  laptopNt.version = ADDON;
+  await until(async () => (await rows(PC)).laptop.state === "same");
 });
 
 test("the laptop never runs alerts: the PC or the cloud copy sends them", async () => {

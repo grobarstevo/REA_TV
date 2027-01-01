@@ -45,6 +45,11 @@
   .machine .ver { display: block; font: 12px ui-monospace, Consolas, monospace; color: #787b86; font-weight: 400; }
   .machine .state { font-size: 13px; font-weight: 600; text-align: right; }
   .machine .why { grid-column: 2 / -1; font-size: 13px; color: #9598a1; margin-top: 3px; }
+  .machine .addon { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+  .machine .addon > span { flex: 1 1 220px; min-width: 0; }
+  .machine .addon.working { color: #f7a600; }
+  .machine .addon.failed { color: #f7525f; }
+  .machine .addon button { width: auto; height: 34px; line-height: 34px; margin: 0; padding: 0 14px; font-size: 13px; }
   .state.good { color: #4fd1c5; } .state.bad { color: #ff8a93; } .state.wait { color: #8fb0ff; } .state.off { color: #787b86; }
   label.btn { position: relative; }
   label.btn input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
@@ -95,11 +100,11 @@
   <div id="autoCard" class="card" hidden>
     <label class="switch"><input type="checkbox" id="auto"> Install updates by themselves</label>
     <div class="muted lines">
-      <div>Only while futures are closed, so it never restarts while you trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM, and on CME holidays. Each version has to pass its own tests first, and you get a Discord message after (Settings &gt; Alerts to my phone). Your PC brings your other machines along too, open pages load the new version by themselves, and NinjaTrader's add-on is updated in the same hours when it changed.</div>
+      <div>Only while futures are closed, so it never restarts while you trade: Monday to Thursday 5:00 to 5:45 PM New York time, and from Friday 5 PM to Sunday 5:45 PM, and on CME holidays. Each version has to pass its own tests first, and you get a Discord message after (Settings &gt; Alerts to my phone). Your PC brings your other machines along too, open pages load the new version by themselves, and NinjaTrader's add-on gets its new version in the same hours, by itself too.</div>
       <div id="autoNext"></div>
       <div id="autoLast"></div>
       <div id="autoAddon"></div>
-      <button id="addonAgain" class="quiet" hidden>Try the NinjaTrader add-on again</button>
+      <button id="addonAgain" class="quiet" hidden></button>
     </div>
   </div>
 

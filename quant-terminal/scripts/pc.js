@@ -327,17 +327,20 @@ async function gitAndUpdates() {
 
 // ---------- NinjaTrader's add-on ----------
 // A newer add-on than NinjaTrader runs is only a problem when it couldn't put it in by itself.
-export function addonVerdict({ want, has, live, open, gaveUp }) {
+// loads: the one that runs takes new versions itself (from 1.4.0 on), without NinjaTrader's editor.
+export function addonVerdict({ want, has, live, open, gaveUp, loads = false, error = "" }) {
   if (live === want) return { kind: "ok", text: `NinjaTrader runs the current add-on (${want}).` };
   const where = !open ? "NinjaTrader isn't open (or its add-on is off)" : `NinjaTrader runs ${live || "an add-on"}`;
   const text = `NinjaTrader's add-on: this version is ${want}; the file in NinjaTrader is ${has || "?"}; ${where}.`;
-  const now = "node scripts/ninjatrader.js setup, then F5 in NinjaTrader's NinjaScript Editor";
+  const now = `node scripts/ninjatrader.js setup${loads ? "" : ", then F5 in NinjaTrader's NinjaScript Editor"}`;
+  if (gaveUp === want && (loads || error))
+    return { kind: "fix", text, more: `It couldn't load the new one, so the one before goes on and the bridge works as it did.${error ? ` It said: ${error}` : ""} Send that to Claude. It's tried again by itself while futures are closed; to try now: ${now}.` };
   if (gaveUp === want)
     return { kind: "fix", text, more: `NinjaTrader didn't load it when it tried by itself: it only does while its NinjaScript Editor window is open. In NinjaTrader: New > NinjaScript Editor, leave it open, then press Try again in Quant Terminal under Settings > Updates (it also tries again by itself while futures are closed). Or by hand: ${now}. If red errors show, send them to Claude.` };
   return {
     kind: "wait",
     text,
-    more: `Nothing to do: it goes in by itself at the next futures break (5 to 5:45 PM New York, a CME holiday or the weekend) with NinjaTrader, its NinjaScript Editor window and Quant Terminal open, and the bridge keeps working meanwhile. To do it now instead: ${now}.`,
+    more: `Nothing to do: it goes in by itself at the next futures break (5 to 5:45 PM New York, a CME holiday or the weekend) with NinjaTrader${loads ? "" : ", its NinjaScript Editor window (only needed this once)"} and Quant Terminal open, and the bridge keeps working meanwhile. To do it now instead: ${now}.`,
   };
 }
 
@@ -351,7 +354,8 @@ async function addon() {
   const h = await feeds.localNinjaTrader();
   const live = h && !h.demo ? h.version : null;
   const store = await import("../lib/store.js");
-  const v = addonVerdict({ want, has, live, open: !!h, gaveUp: (store.read("ntaddon", {}) || {}).gaveUp });
+  const s = store.read("ntaddon", {}) || {};
+  const v = addonVerdict({ want, has, live, open: !!h, gaveUp: s.gaveUp, loads: Boolean(h?.host), error: s.error });
   ({ ok, wait, fix: bad })[v.kind](v.text);
   if (v.more) note(v.more);
 }

@@ -1,4 +1,4 @@
-// Stand-ins for the parts of NinjaTrader 8 the add-on uses: names and signatures only, nothing works.
+// Stand-ins for the parts of NinjaTrader 8 the add-on uses: names and signatures, and hardly anything works.
 // GitHub compiles QuantTerminalBridge.cs against them on every change (.github/workflows/tests.yml),
 // with the old C# 5 compiler that comes with Windows, so a mistake in the add-on's own code shows up
 // there and not in your NinjaTrader. It can't show whether NinjaTrader itself agrees with these
@@ -160,7 +160,7 @@ namespace NinjaTrader.Core
 	public class GeneralOptions { public TimeZoneInfo TimeZoneInfo { get { return TimeZoneInfo.Local; } } }
 	public static class Globals
 	{
-		public static string UserDataDir { get { return ""; } }
+		public static string UserDataDir { get { return Environment.GetEnvironmentVariable("QT_STANDIN_DIR") ?? ""; } }
 		public static DateTime MaxDate { get { return DateTime.MaxValue; } }
 		public static GeneralOptions GeneralOptions { get { return null; } }
 	}
@@ -168,7 +168,7 @@ namespace NinjaTrader.Core
 
 namespace NinjaTrader.Code
 {
-	public static class Output { public static void Process(string message, NinjaTrader.NinjaScript.PrintTo to) { } }
+	public static class Output { public static void Process(string message, NinjaTrader.NinjaScript.PrintTo to) { Console.WriteLine("  output: " + message); } }
 }
 
 namespace NinjaTrader.NinjaScript
@@ -177,7 +177,8 @@ namespace NinjaTrader.NinjaScript
 	public enum State { SetDefaults, Configure, Active, DataLoaded, Historical, Transition, Realtime, Terminated, Finalized }
 	public abstract class AddOnBase
 	{
-		public State State { get { return State.SetDefaults; } }
+		public State State { get; private set; }
+		public void SetState(State state) { State = state; OnStateChange(); } // (as NinjaTrader does, for LoaderCheck.cs)
 		public string Name { get; set; }
 		public string Description { get; set; }
 		protected virtual void OnStateChange() { }

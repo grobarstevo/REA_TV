@@ -187,4 +187,11 @@ test("a newer add-on is a wait, not a fix, unless NinjaTrader couldn't load it b
   const f = addonVerdict({ want: "1.1.0", has: "1.0.0", live: "1.0.0", open: true, gaveUp: "1.1.0" });
   assert.equal(f.kind, "fix");
   assert.match(f.more, /F5/);
+  // one that loads new versions itself needs no editor, and says why it didn't
+  const own = { want: "1.5.0", has: "1.4.0", live: "1.4.0", open: true, loads: true };
+  assert.doesNotMatch(addonVerdict(own).more, /Editor|F5/);
+  const e = addonVerdict({ ...own, gaveUp: "1.5.0", error: "it didn't compile: line 3" });
+  assert.equal(e.kind, "fix");
+  assert.match(e.more, /line 3 Send that to Claude/);
+  assert.doesNotMatch(e.more, /Editor|F5/);
 });

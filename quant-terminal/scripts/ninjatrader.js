@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA_DIR } from "../lib/store.js";
-import { ninjaTraderFolders } from "../lib/ntaddon.js";
+import { install, ninjaTraderFolders, versionOf } from "../lib/ntaddon.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ADDON = path.join(ROOT, "ninjatrader", "QuantTerminalBridge.cs");
@@ -33,7 +33,7 @@ const bridgeUrl = () => {
   return (n && typeof n === "object" && n.url) || DEFAULT_URL;
 };
 
-function setup() {
+async function setup() {
   const feeds = readFeeds();
   const was = feeds.ninjatrader && typeof feeds.ninjatrader === "object" ? feeds.ninjatrader : {};
   feeds.ninjatrader = { ...was, url: was.url || DEFAULT_URL };
@@ -52,18 +52,31 @@ function setup() {
   }
   const code = fs.readFileSync(ADDON, "utf8");
   for (const nt of folders) {
-    const dir = path.join(nt, "bin", "Custom", "AddOns");
-    fs.mkdirSync(dir, { recursive: true });
-    const target = path.join(dir, "QuantTerminalBridge.cs");
-    const same = fs.existsSync(target) && fs.readFileSync(target, "utf8") === code;
-    if (!same) fs.writeFileSync(target, code);
+    const { dir, same } = install(nt, code);
     console.log(`2. The add-on is ${same ? "already" : "now"} in ${dir}`);
+  }
+  // An add-on from 1.4.0 on takes the new one by itself, in a few seconds (QtHost in the add-on).
+  const want = versionOf(code);
+  const health = async () => (await fetch(`${bridgeUrl()}/health`, { signal: AbortSignal.timeout(3000) })).json().catch(() => null);
+  const h = await health().catch(() => null);
+  if (h?.host) {
+    console.log(`3. NinjaTrader runs ${h.version} and loads ${want} by itself: a moment...`);
+    for (const until = Date.now() + Number(process.env.QT_ADDON_MS || 90000); Date.now() < until; ) {
+      const n = await health().catch(() => null);
+      if (n?.version === want && !n.demo) return console.log(`   Done: NinjaTrader runs ${want}. Check it with: node scripts/ninjatrader.js check`);
+      if (n?.host?.load?.version === want && n.host.load.ok === false) {
+        process.exitCode = 1;
+        return console.log(`   It didn't load, and ${n.version} goes on: ${n.host.load.error}\n   Send this to Claude.`);
+      }
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+    console.log("   It didn't in a minute and a half. By hand:");
   }
   console.log(
     "3. In NinjaTrader: New > NinjaScript Editor, press F5 to compile (only this first time: after updates,\n" +
-      "   Quant Terminal copies the new add-on in by itself while futures are closed, and NinjaTrader compiles it).\n" +
+      "   the add-on gets its new version by itself while futures are closed, without that editor).\n" +
       "   Then New > NinjaScript Output should say\n" +
-      "   \"Quant Terminal bridge 1.3.2 listening on http://127.0.0.1:8789\".\n" +
+      `   "Quant Terminal bridge ${want} listening on http://127.0.0.1:8789".\n` +
       "4. Then run: node scripts/ninjatrader.js check",
   );
 }
@@ -74,7 +87,7 @@ async function check() {
   if (!on || on.enabled === false) console.log("Note: the connection is off in data/feeds.json. Run: node scripts/ninjatrader.js setup");
   try {
     const h = await (await fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) })).json();
-    console.log(`NinjaTrader add-on answering at ${url}${h.demo ? " (the DEMO bridge: made-up prices)" : ""}, time zone ${h.timeZone || "?"}.`);
+    console.log(`NinjaTrader add-on ${h.version ? `${h.version} ` : ""}answering at ${url}${h.demo ? " (the DEMO bridge: made-up prices)" : ""}, time zone ${h.timeZone || "?"}.`);
   } catch {
     console.log(`NOT READY: nothing answers at ${url}. Is NinjaTrader open, and did the add-on compile (step 3 of setup)?`);
     process.exitCode = 1;
@@ -103,7 +116,7 @@ function off() {
 }
 
 const cmd = process.argv[2];
-if (cmd === "setup") setup();
+if (cmd === "setup") await setup();
 else if (cmd === "check") await check();
 else if (cmd === "off") off();
 else if (cmd === "demo") await import("../ninjatrader/mock-bridge.js");

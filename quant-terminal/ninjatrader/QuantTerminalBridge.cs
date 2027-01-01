@@ -18,7 +18,8 @@
 //   1. Copy this file to Documents\NinjaTrader 8\bin\Custom\AddOns\
 //      (node scripts/ninjatrader.js setup does it for you).
 //   2. In NinjaTrader: New > NinjaScript Editor, then press F5 to compile.
-//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.3.2 listening on http://127.0.0.1:8789".
+//   3. New > NinjaScript Output shows "Quant Terminal bridge 1.4.0 listening on http://127.0.0.1:8789".
+//   From then on it takes newer versions of itself without that editor (see QtHost below).
 //
 // Your market data
 //   Prices come from the data connection you're logged into in NinjaTrader, under your own data
@@ -60,16 +61,49 @@ using NinjaTrader.Data;
 
 namespace NinjaTrader.NinjaScript.AddOns
 {
-	public class QuantTerminalBridge : AddOnBase
+	internal static class QtAbout
 	{
 		// Change this if another program already uses 8789, and set the same port in Quant
 		// Terminal's data/feeds.json ("ninjatrader": { "url": "http://127.0.0.1:<port>" }).
 		public const int Port = 8789;
-		public const string Version = "1.3.2";
+		public const string Version = "1.4.0";
 
-		private static readonly object serverLock = new object();
+		public static void Log(string message)
+		{
+			try { NinjaTrader.Code.Output.Process(message, PrintTo.OutputTab1); }
+			catch { }
+		}
+	}
+
+	// Starts and stops this version, whether NinjaTrader compiled it or the copy before it did (QtHost).
+	// QtHost finds these by name, in versions newer than itself too: keep the names and what they take.
+	internal static class QtEntry
+	{
 		private static QtBridgeServer server;
-		private bool ownsServer;
+
+		// host: what /health says about QtHost
+		public static void Start(int port, Func<string> host)
+		{
+			if (server != null) return;
+			server = new QtBridgeServer(port, host);
+			server.Start();
+		}
+
+		public static void Stop()
+		{
+			QtBridgeServer last = server;
+			server = null;
+			if (last != null) last.Stop();
+		}
+	}
+
+#if !QT_LOADED
+	// What NinjaTrader itself starts.
+	public class QuantTerminalBridge : AddOnBase
+	{
+		private static readonly object hostLock = new object();
+		private static bool started;
+		private bool startedIt;
 
 		protected override void OnStateChange()
 		{
@@ -80,37 +114,290 @@ namespace NinjaTrader.NinjaScript.AddOns
 			}
 			else if (State == State.Configure || State == State.Active)
 			{
-				lock (serverLock)
+				lock (hostLock)
 				{
-					if (server == null)
-					{
-						server = new QtBridgeServer(Port);
-						server.Start();
-						ownsServer = true;
-					}
+					if (started) return;
+					started = startedIt = true;
+					QtHost.Start();
 				}
 			}
 			else if (State == State.Terminated)
 			{
-				lock (serverLock)
+				lock (hostLock)
 				{
-					if (ownsServer && server != null)
-					{
-						server.Stop();
-						server = null;
-						ownsServer = false;
-						Log("Quant Terminal bridge stopped");
-					}
+					if (!startedIt) return;
+					started = startedIt = false;
+					QtHost.Stop();
+					QtAbout.Log("Quant Terminal bridge stopped");
 				}
 			}
 		}
+	}
 
-		internal static void Log(string message)
+	// ---------- new versions, without NinjaTrader's editor ----------
+	// NinjaTrader compiles a changed add-on only while its NinjaScript Editor window is open. So this one
+	// takes newer versions of itself another way: Quant Terminal puts one in
+	// Documents\NinjaTrader 8\QuantTerminal\QuantTerminalBridge.cs while futures are closed. This looks there
+	// every few seconds, compiles it with the C# compiler that comes with Windows, stops the version
+	// that runs and starts that one in its place. One that doesn't compile, or doesn't answer, is left:
+	// the version that ran goes on. When NinjaTrader starts, the version it compiled itself comes first,
+	// and the one in that file takes over a few seconds later. Delete the file and it stays with its own.
+	//
+	// Code there runs in NinjaTrader just as code in its AddOns folder does, and whoever can write the
+	// one can write the other.
+	internal static class QtHost
+	{
+		public const int Number = 1;
+		private const string EntryName = "NinjaTrader.NinjaScript.AddOns.QtEntry";
+		private static readonly Regex VersionLine = new Regex("\\bVersion\\s*=\\s*\"([^\"]{1,40})\"");
+
+		private sealed class Copy
 		{
-			try { NinjaTrader.Code.Output.Process(message, PrintTo.OutputTab1); }
-			catch { }
+			public string Version;
+			public Action<int, Func<string>> Start;
+			public Action Stop;
+		}
+
+		// From one start to the next stop. What belongs to one that was stopped doesn't count any more.
+		private sealed class Turn
+		{
+			public readonly ManualResetEvent Quit = new ManualResetEvent(false);
+			public string Seen = "";     // the file as it was when last tried
+			public string Settling = ""; // ...and as it was a look ago: still being written when that differs
+			public Copy Runs;
+			public volatile string Report = "null";
+			public volatile string Can = "null,\"why\":null"; // whether it can load versions here at all, once it has tried
+
+			public string Json()
+			{
+				return "{\"number\":" + Number + ",\"builtIn\":" + QtJson.Str(QtAbout.Version) + ",\"canLoad\":" + Can + ",\"load\":" + Report + "}";
+			}
+		}
+
+		private static readonly object gate = new object();
+		private static Turn turn;
+
+		public static string FilePath() { return Path.Combine(NinjaTrader.Core.Globals.UserDataDir, "QuantTerminal", "QuantTerminalBridge.cs"); }
+
+		private static Copy BuiltIn()
+		{
+			Copy c = new Copy();
+			c.Version = QtAbout.Version;
+			c.Start = QtEntry.Start;
+			c.Stop = QtEntry.Stop;
+			return c;
+		}
+
+		public static void Start()
+		{
+			lock (gate)
+			{
+				if (turn != null) return;
+				Turn mine = turn = new Turn();
+				mine.Runs = BuiltIn();
+				mine.Runs.Start(QtAbout.Port, mine.Json);
+				Thread t = new Thread(delegate ()
+				{
+					while (!mine.Quit.WaitOne(3000))
+					{
+						try { Look(mine); }
+						catch (Exception e) { QtAbout.Log("Quant Terminal bridge: " + e.Message); }
+					}
+				});
+				t.IsBackground = true;
+				t.Name = "QuantTerminalBridge versions";
+				t.Start();
+			}
+		}
+
+		public static void Stop()
+		{
+			lock (gate)
+			{
+				if (turn == null) return;
+				Turn last = turn;
+				turn = null;
+				last.Quit.Set();
+				Quietly(last.Runs.Stop);
+			}
+		}
+
+		private static void Quietly(Action act)
+		{
+			try { act(); }
+			catch (Exception e) { QtAbout.Log("Quant Terminal bridge: " + e.Message); }
+		}
+
+		private static void Look(Turn mine)
+		{
+			FileInfo f = new FileInfo(FilePath());
+			if (!f.Exists) return;
+			string stamp = f.LastWriteTimeUtc.Ticks + ":" + f.Length;
+			if (stamp == mine.Seen) return;
+			if (stamp != mine.Settling) { mine.Settling = stamp; return; }
+			string code = File.ReadAllText(f.FullName, Encoding.UTF8); // (in use: tried again at the next look)
+			mine.Seen = stamp;
+			Match m = VersionLine.Match(code);
+			string version = m.Success ? m.Groups[1].Value : "";
+			Copy before = mine.Runs;
+			if (version == before.Version)
+			{
+				Say(mine, version, null);
+				if (version == QtAbout.Version) Try(mine, version, code);
+				return;
+			}
+			QtAbout.Log("Quant Terminal bridge: loading version " + version + "...");
+			Copy next;
+			try
+			{
+				next = version == QtAbout.Version ? BuiltIn() : Compiled(version, code);
+				mine.Can = "true,\"why\":null";
+			}
+			catch (Exception e)
+			{
+				Say(mine, version, e is QtBridgeException ? e.Message : e.GetType().Name + ": " + e.Message);
+				return;
+			}
+			string wrong = Swap(mine, before, next);
+			if (wrong == null && !Answers(mine, version)) wrong = "it compiled, but didn't answer once it was started";
+			if (wrong != null)
+			{
+				if (Swap(mine, next, before) != null) return; // (stopped meanwhile)
+				Answers(mine, before.Version);
+			}
+			Say(mine, version, wrong);
+		}
+
+		// The version NinjaTrader compiled is the one in the file: compiled here too, and left at that, so
+		// it's known now and not at the next version whether that works in this NinjaTrader.
+		private static void Try(Turn mine, string version, string code)
+		{
+			try { Compiled(version, code); mine.Can = "true,\"why\":null"; }
+			catch (Exception e)
+			{
+				string why = e is QtBridgeException ? e.Message : e.GetType().Name + ": " + e.Message;
+				mine.Can = "false,\"why\":" + QtJson.Str(why.Length > 600 ? why.Substring(0, 600) + "..." : why);
+				QtAbout.Log("Quant Terminal bridge: it can't load newer versions by itself here: " + why);
+			}
+		}
+
+		// The result, for Quant Terminal (/health) and NinjaTrader's Output window.
+		private static void Say(Turn mine, string version, string wrong)
+		{
+			if (mine.Quit.WaitOne(0)) return;
+			mine.Report = "{\"version\":" + QtJson.Str(version) + ",\"ok\":" + (wrong == null ? "true" : "false") + ",\"at\":" + QtTime.Unix(DateTime.UtcNow)
+				+ ",\"error\":" + (wrong == null ? "null" : QtJson.Str(wrong.Length > 600 ? wrong.Substring(0, 600) + "..." : wrong)) + "}";
+			if (wrong != null) QtAbout.Log("Quant Terminal bridge: version " + version + " didn't load, so the one before goes on: " + wrong);
+		}
+
+		private static string Swap(Turn mine, Copy from, Copy to)
+		{
+			lock (gate)
+			{
+				if (turn != mine) return "NinjaTrader stopped the add-on meanwhile";
+				Quietly(from.Stop);
+				mine.Runs = to;
+				try { to.Start(QtAbout.Port, mine.Json); return null; }
+				catch (Exception e) { return "it didn't start: " + (e.InnerException ?? e).Message; }
+			}
+		}
+
+		// Does this version answer on the port? (The one before can take a moment to let go of it.)
+		private static bool Answers(Turn mine, string version)
+		{
+			for (int i = 0; i < 80; i++)
+			{
+				try
+				{
+					using (TcpClient c = new TcpClient())
+					{
+						c.ReceiveTimeout = c.SendTimeout = 5000;
+						c.Connect(IPAddress.Loopback, QtAbout.Port);
+						byte[] ask = Encoding.ASCII.GetBytes("GET /health HTTP/1.1\r\nHost: 127.0.0.1:" + QtAbout.Port + "\r\n\r\n");
+						NetworkStream s = c.GetStream();
+						s.Write(ask, 0, ask.Length);
+						if (new StreamReader(s, Encoding.UTF8).ReadToEnd().Contains("\"version\":" + QtJson.Str(version) + ",")) return true;
+					}
+				}
+				catch { } // not yet
+				if (mine.Quit.WaitOne(500)) return false;
+			}
+			return false;
+		}
+
+		private static Copy Compiled(string version, string code)
+		{
+			if (version.Length == 0) throw new QtBridgeException(500, "the file has no version in it");
+			System.CodeDom.Compiler.CompilerResults made = Compile(code, false);
+			if (made.Errors.HasErrors) made = Compile(code, true); // (a type may need one of the others)
+			if (made.Errors.HasErrors)
+			{
+				List<string> wrong = new List<string>();
+				foreach (System.CodeDom.Compiler.CompilerError e in made.Errors)
+					if (!e.IsWarning && wrong.Count < 2) wrong.Add("line " + e.Line + ": " + e.ErrorNumber + " " + e.ErrorText);
+				throw new QtBridgeException(500, "it didn't compile: " + string.Join("; ", wrong.ToArray()));
+			}
+			Type entry = made.CompiledAssembly.GetType(EntryName, true);
+			System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+			Copy c = new Copy();
+			c.Version = version;
+			c.Start = (Action<int, Func<string>>)Delegate.CreateDelegate(typeof(Action<int, Func<string>>), entry.GetMethod("Start", any));
+			c.Stop = (Action)Delegate.CreateDelegate(typeof(Action), entry.GetMethod("Stop", any));
+			return c;
+		}
+
+		private static System.CodeDom.Compiler.CompilerResults Compile(string code, bool wide)
+		{
+			System.CodeDom.Compiler.CompilerParameters how = new System.CodeDom.Compiler.CompilerParameters();
+			how.GenerateInMemory = true;
+			how.GenerateExecutable = false;
+			how.CompilerOptions = "/define:QT_LOADED /optimize+";
+			foreach (string path in References(wide)) how.ReferencedAssemblies.Add(path);
+			using (Microsoft.CSharp.CSharpCodeProvider compiler = new Microsoft.CSharp.CSharpCodeProvider())
+				return compiler.CompileAssemblyFromSource(how, code);
+		}
+
+		// The files of the assemblies the add-on uses, as NinjaTrader has them loaded. wide: and of those
+		// that these use in turn.
+		private static List<string> References(bool wide)
+		{
+			System.Reflection.Assembly own = typeof(QtHost).Assembly;
+			List<System.Reflection.Assembly> use = new List<System.Reflection.Assembly>();
+			foreach (Type t in new Type[] { typeof(Uri), typeof(System.Linq.Enumerable), typeof(System.Windows.Application), typeof(System.Windows.Threading.Dispatcher),
+				typeof(Instrument), typeof(Account), typeof(BarsRequest), typeof(NinjaTrader.Core.Globals), typeof(NinjaTrader.Code.Output), typeof(NinjaTrader.NinjaScript.AtmStrategy) })
+				if (!use.Contains(t.Assembly)) use.Add(t.Assembly);
+			Dictionary<string, System.Reflection.Assembly> loaded = new Dictionary<string, System.Reflection.Assembly>(StringComparer.OrdinalIgnoreCase);
+			foreach (System.Reflection.Assembly a in AppDomain.CurrentDomain.GetAssemblies())
+				if (!a.IsDynamic && a != own) loaded[a.GetName().Name] = a;
+			foreach (System.Reflection.Assembly a in wide ? use.ToArray() : new System.Reflection.Assembly[0])
+			{
+				if (a == own) continue;
+				foreach (System.Reflection.AssemblyName n in a.GetReferencedAssemblies())
+				{
+					System.Reflection.Assembly b;
+					if (!loaded.TryGetValue(n.Name, out b) && (n.Name.StartsWith("System") || n.Name.StartsWith("Presentation") || n.Name == "WindowsBase"))
+					{
+						try { b = System.Reflection.Assembly.Load(n); } catch { }
+					}
+					if (b != null && b != own && !use.Contains(b)) use.Add(b);
+				}
+			}
+			List<string> paths = new List<string>();
+			List<string> names = new List<string>();
+			foreach (System.Reflection.Assembly a in use)
+			{
+				string name = a.GetName().Name.ToLowerInvariant();
+				if (name == "mscorlib" || names.Contains(name)) continue; // (the compiler adds that one itself)
+				string path = a.IsDynamic ? "" : a.Location;
+				if (a == own && string.IsNullOrEmpty(path)) path = Path.Combine(NinjaTrader.Core.Globals.UserDataDir, "bin", "Custom", "NinjaTrader.Custom.dll");
+				if (string.IsNullOrEmpty(path) || !File.Exists(path)) continue;
+				names.Add(name);
+				paths.Add(path);
+			}
+			return paths;
 		}
 	}
+#endif
 
 	internal sealed class QtBridgeException : Exception
 	{
@@ -122,6 +409,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 	internal sealed class QtBridgeServer
 	{
 		private readonly int port;
+		private readonly Func<string> host;
 		private readonly QtFeeds feeds = new QtFeeds();
 		private readonly QtOrders orders;
 		private TcpListener listener;
@@ -133,7 +421,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 		private const int MaxBusy = 64;
 		private int busy;
 
-		public QtBridgeServer(int port) { this.port = port; orders = new QtOrders(feeds); }
+		public QtBridgeServer(int port, Func<string> host) { this.port = port; this.host = host; orders = new QtOrders(feeds); }
 
 		public void Start()
 		{
@@ -162,13 +450,13 @@ namespace NinjaTrader.NinjaScript.AddOns
 					TcpListener l = new TcpListener(IPAddress.Loopback, port);
 					l.Start();
 					listener = l;
-					QuantTerminalBridge.Log("Quant Terminal bridge " + QuantTerminalBridge.Version + " listening on http://127.0.0.1:" + port);
+					QtAbout.Log("Quant Terminal bridge " + QtAbout.Version + " listening on http://127.0.0.1:" + port);
 				}
 				catch (SocketException e)
 				{
 					if (attempt >= 30)
 					{
-						QuantTerminalBridge.Log("Quant Terminal bridge couldn't open port " + port + " (" + e.Message + "). Another program may be using it: change Port at the top of QuantTerminalBridge.cs.");
+						QtAbout.Log("Quant Terminal bridge couldn't open port " + port + " (" + e.Message + "). Another program may be using it: change Port at the top of QuantTerminalBridge.cs.");
 						return;
 					}
 					Thread.Sleep(1000);
@@ -261,7 +549,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				}
 				catch (Exception e)
 				{
-					QuantTerminalBridge.Log("Quant Terminal bridge: " + e.Message);
+					QtAbout.Log("Quant Terminal bridge: " + e.Message);
 				}
 			}
 		}
@@ -272,8 +560,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 			try
 			{
 				if (path == "/health")
-					return "{\"ok\":true,\"app\":\"QuantTerminalBridge\",\"version\":" + QtJson.Str(QuantTerminalBridge.Version)
-						+ ",\"timeZone\":" + QtJson.Str(QtTime.Zone().Id) + "}";
+					return "{\"ok\":true,\"app\":\"QuantTerminalBridge\",\"version\":" + QtJson.Str(QtAbout.Version)
+						+ ",\"timeZone\":" + QtJson.Str(QtTime.Zone().Id) + ",\"host\":" + host() + "}";
 				if (path == "/bars") return feeds.Bars(q);
 				if (path == "/quote") return feeds.Quote(q);
 				if (path == "/depth") return feeds.Depth(q);
@@ -294,7 +582,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			catch (Exception e)
 			{
 				status = 500;
-				QuantTerminalBridge.Log("Quant Terminal bridge error: " + e);
+				QtAbout.Log("Quant Terminal bridge error: " + e);
 				return Error(e.Message);
 			}
 		}
@@ -662,7 +950,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 					try { lock (loadGate) { if (ready) Load(loaded, true); } }
 					finally { OneByOne.Release(); }
 				}
-				catch (Exception ex) { QuantTerminalBridge.Log("Quant Terminal bridge: loading " + instrument.FullName + " again didn't work: " + ex.Message); }
+				catch (Exception ex) { QtAbout.Log("Quant Terminal bridge: loading " + instrument.FullName + " again didn't work: " + ex.Message); }
 				finally { Interlocked.Exchange(ref renewing, 0); }
 			});
 		}
@@ -1260,7 +1548,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 				rec.When = utc;
 				Forget(utc);
 				sent[id] = rec;
-				QuantTerminalBridge.Log("Quant Terminal order: " + (buy ? "buy " : "sell ") + qty + " " + instrument.FullName + " " + type + " on " + entry.Name + (atm.Length > 0 ? " with " + atm : ""));
+				QtAbout.Log("Quant Terminal order: " + (buy ? "buy " : "sell ") + qty + " " + instrument.FullName + " " + type + " on " + entry.Name + (atm.Length > 0 ? " with " + atm : ""));
 				if (atm.Length > 0) StartAtm(atm, order);
 				else account.Submit(new Order[] { order });
 				return "{\"sent\":true,\"order\":" + SentJson(rec) + "}";
@@ -1283,7 +1571,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			foreach (Order o in Working(account))
 			{
 				if (Ref(o) != reference) continue;
-				QuantTerminalBridge.Log("Quant Terminal: cancel " + o.Name + " on " + account.Name);
+				QtAbout.Log("Quant Terminal: cancel " + o.Name + " on " + account.Name);
 				account.Cancel(new Order[] { o });
 				return "{\"asked\":1}";
 			}
@@ -1307,7 +1595,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 			List<Instrument> list = new List<Instrument>();
 			foreach (Instrument i in found.Values)
 				if (all || (month != null ? i.FullName == month : string.Equals(i.MasterInstrument.Name, root, StringComparison.OrdinalIgnoreCase))) list.Add(i);
-			QuantTerminalBridge.Log("Quant Terminal: flatten " + (all ? "everything" : month ?? root) + " on " + account.Name);
+			QtAbout.Log("Quant Terminal: flatten " + (all ? "everything" : month ?? root) + " on " + account.Name);
 			if (list.Count > 0) account.Flatten(list);
 			return "{\"asked\":" + list.Count + "}";
 		}

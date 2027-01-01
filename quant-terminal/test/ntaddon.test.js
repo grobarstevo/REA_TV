@@ -1,6 +1,7 @@
 // NinjaTrader's add-on follows updates by itself: copied in while futures are closed, NinjaTrader
 // compiles it, and if NinjaTrader doesn't load it, the one before goes back so the bridge (and your
-// own NinjaScript compiling) keeps working.
+// own NinjaScript compiling) keeps working. An add-on that loads new versions itself (from 1.4.0 on)
+// gets them in a place of their own, without NinjaTrader's editor.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -225,6 +226,164 @@ test("the practice bridge is left alone", async () => {
   const r = await N.syncAddon({ source, folders: N.ninjaTraderFolders(home), bridge: async () => ({ demo: true, version: "demo" }), quiet: () => true, now: () => clock });
   assert.equal(r, "none");
   assert.equal(fs.readFileSync(installed, "utf8"), OLD);
+});
+
+// ---------- from 1.4.0 on: the add-on loads new versions itself ----------
+const A = 'public const string Version = "2.0.0"; internal static class QtHost { }\n';
+const B = A.replace("2.0.0", "2.1.0");
+const live = path.join(nt, "QuantTerminal", "QuantTerminalBridge.cs");
+let health = null; // what NinjaTrader's add-on says
+const at = (version, load = null) => ({ ok: true, version, host: { number: 1, builtIn: "2.0.0", load } });
+const lookB = (bridge = async () => health) => N.syncAddon({ source, folders: N.ninjaTraderFolders(home), bridge, quiet: () => quiet, now: () => clock, notify: async (t) => said.push(t) });
+const own = async (fn) => {
+  fresh(A);
+  fs.rmSync(path.dirname(live), { recursive: true, force: true });
+  fs.rmSync(path.join(store.DATA_DIR, "ntaddon-previous.cs"), { force: true });
+  fs.writeFileSync(source, B);
+  health = at("2.0.0");
+  try {
+    await fn();
+  } finally {
+    fs.writeFileSync(source, NEW);
+  }
+};
+
+test("an add-on that loads new versions itself: no editor, and NinjaTrader's own copy only follows once it runs", () =>
+  own(async () => {
+    quiet = false;
+    assert.equal(await lookB(), "wait", "not while futures trade");
+    assert.equal(fs.existsSync(live), false);
+    quiet = true;
+    assert.equal(await lookB(), "placed");
+    assert.equal(fs.readFileSync(live, "utf8"), B);
+    assert.equal(fs.readFileSync(installed, "utf8"), A, "the one NinjaTrader compiles stays until the new one is proven");
+    assert.equal(await lookB(), "wait");
+    health = at("2.1.0", { version: "2.1.0", ok: true });
+    assert.equal(await lookB(), "done");
+    assert.match(said[0], /updated itself to 2\.1\.0 and it's running\.$/);
+    assert.equal(fs.readFileSync(installed, "utf8"), B);
+    assert.equal(await lookB(), "none");
+  }));
+
+test("one that doesn't load: the last good one goes back there, its reason is passed on, and it's tried again later", () =>
+  own(async () => {
+    assert.equal(await lookB(), "placed");
+    health = at("2.0.0", { version: "2.1.0", ok: false, error: "it didn't compile: line 7" });
+    quiet = false; // said at once, whatever the hour: nothing restarts
+    assert.equal(await lookB(), "putBack");
+    assert.equal(fs.readFileSync(live, "utf8"), A);
+    assert.equal(fs.readFileSync(installed, "utf8"), A);
+    assert.match(said[0], /couldn't load its new version \(2\.1\.0\), so 2\.0\.0 goes on.*line 7.*Claude/);
+    quiet = true;
+    assert.equal(await lookB(), "wait");
+    clock += 12 * 3600000;
+    health = at("2.0.0", { version: "2.0.0", ok: true });
+    assert.equal(await lookB(), "placed");
+    health = at("2.0.0", { version: "2.1.0", ok: false, error: "again" });
+    assert.equal(await lookB(), "putBack");
+    assert.equal(said.length, 1, "one message a version");
+  }));
+
+test("it says nothing for three minutes: taken as not loaded", () =>
+  own(async () => {
+    assert.equal(await lookB(), "placed");
+    clock += 3 * 60000;
+    assert.equal(await lookB(), "putBack");
+    assert.equal(fs.readFileSync(live, "utf8"), A);
+  }));
+
+test("NinjaTrader closed: it's ready for when that starts, however long that takes", () =>
+  own(async () => {
+    health = null;
+    assert.equal(await lookB(), "placed");
+    clock += 40 * 3600000;
+    assert.equal(await lookB(), "wait");
+    health = at("2.0.0"); // just started: its own copy answers first
+    clock += 1000;
+    fs.utimesSync(live, new Date(), new Date());
+    health = at("2.1.0", { version: "2.1.0", ok: true });
+    assert.equal(await lookB(), "done");
+  }));
+
+test("a second update before the first loaded: if that one fails, back to the one that ran", () =>
+  own(async () => {
+    assert.equal(await lookB(), "placed");
+    fs.writeFileSync(source, A.replace("2.0.0", "2.2.0"));
+    assert.equal(await lookB(), "placed");
+    health = at("2.0.0", { version: "2.2.0", ok: false, error: "no" });
+    assert.equal(await lookB(), "putBack");
+    assert.equal(fs.readFileSync(live, "utf8"), A);
+  }));
+
+test("getting the first one that loads itself in still takes the editor, and it says that's the last time", () =>
+  own(async () => {
+    fs.writeFileSync(installed, OLD);
+    health = { ok: true, version: "1.0.0" };
+    assert.equal(await lookB(), "copied");
+    assert.equal(fs.readFileSync(installed, "utf8"), B);
+    health = null; // NinjaTrader closed meanwhile: not taken for one that loads itself
+    clock += 3600000;
+    assert.equal(await lookB(), "wait");
+    assert.equal(fs.existsSync(live), false);
+    health = at("2.1.0");
+    assert.equal(await lookB(), "done");
+    assert.match(said[0], /From now on, new versions load by themselves/);
+    assert.equal(fs.readFileSync(live, "utf8"), B, "both copies in step");
+  }));
+
+test("an add-on that tried loading there and couldn't: said at once, and the next one goes in with the editor", () =>
+  own(async () => {
+    fs.writeFileSync(source, A);
+    const cant = (version) => ({ ...at(version), host: { ...at(version).host, canLoad: false, why: "it didn't compile: CS0012." } });
+    health = cant("2.0.0");
+    assert.equal(await lookB(), "none");
+    assert.match(said[0], /\(2\.0\.0\) works, but can't load newer versions by itself.*CS0012.*NinjaScript Editor window is open/);
+    assert.equal(await lookB(), "none");
+    assert.equal(said.length, 1, "said once");
+    fs.writeFileSync(source, B);
+    assert.equal(await lookB(), "copied");
+    assert.equal(fs.readFileSync(installed, "utf8"), B);
+    health = cant("2.1.0");
+    assert.equal(await lookB(), "done");
+    assert.doesNotMatch(said.at(-1), /by themselves/);
+  }));
+
+test("setup puts it in both places, so an older one left there never takes over", () =>
+  own(async () => {
+    fs.mkdirSync(path.dirname(live), { recursive: true });
+    fs.writeFileSync(live, A);
+    assert.equal(N.install(nt, B).same, false);
+    assert.equal(fs.readFileSync(live, "utf8"), B);
+    assert.equal(N.install(nt, B).same, true);
+  }));
+
+test("the line on the Updates page: what runs, what it waits for, and a button only where it helps", () => {
+  const base = { want: "2.1.0", has: "2.0.0", quiet: true, now: 200000, s: {} };
+  const d = (o) => N.describe({ ...base, ...o });
+  assert.deepEqual([d({ h: at("2.1.0") }).state, d({ h: at("2.1.0") }).button], ["same", ""]);
+  assert.match(d({ h: { ...at("2.1.0"), host: { canLoad: true } } }).text, /the newest\. New ones load by themselves \(tried out there\)/);
+  const cant = d({ h: { ...at("2.1.0"), host: { canLoad: false, why: "CS0012." } } });
+  assert.deepEqual([cant.state, cant.button], ["failed", ""]);
+  assert.match(cant.text, /2\.1\.0, the newest\. But it can't load newer ones by itself there\. It said: CS0012\. Send that/);
+  assert.match(d({ h: at("2.0.0") }).text, /2\.0\.0\. 2\.1\.0 goes in within a minute, by itself/);
+  assert.equal(d({ h: at("2.0.0") }).button, "Load it now");
+  assert.equal(d({ h: at("2.0.0"), quiet: false }).button, "", "never while futures trade");
+  assert.match(d({ h: { version: "1.3.2" }, quiet: false }).text, /once futures are closed.*editor window open, this once.*NinjaScript Editor/);
+  const going = d({ h: at("2.0.0"), s: { phase: "placed", version: "2.1.0", at: 170000 } });
+  assert.equal(going.state, "working");
+  assert.match(going.text, /loading 2\.1\.0, 2\.0\.0 runs meanwhile \(30 seconds so far/);
+  assert.match(d({ h: { version: "1.3.2" }, s: { phase: "copied", version: "2.1.0", at: 0 } }).text, /200 seconds|3 minutes so far, up to 6 minutes\)\. In NinjaTrader: New > NinjaScript Editor/);
+  const no = d({ h: at("2.0.0"), s: { gaveUp: "2.1.0", error: "line 7" } });
+  assert.deepEqual([no.state, no.button], ["failed", "Try again"]);
+  assert.match(no.text, /It said: line 7\. Send that to Claude/);
+  assert.match(d({ h: { version: "1.3.2" }, s: { gaveUp: "2.1.0" } }).text, /didn't load\. In NinjaTrader.*Only needed this once/);
+  assert.equal(d({ h: null }).state, "closed");
+  assert.equal(d({ h: null, s: { phase: "placed", version: "2.1.0", at: 0 } }).state, "closed");
+  assert.equal(d({ h: { demo: true } }), null);
+});
+
+test("Quant Terminal's own tests never touch a real NinjaTrader", () => {
+  assert.deepEqual(N.ninjaTraderFolders(), []);
 });
 
 test.after(() => tidy(tmp));

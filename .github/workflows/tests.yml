@@ -71,7 +71,8 @@ jobs:
           QT_NO_OPEN: "1"
 
   # NinjaTrader's add-on, compiled: with the C# 5 compiler that comes with Windows, against stand-ins
-  # for the parts of NinjaTrader it uses (NinjaTrader itself isn't on GitHub's machines).
+  # for the parts of NinjaTrader it uses (NinjaTrader itself isn't on GitHub's machines). Then run there, on
+  # the .NET Framework NinjaTrader runs on: it loads newer versions of itself (compile-check/LoaderCheck.cs).
   addon:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -84,6 +85,16 @@ jobs:
           & "$fw\csc.exe" /nologo /target:library /warnaserror+ "/out:$env:RUNNER_TEMP\addon.dll" "/lib:$fw\WPF" /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll QuantTerminalBridge.cs compile-check\NinjaTraderStandIns.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "The add-on compiles."
+          $t = "$env:RUNNER_TEMP\loader"; New-Item -ItemType Directory $t, "$t\documents" | Out-Null
+          & "$fw\csc.exe" /nologo /target:library "/out:$t\NinjaTrader.Core.dll" compile-check\NinjaTraderStandIns.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$fw\csc.exe" /nologo /target:library /warnaserror+ "/out:$t\NinjaTrader.Custom.dll" "/lib:$fw\WPF" "/r:$t\NinjaTrader.Core.dll" /r:WindowsBase.dll /r:PresentationCore.dll /r:PresentationFramework.dll /r:System.Xaml.dll QuantTerminalBridge.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$fw\csc.exe" /nologo "/out:$t\LoaderCheck.exe" "/r:$t\NinjaTrader.Core.dll" "/r:$t\NinjaTrader.Custom.dll" compile-check\LoaderCheck.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:QT_STANDIN_DIR = "$t\documents"
+          & "$t\LoaderCheck.exe" QuantTerminalBridge.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   # The app in a real browser at phone, tablet and computer size, on made-up prices (scripts/screens.js):
   # every screen has to fit and work. The pictures are kept with the run for a week.

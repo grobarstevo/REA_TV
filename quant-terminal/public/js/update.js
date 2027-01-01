@@ -54,20 +54,23 @@
     $("autoNext").textContent = !a.on ? "Off: updates install only when you press Update now." : a.quietNow ? "Futures are closed now, so a new version installs within 10 minutes." : `Next chance: ${soon(a.next)} (your time).`;
     $("autoLast").textContent = a.last ? `Last: ${a.last.text} (${when(a.last.at)})` : "";
   }
-  // NinjaTrader's add-on follows updates by itself (lib/ntaddon.js): what it did last.
+  // NinjaTrader's add-on follows updates by itself (lib/ntaddon.js). With more than one computer, each
+  // one's is in the list of machines; on a computer by itself it's here, with what it did last.
   function showAddon(nt) {
-    $("autoAddon").textContent = nt?.waiting ? `NinjaTrader add-on: ${nt.waiting} copied in, waiting for NinjaTrader to load it.` : nt?.last ? `NinjaTrader add-on: ${nt.last.text} (${when(nt.last.at)})` : "";
-    $("addonAgain").hidden = !nt?.failed;
+    const said = nt?.last ? `${nt.last.text} (${when(nt.last.at)})` : "";
+    $("autoAddon").textContent = machines.length > 1 ? "" : nt?.state ? [nt.text, said && nt.state === "same" ? `Last: ${said}` : ""].filter(Boolean).join(" ") : said && `NinjaTrader add-on: ${said}`;
+    $("addonAgain").hidden = machines.length > 1 || !nt?.button;
+    $("addonAgain").textContent = nt?.button || "";
   }
-  // Tried again now: copied in, then followed until NinjaTrader runs it or the one before is back (about 6 minutes).
+  // Its button: put in now, then followed until NinjaTrader runs it, or the one before goes on.
   $("addonAgain").onclick = async () => {
     $("addonAgain").disabled = true;
     try {
-      let nt = (await api("/api/update/addon", "POST")).addon;
+      let nt = (await api("/api/update/addon", "POST", {})).addon;
       for (const until = Date.now() + 9 * 60000; ; ) {
         showAddon(nt);
-        if (!nt?.waiting || Date.now() > until) break;
-        await sleep(5000);
+        if (nt?.state !== "working" || Date.now() > until) break;
+        await sleep(4000);
         nt = (await api("/api/update?startup=1").catch(() => null))?.addon || nt;
       }
     } catch (e) {
@@ -75,6 +78,20 @@
     }
     $("addonAgain").disabled = false;
   };
+  // ...and the same in the list, for the PC or the laptop: the list itself follows how it goes.
+  $("machines").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-addon]");
+    if (!b) return;
+    e.preventDefault();
+    b.disabled = true;
+    try {
+      await api("/api/update/addon", "POST", { machine: b.dataset.addon });
+      showMachines((await api("/api/machines")).list, { still: !last.canFile });
+    } catch (err) {
+      b.previousElementSibling.textContent = err.message;
+      b.disabled = false;
+    }
+  });
   $("auto").onchange = async () => {
     $("auto").disabled = true;
     try {
@@ -101,7 +118,7 @@
   let looked = Date.now();
   setInterval(async () => {
     if (!last?.machines || last.via === "cloud" || working || document.hidden || $("fileBtn").classList.contains("busy")) return;
-    if (Date.now() - looked < (machines.some((m) => m.state === "working") ? 3500 : 19500)) return;
+    if (Date.now() - looked < (machines.some((m) => m.state === "working" || m.addon?.state === "working") ? 3500 : 19500)) return;
     looked = Date.now();
     const r = await api("/api/machines").catch(() => null);
     if (!r?.list?.length || working || $("machines").querySelector("input:disabled:not([data-id=pc])")) return;
@@ -159,6 +176,7 @@
           <span class="who">${esc(m.name)}<span class="ver">${esc(m.short ? cap(verOf(m)) : "Version not known yet")}</span></span>
           <span class="state ${kind}">${text}</span>
           ${why ? `<span class="why">${esc(why)}</span>` : ""}
+          ${m.addon ? `<span class="why addon ${m.addon.state}"><span>${esc(m.addon.text)}</span>${m.addon.button ? `<button type="button" class="quiet" data-addon="${m.id}">${esc(m.addon.button)}</button>` : ""}</span>` : ""}
         </label>`;
       })
       .join("");
@@ -235,10 +253,10 @@
     // what this link runs: on the cloud copy and the laptop, their own version (the PC's is in st.current)
     showNow(st.via ? st.here || st.current : st.current);
     showAuto(st.alone ? null : st.auto); // (that switch is the PC's)
-    showAddon(st.addon);
     hasOthers = !!st.machines;
     showCut(st.tailscale);
     showMachines(st.machines, { still: viaCloud || !st.canFile });
+    showAddon(st.addon);
     $("nowWhen").textContent += st.lastNote ? ` · Last restart ${when(st.lastNote.at)}: ${st.lastNote.text}` : "";
     $("back").hidden = !st.previous;
     $("again").hidden = false;

@@ -169,6 +169,7 @@ export function machineKeeper({
   cloudLast = () => null, // how that last went: { sha, ok, at, text }
   tailscale = async () => ({ state: "connected", text: "" }),
   sees = async () => null, // what Tailscale here says about the laptop (lib/tailscale.js sees)
+  addon = async () => null, // this computer's NinjaTrader add-on (lib/ntaddon.js report)
   notify = async () => {},
   fetch = globalThis.fetch,
   now = () => Date.now(),
@@ -194,7 +195,7 @@ export function machineKeeper({
       const j = await r.json();
       if (j.role !== "laptop") return { on: false, status: 403 };
       if (j.build) noteSeen("laptop", j.build);
-      return { on: true, sha: j.build || null, direct: j.direct === 1, previous: j.previous || null, passing: j.passing === true };
+      return { on: true, sha: j.build || null, direct: j.direct === 1, previous: j.previous || null, passing: j.passing === true, addon: j.addon || null };
     } catch (e) {
       return { on: false, code: String(e?.cause?.code || e?.name || "") };
     }
@@ -275,16 +276,31 @@ export function machineKeeper({
     return done(false, "it didn't start there, so the laptop went back to the version it had.");
   }
 
+  // The button for the laptop's NinjaTrader add-on (lib/ntaddon.js): done there.
+  async function laptopAddon() {
+    if (!laptopUrl()) throw Object.assign(new Error("No laptop is linked."), { status: 409 });
+    let r;
+    try {
+      r = await ask("/api/peer/update", { body: { action: "addon" }, timeout: 20000 });
+    } catch {
+      throw Object.assign(new Error("Your laptop isn't answering. Nothing was changed."), { status: 503 });
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || `Your laptop said ${r.status}.`), { status: r.status });
+    return j;
+  }
+
   // The list on the Updates page. Each: { id, name, short, number, state, text, want }. State:
   //   same      runs this PC's version          waiting   off or out of reach: it gets it when it's back
   //   behind    on, and can be brought along    working   being brought along now
   //   failed    didn't take it (text says why)  byhand    can't take it from here yet (text says what to do)
   //   newer     the laptop is ahead     other     it runs something this PC can't move
+  // addon: its NinjaTrader add-on (lib/ntaddon.js report), null when it has none or isn't on.
   // fix: the laptop is on, and text says what to do there or here before the PC can reach it.
   async function list() {
     const me = await current();
     const ts = role() ? await tailscale() : null;
-    const out = [{ id: "pc", name: "PC", short: me?.short || "", number: me?.number || null, state: "same", text: "", want: true }];
+    const out = [{ id: "pc", name: "PC", short: me?.short || "", number: me?.number || null, state: "same", text: "", want: true, addon: await addon() }];
     const ran = (await running())?.sha || null; // (after an update, the page waits until it's the new one)
     if (role() !== "primary") return { list: out, tailscale: ts, running: ran };
     const want = wanted();
@@ -312,7 +328,7 @@ export function machineKeeper({
     if (l) {
       const byhand = l.on && !l.direct && !(await onGitHub()) ? "It needs this version once by hand: run the update file there. (Or it takes it from GitHub by itself once it's there.) After that, this PC brings it along." : "";
       const off = l.on || cut ? null : await unreached(l);
-      out.push(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: busyNow, last: doc().laptop, byhand, off }));
+      out.push({ ...(await row("laptop", "Laptop", l.on, l.sha || seen.laptop, { busy: busyNow, last: doc().laptop, byhand, off })), addon: l.addon || null });
     }
     out.push(await row("cloud", "Cloud copy (public link)", c !== undefined, c || seen.cloud, { busy: cloudGoing() ? "getting it (a minute or two)" : "", last: cloudLast() }));
     return { list: out, tailscale: ts, running: ran };
@@ -396,6 +412,7 @@ export function machineKeeper({
     list,
     laptop,
     followLaptop,
+    laptopAddon,
     bringAll,
     look,
     passOn,

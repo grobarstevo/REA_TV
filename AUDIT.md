@@ -38,6 +38,17 @@ The table below is from 4 Dec 2026, kept as it was:
 
 **Overall: 9 out of 10 (4 Dec 2026).** Everything that can be checked away from your PC is done and tested. What's left for a 10 can only be checked on your own machines: the add-on compiling in NinjaTrader, the first real automatic update (tests passing on Windows), the laptop link with real NinjaTrader, the cloud copy taking an update without Tailscale asking you to confirm, and your indicators side by side with TradingView. Details in **Full audit, 4 Dec 2026** below.
 
+## The NinjaTrader add-on loads its own new versions, 1 Jan 2027 (version 137)
+
+Asked for by the user ("this should be automated somehow"): updating the add-on took NinjaTrader's editor window, on each computer.
+
+- **Add-on 1.4.0 takes newer versions of itself** (`QtHost` in `QuantTerminalBridge.cs`): Quant Terminal puts one in a folder of its own while futures are closed, the add-on compiles it with the C# compiler that comes with Windows, and swaps it in. One that doesn't compile or answer never takes over. After NinjaTrader restarts it does the same again. Getting 1.4.0 in takes the editor once more, on each computer.
+- **Settings > Updates shows both computers' add-ons**, what each waits for and how long it has been, and the button reaches the computer it's next to. In 136 the laptop's page showed the PC's add-on, and its button acted on the PC.
+- **Tested by running it**, not only compiling it: the real add-on code on Mono with a stand-in for NinjaTrader (20 checks: a newer version, the next one, one that doesn't compile, one that never answers, a file that isn't one, NinjaTrader stopping, restarting, and both at once), then with a real Quant Terminal server and its page beside it. GitHub's Windows machines run the same 20 with every upload, on the .NET Framework NinjaTrader uses.
+- **Not proven on the real NinjaTrader:** that its own files can be compiled against from inside it. 1.4.0 tries that out as soon as it runs, without changing anything, and Settings > Updates says how it went on each computer. If it can't, the add-on works all the same and new ones go in with the editor open, as before.
+- While the new version's own tests run on your computer, they can't reach your real NinjaTrader folder any more.
+- **136 on the PC, read there:** 1.3.2 loaded about a minute after the button, with the editor open. Nothing missing since 28 December on five markets at 1, 3, 5 and 15 minutes; 24 December is whole on NQ, ES, GC and MGC (MNQ lacks 12:01 to 12:14, which neither source has). Of ten candles the two sources disagreed on, six are now Yahoo's; four NQ closes differ by 0.5 to 2.5 points and stay NinjaTrader's (trades on the edge of a minute).
+
 ## What an audit of 135 on the PC found, 1 Jan 2027 (version 136)
 
 Read on the PC itself, with its own NinjaTrader: no candle missing at 1, 3, 5 or 15 minutes in the week the second candles cover, except on 24 December. Two things were open:

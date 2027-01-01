@@ -972,7 +972,7 @@ async function route(req, res, url, p, q, user) {
       if (!peer.checkToken(req)) return send(res, 403, { error: "Not from your other Quant Terminal" });
       const fromLaptop = peer.noteCaller(req); // on the cloud copy: your laptop, and where it is
       if (p === "/api/peer/ping")
-        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.role() === "laptop" ? { direct: 1, previous: update.previous(), passing: machines.passing() } : {}), ...(peer.role() === "primary" ? { direct: 1, auto: autoupdate.settings().on !== false, wanted: machines.wanted().laptop } : {}), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
+        return send(res, 200, { ok: true, role: peer.role(), savedAt: peer.workspace().savedAt, build: (await commitNow())?.sha || null, signIn: people.ownerReady(), public: remotePublic(), feed: feedWatcher?.status() || null, ...(peer.role() === "laptop" ? { direct: 1, previous: update.previous(), passing: machines.passing(), addon: await ntaddon.report() } : {}), ...(peer.role() === "primary" ? { direct: 1, auto: autoupdate.settings().on !== false, wanted: machines.wanted().laptop } : {}), ...(peer.isStandby() ? { dataSent: datameter.status(), alertsRunning: alerts.running_ } : {}) });
       // the other copy checks every few minutes (peer.pullIfNewer): unchanged since it last took it,
       // an empty 304, not the whole workspace again (from the cloud copy, that's Google data)
       if (p === "/api/peer/workspace" && req.method === "GET") {
@@ -1019,9 +1019,9 @@ async function route(req, res, url, p, q, user) {
       // the cloud copy's Updates page, asking the PC (updateViaPc)
       if (p === "/api/peer/update" && req.method === "GET") return send(res, 200, await updateStatus({ recent: q.startup === "1" }));
       if (p === "/api/peer/update" && req.method === "POST") {
-        const { action, skipTests, on } = await readBody(req);
+        const { action, skipTests, on, machine } = await readBody(req);
         if (!["update", "undo", "auto", "addon"].includes(action)) return send(res, 400, { error: "Unknown update action" });
-        return await updateDo(res, action, { skipTests: skipTests === true, on }, req.socket.localPort);
+        return await updateDo(res, action, { skipTests: skipTests === true, on, machine }, req.socket.localPort);
       }
       // your PC bringing the laptop its version (lib/machines.js): each one's public key, which the
       // other asks for once, and on the laptop a version signed with it. Never from the internet.
@@ -1185,6 +1185,7 @@ async function route(req, res, url, p, q, user) {
       // ?startup=1: the app asking as it opens (app.js checkForUpdate); a recent answer will do
       if (what === "status") ask.recent = q.startup === "1";
       if (what === "auto") ask.on = (await readBody(req)).on;
+      if (what === "addon") ask.machine = (await readBody(req)).machine; // whose: "laptop", or the PC's
       if (what === "with") ask.with = (await readBody(req)).with;
       if (what === "file") ask.text = (await readBody(req, 40e6)).text;
       if (what === "update" || what === "install") ask.skipTests = q.skipTests === "1";
@@ -1252,7 +1253,7 @@ async function updateAsk(res, ask, port, { far = false } = {}) {
     return send(res, 200, { ok: true });
   }
   if (ask.what === "install") return await updateDo(res, "file", { skipTests: ask.skipTests === true }, port);
-  if (["update", "undo", "auto", "addon"].includes(ask.what)) return await updateDo(res, ask.what, { skipTests: ask.skipTests === true, on: ask.on }, port);
+  if (["update", "undo", "auto", "addon"].includes(ask.what)) return await updateDo(res, ask.what, { skipTests: ask.skipTests === true, on: ask.on, machine: ask.machine }, port);
   return send(res, 400, { error: "Unknown update action" });
 }
 // On the laptop: the PC does it, asked over its private link with the laptop's own signature. With
@@ -1293,7 +1294,7 @@ let lastUpdateStatus = { at: 0, st: null };
 async function updateStatus({ recent = false } = {}) {
   // (Tailscale's connection and NinjaTrader's add-on are always as they are now)
   const ts = peer.role() && !peer.isStandby() ? await tailscale.state() : null;
-  const addon = ntaddon.status();
+  const addon = { ...ntaddon.status(), ...(await ntaddon.report()) };
   if (recent && lastUpdateStatus.st && Date.now() - lastUpdateStatus.at < UPDATE_RECENT_MS) return { ...lastUpdateStatus.st, addon, tailscale: ts };
   const st = { ...(await update.check()), auto: autoupdate.status(), addon };
   if (peer.role() === "primary") {
@@ -1306,8 +1307,9 @@ async function updateStatus({ recent = false } = {}) {
 }
 
 // Update now, Go back, or the switch for updates by themselves, done here (on the PC).
-async function updateDo(res, action, { skipTests = false, on } = {}, port) {
+async function updateDo(res, action, { skipTests = false, on, machine } = {}, port) {
   if (action === "auto") return send(res, 200, autoupdate.setOn(on));
+  if (action === "addon" && machine === "laptop" && peer.role() === "primary") return send(res, 200, await keeper.laptopAddon());
   if (action === "addon") return send(res, 200, await ntaddon.tryAgain({ quiet: autoupdate.quietNow() }));
   if (action === "update" && peer.role() === "primary" && updater) {
     // nothing new on GitHub (or it isn't answering), but another of your machines runs another
@@ -1480,6 +1482,7 @@ if (isMain) {
     },
   });
   keeper = machines.machineKeeper({
+    addon: ntaddon.report,
     role: peer.role,
     laptopUrl: () => peer.links().laptop || null,
     running: commitNow,
