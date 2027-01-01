@@ -87,10 +87,14 @@ export function whyPublic(j, perm, here, agent = globalThis.navigator?.userAgent
   const open = pcKnown && !pcOff ? { url: j.primary, label: "Open the PC's link" } : privateUrl(j?.laptop, here) ? { url: j.laptop, label: "Open the laptop's link" } : null;
   if (pcOff && !open) return { text: "Your PC is off or asleep, so this is the public link. It switches to the PC's private link by itself when the PC is back on." };
   const who = open.label.includes("PC") ? "Your PC is on" : "Your PC is off";
+  // (no button: on a device that isn't using Tailscale the link only gives the browser's error page)
   if (j.tailscale === false)
     return {
-      text: `${who}, but this device opened this page over the internet, not through Tailscale, and ${open.label.includes("PC") ? "its" : "your laptop's"} private link opens only through Tailscale. Check that the Tailscale app here says Connected, then tap again.${/Android/.test(agent) ? " If it does, set Private DNS to Off or Automatic in this phone's network settings." : ""}`,
-      open,
+      text:
+        `${who}, but this page came over the internet, not through Tailscale, which ${open.label.includes("PC") ? "its" : "your laptop's"} private link needs. ` +
+        (/Android/.test(agent)
+          ? "If the Tailscale app says Connected, look there at App split tunneling: your browser must not be left out. Then at Private DNS in this phone's settings: Off or Automatic. Then tap again."
+          : "Check that the Tailscale app here says Connected, then tap again."),
     };
   if (perm === "denied" || perm === "prompt")
     return {

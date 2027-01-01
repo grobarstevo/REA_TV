@@ -40,7 +40,11 @@ The table below is from 4 Dec 2026, kept as it was:
 
 ## The phone stayed on the public link with Tailscale on, 1 Jan 2027 (version 144)
 
-The user's phone, on Tailscale with the PC on, stayed on PUB and said "this browser hasn't let this page look for it". Repeated in a real Chrome at phone size that enforces its local network rules:
+The user's phone, on Tailscale with the PC on, stayed on PUB and said "this browser hasn't let this page look for it".
+
+**The cause on that phone was a setting, not the faults below**: Chrome was left out in the Tailscale app (App split tunneling), so the app said Connected while Chrome went around it and didn't know the PC's name (DNS_PROBE_FINISHED_NXDOMAIN). Found and fixed by the user the same day. The page had named the wrong reason, and the first reading of it here did too. Since version 145 it names that setting, and no longer offers a link that can't open.
+
+The message led to three faults in the app all the same, repeated in a real Chrome at phone size that enforces its local network rules:
 
 - **A "no" that Chrome keeps ended it for good.** With one recorded, the page never looked for the PC again, though on a phone that's on Tailscale there's nothing to allow: looking took 5 ms there and worked.
 - **The one look by itself was used up with the PC off.** The page then didn't switch when the PC came on, only after a tap.
@@ -50,7 +54,7 @@ Now the cloud copy says whether the device came in over Tailscale (`overTailscal
 
 Found on the way: with several charts, the ones that follow the mouse's crosshair kept the labels of the last candle it was on after it left (`clearSyncedCrosshair` in `public/js/app.js`).
 
-**Checked**: nine situations in that Chrome, old and new; the new scene `phone-goes-private` (it fails on 143); tests for each rule. **Not checked**: a real phone.
+**Checked**: nine situations in that Chrome, old and new; the new scene `phone-goes-private` (it fails on 143); tests for each rule. On the real phone the PC's link opens since the setting was changed; whether the public link now switches to it by itself there isn't confirmed yet.
 
 ## MNQ changed between two sets of candles: the cause, 1 Jan 2027 (version 140)
 

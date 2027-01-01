@@ -102,10 +102,13 @@ test("over the internet no question comes up by itself; where Tailscale can't be
   const said = whyPublic(out, "denied", HERE);
   assert.match(said.text, /not through Tailscale/);
   assert.doesNotMatch(said.text, /Local network access/, "the browser's setting isn't the reason");
-  assert.equal(said.open.url, PC);
-  assert.doesNotMatch(said.text, /Private DNS/);
-  assert.match(whyPublic(out, "denied", HERE, "Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/150.0").text, /Private DNS to Off or Automatic/, "which keeps Android from finding Tailscale's own names");
-  assert.match(whyPublic({ primary: PC, primaryUp: false, laptop: LAP, tailscale: false }, null, HERE).text, /PC is off, but .* your laptop's private link opens only through Tailscale/);
+  assert.equal(said.open, undefined, "the link would only give the browser's error page");
+  assert.match(said.text, /says Connected/);
+  assert.doesNotMatch(said.text, /split tunneling|Private DNS/);
+  const phone = whyPublic(out, "denied", HERE, "Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/150.0").text;
+  assert.match(phone, /App split tunneling: your browser must not be left out/, "Tailscale says Connected, and the browser still goes around it");
+  assert.match(phone, /Private DNS .* Off or Automatic/, "which keeps Android from finding Tailscale's own names");
+  assert.match(whyPublic({ primary: PC, primaryUp: false, laptop: LAP, tailscale: false }, null, HERE).text, /PC is off, but .* not through Tailscale, which your laptop's private link needs/);
 });
 
 test("without an answer from here, only what answers the cloud copy right now is opened, and not again and again", () => {

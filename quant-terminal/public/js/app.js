@@ -436,7 +436,7 @@ class App {
   }
   sayWhyPublic(j, perm) {
     const { text, open } = whyPublic(j, perm);
-    this.toast(text, "", 12000, open ? { label: open.label, run: () => location.assign(open.url) } : null);
+    this.toast(text, "", 20000, open ? { label: open.label, run: () => location.assign(open.url) } : null);
   }
   // The first private link that answers from this device: off to it. True when one did.
   async findPrivate(j, ms) {
