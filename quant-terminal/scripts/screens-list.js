@@ -27,13 +27,15 @@ const noOverlap = async (page) => {
   const r = await page.js(`(() => { const out = []; for (const p of window.app.panes) { if (getComputedStyle(p.el).visibility === "hidden") continue; const b = p.labels.placed.filter((x) => x.mode === "full"); for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) { const m = b[i].box, n = b[j].box; if (m.x < n.x + n.w && n.x < m.x + m.w && m.y < n.y + n.h && n.y < m.y + m.h) out.push(p.cfg.tf + ": " + b[i].c.text + " / " + b[j].c.text); } } return out; })()`);
   ok(!r.length, `labels on top of each other: ${r.slice(0, 5).join("; ")}`);
 };
-// The Replay button of one finished trade: the newest whose candles go on past its end, if there is one
-// (one that ended a moment ago has none after it yet, so there's little to trim). By its id, as another
-// can get its replay ready while the list is being swiped.
+// The Replay button of one finished trade: the newest that ended ten minutes ago or more, once its replay
+// is ready. (One that ended just now has no candles after it yet, so there's little to trim.) By its id,
+// as others get their replays ready while the list is being swiped.
 async function replayButton(page) {
-  await page.until(`document.querySelector("[data-replay]:not([disabled])")`, 20000, "a trade with its replay ready");
-  const id = await page.js(`(() => { const on = [...document.querySelectorAll("[data-replay]:not([disabled])")].map((e) => e.closest("[data-trade]").dataset.trade); const whole = new Set(window.app.extras.day.trades.filter((t) => t.replay === "ready").map((t) => t.id)); return on.find((x) => whole.has(x)) || on[0]; })()`);
-  return `[data-trade="${id}"] [data-replay]`;
+  await page.until(`window.app.extras?.day?.trades?.some((t) => t.exitTime) && document.querySelector("[data-replay]")`, 20000, "a finished trade");
+  const id = await page.js(`(() => { const done = window.app.extras.day.trades.filter((t) => t.exitTime); return (done.filter((t) => t.exitTime < Date.now() - 600000).at(-1) || done.at(-1)).id; })()`);
+  const button = `[data-trade="${id}"] [data-replay]`;
+  await page.until(`document.querySelector(${JSON.stringify(button + ":not([disabled])")})`, 60000, "its replay ready");
+  return button;
 }
 // A trade's replay: the chart is really there, and both the entry and the exit are tagged on it
 async function replayed(page, wait, shot, name) {
@@ -350,7 +352,7 @@ async function shareBothWays(page, friend, wait, shot) {
 // one's buttons under the edge of a small phone. (Or it's above it: a trade further up got its replay
 // ready in the middle of the swipe, and is the first one now.)
 async function reach(page, sel) {
-  for (let k = 0; k < 6; k++) {
+  for (let k = 0; k < 12; k++) {
     const { under, over } = await page.js(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { under: Math.round(r.bottom - (innerHeight - 80)), over: Math.round(110 - r.top) }; })()`);
     if (under <= 0 && over <= 0) return;
     if (page.touch) await page.drag(page.width / 2, page.height * (under > 0 ? 0.7 : 0.3), 0, under > 0 ? -Math.min(page.height * 0.5, under + 30) : Math.min(page.height * 0.5, over + 30));
@@ -414,9 +416,9 @@ async function trimReplay(page, wait, look, keep) {
   const whole = await length(1);
   console.log(`     trimmed: ${JSON.stringify(part)} whole: ${JSON.stringify(whole)}`);
   ok(part.w === 1280 && part.h === 720 && part.size > 20000, "the trimmed video is empty");
-  // (a trade that went on for long leaves little to trim: then the part is only so much shorter)
-  const less = Math.min(2, (whole.seconds * (1 - (to - from) / last)) / 2);
-  ok(part.seconds > 2 && less > 0 && part.seconds < whole.seconds - less, `the trimmed video (${part.seconds}s) isn't shorter than the whole one (${whole.seconds}s)`);
+  // (by what's in it: a short part is shown slower, and a video takes as long as the computer needs to
+  // draw it, so on a slow one the part can even take longer)
+  ok(part.seconds > 2 && to - from < last && part.size < whole.size * 0.95, `the trimmed video (${part.size} bytes) doesn't hold less than the whole one (${whole.size} bytes)`);
   ok(/-part-\d{4}-\d{4}\.(mp4|webm)$/.test(part.name) && !/part/.test(whole.name), `the files' names: ${part.name}, ${whole.name}`);
   await keep?.(0);
   await page.press('[data-r="trim"]');
